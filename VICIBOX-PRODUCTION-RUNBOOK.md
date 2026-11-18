@@ -155,3 +155,43 @@ exten => _839X.,1,NoOp(VICIdial AI Bot SIP -> Ext ${EXTEN} | ViciCID: ${CALLERID
 4. Only after integration is resumed and the setup is reviewed, place **1 manual test lead** (your cell phone) into list `1001` on campaign `FETEST`, set Remote Agent `9001` to **`ACTIVE`**, answer your phone, confirm you hear the configured opening and any required enabled notice, say *"Yes, I'm 64 in Florida and want a quote"*, and verify:
    - Your closer browser logged into `FE_CLOSERS` receives the live call + lead screen-pop with AI notes in `comments`!
    - Open **`Wallboard & QA`** in the Console to listen to the stereo `.wav` recording (`Left = Caller, Right = AI Bot`) and export CSV CDRs.
+
+---
+
+## 5. PBX Live (Read-Only Asterisk View)
+
+The **PBX Live** tab reads the PBX over Asterisk AMI (`:5038`) and shows live
+channels, SIP peers, Asterisk version and uptime. Poll interval is 5 s.
+
+### 5.1 AMI account: actions are gated by `write`, not `read`
+
+In Asterisk, `read` controls which *events* a manager account receives;
+**actions are authorised by `write`**. A status-only account therefore needs
+`write = reporting` and no `read` classes:
+
+```ini
+[waveconsole]
+secret = <generated>
+read =
+write = reporting
+```
+
+That permits `Ping`, `CoreStatus`, `CoreSettings`, `CoreShowChannels`, `SIPpeers`
+and `Status`, while withholding call control (`call`), configuration (`config`)
+and shutdown (`system`). Verify with `asterisk -rx "manager show user waveconsole"`.
+
+### 5.2 Wiring the console
+
+1. Network: allow TCP `5038` on the PBX security group **from the console
+   instance's security group only** (never a CIDR).
+2. Secret: set `AMI_SECRET=<secret>` in the console `.env` (a restart is
+   required — secrets are read from `process.env` at startup).
+3. Target: set `vici.amiHost`, `vici.amiPort` and `vici.amiUser` in console
+   state (Console settings, or `PUT /api/state`).
+4. Confirm: `GET /api/pbx/live` returns `ok: true` with `version`,
+   `uptimeSec`, `latencyMs`, `summary`, `channels` and `peers`.
+
+`CoreStatus` returns `CoreStartupDate`/`CoreStartupTime` but **no** uptime or
+version; uptime is derived from those fields and the version comes from a
+separate `CoreSettings` call (`AsteriskVersion`). Keep that in mind when
+porting this view to another manager client.

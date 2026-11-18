@@ -17,6 +17,7 @@ if (typeof net_1.default.setDefaultAutoSelectFamily === 'function') {
     net_1.default.setDefaultAutoSelectFamily(false);
 }
 const ami_client_1 = require("./ami-client");
+const pbx_live_1 = require("./pbx-live");
 const auth_guard_1 = require("./auth-guard");
 const call_recorder_1 = require("./call-recorder");
 const release_bundle_1 = require("./release-bundle");
@@ -1004,6 +1005,12 @@ function createApp(viciBridge) {
             bridge: viciBridge ? viciBridge.getStatus() : null,
         });
     });
+    // Live Asterisk state for the "PBX Live" tab. Read-only: the AMI account it
+    // uses holds `write = reporting` only, so no call control is possible.
+    app.get('/api/pbx/live', asyncRoute(async (_req, res) => {
+        const snapshot = await (0, pbx_live_1.fetchPbxLive)((0, db_1.getConsoleState)().vici);
+        res.status(snapshot.ok ? 200 : 502).json(snapshot);
+    }));
     app.get('/api/vici/logs.csv', (_req, res) => {
         const csv = (0, db_1.exportBridgeLogsCsv)(200);
         const stamp = new Date().toISOString().slice(0, 10);

@@ -11,6 +11,7 @@ if (typeof net.setDefaultAutoSelectFamily === 'function') {
 }
 
 import { AsteriskAmiClient } from './ami-client';
+import { fetchPbxLive } from './pbx-live';
 import {
   apiAuthMiddleware,
   clearAuthCookie,
@@ -1143,6 +1144,13 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       bridge: viciBridge ? viciBridge.getStatus() : null,
     });
   });
+
+  // Live Asterisk state for the "PBX Live" tab. Read-only: the AMI account it
+  // uses holds `write = reporting` only, so no call control is possible.
+  app.get('/api/pbx/live', asyncRoute(async (_req: Request, res: Response) => {
+    const snapshot = await fetchPbxLive(getConsoleState().vici);
+    res.status(snapshot.ok ? 200 : 502).json(snapshot);
+  }));
 
   app.get('/api/vici/logs.csv', (_req: Request, res: Response) => {
     const csv = exportBridgeLogsCsv(200);
