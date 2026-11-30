@@ -9,7 +9,8 @@
 import { listAlerts } from './alerts';
 import { listBridgeCallLogs } from './db';
 import { getSecretsStatus } from './env-store';
-import { resolveLlmEndpoint, streamChat, ChatMessage } from './own-llm';
+import { resolveLlmEndpoint, streamChat, ChatMessage, ChatTool } from './own-llm';
+import { PLAYBOOKS, listPlaybooks } from './cto-playbooks';
 import type { ConsoleState } from './types';
 
 export const ASSISTANT_NAME = 'CTO Assistant';
@@ -28,6 +29,7 @@ WHAT YOU ARE AND ARE NOT
 PROJECT GROUND TRUTH (verify against the snapshot before relying on it)
 - Node/TypeScript app behind Nginx: public HTTPS 533, app 127.0.0.1:534, systemd service voice-agent-bridge. SQLite in WAL mode. Bridge: SIP+RTP UDP 5062 (G.711 mu-law), AudioSocket TCP 9092.
 - Call route: customer -> dialer A in-group -> bot remote agents (lines 9003-9010) -> carrier AIBRIDGE -> console SIP bridge -> bot -> transfer: console asks VICIdial (agent API ra_call_control, EXTENSIONTRANSFER) to send the call to extension 8200 on dialer A, which dials the closer server (SIP port 7788) into the closer in-group. Backups if that fails: AMI Redirect (AMI TCP 5038), then SIP REFER. A failed transfer ends the call and raises an alert; the real VICIdial error text is kept in the alert.
+- You have read-only tools: get_snapshot, get_alerts, get_recent_calls, get_bridge_status, list_playbooks, get_playbook. Use them to check facts before answering instead of guessing; they only read. Playbooks are your built-in runbooks for common failures.
 - Built-in tools the owner can use: the VICIdial Bridge page (Import from dialer, Pre-deployment test, loopback test), the Alerts list, call records (CDRs), and "npm run check:transfer" on the server.
 - Protect real-time audio code (vici-bridge, live-simulator, g711, opening). Do not suggest blocking work in the audio path.
 
@@ -120,6 +122,31 @@ export function cleanTurns(raw: unknown): AssistantTurn[] {
   return turns;
 }
 
+
+const TOOLS: ChatTool[] = [
+  { name: 'get_snapshot', description: 'Current console snapshot: dialer settings (no secrets), bridge status, campaigns, recent calls, alerts.', parameters: { type: 'object', properties: {} } },
+  { name: 'get_alerts', description: 'Recent alerts with full detail (real error text). Read-only.', parameters: { type: 'object', properties: { limit: { type: 'number' } } } },
+  { name: 'get_recent_calls', description: 'Recent bridge call records (time, bot, disposition, transfer target). Read-only.', parameters: { type: 'object', properties: { limit: { type: 'number' } } } },
+  { name: 'get_bridge_status', description: 'Live bridge listener state and call counters. Read-only.', parameters: { type: 'object', properties: {} } },
+  { name: 'list_playbooks', description: 'List built-in troubleshooting playbooks.', parameters: { type: 'object', properties: {} } },
+  { name: 'get_playbook', description: 'Read one troubleshooting playbook by id.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+];
+
+export function runAssistantTool(name: string, rawArgs: string, state: ConsoleState, bridgeStatus: any | null): string {
+  let args: any = {};
+  try { args = JSON.parse(rawArgs || '{}'); } catch { /* ignore */ }
+  const lim = (d: number) => Math.min(50, Math.max(1, Math.floor(Number(args.limit) || d)));
+  switch (name) {
+    case 'get_snapshot': return buildSnapshot(state, bridgeStatus);
+    case 'get_alerts': return JSON.stringify(listAlerts().alerts.slice(0, lim(15)));
+    case 'get_recent_calls': return JSON.stringify(listBridgeCallLogs(lim(15)).map((l) => ({ at: l.startedAt, seconds: Math.round((l.durationMs || 0) / 1000), bot: l.agentName, disposition: l.disposition, transferredTo: l.transferredTo })));
+    case 'get_bridge_status': return JSON.stringify(bridgeStatus ?? 'bridge service not attached');
+    case 'list_playbooks': return JSON.stringify(listPlaybooks());
+    case 'get_playbook': { const p = PLAYBOOKS[String(args.id || '')]; return p ? `${p.title}\n${p.body}` : 'Unknown playbook. Use list_playbooks.'; }
+    default: return 'Unknown tool. Tools are read-only: ' + TOOLS.map((t) => t.name).join(', ');
+  }
+}
+
 export async function askAssistant(opts: {
   state: ConsoleState;
   bridgeStatus: any | null;
@@ -135,9 +162,18 @@ export async function askAssistant(opts: {
   const system = `${CTO_SYSTEM_PROMPT}\n\n${opts.voice ? 'The owner is LISTENING by voice right now: keep replies to 1-3 short spoken sentences.\n\n' : ''}LIVE SNAPSHOT (verified console data, may be a few seconds old):\n${buildSnapshot(opts.state, opts.bridgeStatus)}`;
   const messages: ChatMessage[] = [{ role: 'system', content: system }, ...opts.turns.map((t) => ({ role: t.role, content: t.content }) as ChatMessage)];
   let reply = '';
-  for await (const ev of streamChat({ endpoint, model: sel.model || 'gpt-4o-mini', messages, temperature: 0.2, fetchImpl: opts.fetchImpl })) {
-    if (ev.type === 'text') reply += ev.delta;
-    if (reply.length > 12000) break;
+  for (let round = 0; round < 5; round++) {
+    let calls: Array<{ id: string; name: string; arguments: string }> = [];
+    reply = '';
+    for await (const ev of streamChat({ endpoint, model: sel.model || 'gpt-4o-mini', messages, tools: TOOLS, temperature: 0.2, fetchImpl: opts.fetchImpl })) {
+      if (ev.type === 'text') reply += ev.delta;
+      if (ev.type === 'tool_calls') calls = ev.calls;
+      if (reply.length > 12000) break;
+    }
+    if (!calls.length) break;
+    messages.push({ role: 'assistant', content: reply || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments } })) });
+    for (const c of calls) messages.push({ role: 'tool', tool_call_id: c.id, content: runAssistantTool(c.name, c.arguments, opts.state, opts.bridgeStatus).slice(0, 12000) });
+    reply = '';
   }
   reply = reply.trim();
   if (!reply) throw new Error('The language model returned an empty answer. Try again.');

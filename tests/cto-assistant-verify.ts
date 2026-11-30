@@ -3,7 +3,8 @@ import http from 'http';
 import net from 'net';
 import { createServerWithSimulator } from '../src/server';
 import { raiseAlert } from '../src/alerts';
-import { cleanTurns, synthesizeSpeech, transcribeAudio } from '../src/cto-assistant';
+import { cleanTurns, synthesizeSpeech, transcribeAudio, runAssistantTool, askAssistant } from '../src/cto-assistant';
+import { getConsoleState } from '../src/db';
 
 (async () => {
   const seen: any[] = [];
@@ -70,6 +71,41 @@ import { cleanTurns, synthesizeSpeech, transcribeAudio } from '../src/cto-assist
     server.close();
     llm.close();
     await viciBridge!.stop?.();
+  }
+
+
+  // Tools: the model asks for a playbook, gets it, then answers using it. Tools are read-only.
+  {
+    const rounds: any[] = [];
+    const toolLlm = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (d) => (body += d));
+      req.on('end', () => {
+        const m = JSON.parse(body).messages;
+        rounds.push(m);
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        const last = m[m.length - 1];
+        if (last.role !== 'tool') {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'get_playbook', arguments: '{"id":"transfer-failure"}' } }, { index: 1, id: 'c2', function: { name: 'get_alerts', arguments: '{"limit":3}' } }] } }] })}\n\n`);
+        } else {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Used tools: ' + m.filter((x: any) => x.role === 'tool').length } }] })}\n\n`);
+        }
+        res.end('data: [DONE]\n\n');
+      });
+    });
+    await new Promise<void>((r) => toolLlm.listen(0, '127.0.0.1', () => r()));
+    const reply = await askAssistant({
+      state: getConsoleState(), bridgeStatus: null, turns: [{ role: 'user', content: 'transfer failed' }],
+      env: { OWN_LLM_BASE_URL: `http://127.0.0.1:${(toolLlm.address() as net.AddressInfo).port}` },
+    });
+    assert.equal(reply, 'Used tools: 2');
+    const toolMsgs = rounds[1].filter((x: any) => x.role === 'tool');
+    assert.ok(/ra_call_control|remote agent|8200/i.test(toolMsgs[0].content), 'the playbook text reaches the model');
+    assert.ok(rounds[0].length >= 2 && rounds[0][0].role === 'system');
+    assert.ok(/Unknown tool/.test(runAssistantTool('restart_service', '{}', getConsoleState(), null)), 'there is no tool that can act');
+    assert.ok(/Unknown playbook/.test(runAssistantTool('get_playbook', '{"id":"nope"}', getConsoleState(), null)));
+    toolLlm.close();
+    console.log('✓ assistant tools: read-only tools and playbooks are called through the model loop; no action tool exists');
   }
 
   // Deepgram calls with an injected fetch (no network)
