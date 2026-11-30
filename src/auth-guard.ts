@@ -379,6 +379,7 @@ export function apiAuthMiddleware(req: Request, res: Response, next: NextFunctio
       p === '/vici/verify' ||
       p === '/vici/carrier/compare' ||
       p === '/vici/dialer-import' ||
+      p === '/vici/dialer-config' ||
       p.startsWith('/assistant/') ||
       p === '/vici/predeploy-test' ||
       p === '/vici/carrier/check' ||
