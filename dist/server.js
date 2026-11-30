@@ -844,7 +844,8 @@ function createApp(viciBridge) {
                     return;
                 }
             }
-            const { state, changes, revisionId } = (0, db_1.saveConsoleState)(bodyState);
+            const guarded = (0, state_guard_1.enforceLockedProfiles)((0, db_1.getConsoleState)(), (0, defaults_1.normalizeState)(bodyState));
+            const { state, changes, revisionId } = (0, db_1.saveConsoleState)(guarded);
             res.json({
                 ok: true,
                 changes,

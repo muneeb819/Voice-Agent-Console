@@ -13,6 +13,24 @@ import { isValidVoiceId } from './voice-pick';
 import { normalizeLinePersonas } from './line-personas';
 
 
+export function normalizeProfile(raw: any): import('./types').AgentProfile | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v : '').trim().slice(0, max);
+  const level = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(5, Math.max(1, n)) : 3; };
+  return {
+    role: text(raw.role, 120),
+    company: text(raw.company, 120),
+    age: text(raw.age, 30),
+    gender: text(raw.gender, 30),
+    toneNotes: text(raw.toneNotes, 400),
+    accent: text(raw.accent, 80),
+    warmth: level(raw.warmth),
+    energy: level(raw.energy),
+    campaignId: text(raw.campaignId, 80),
+    locked: Boolean(raw.locked),
+  };
+}
+
 function normalizeFlow(raw: any, skillsDefault = true): import('./types').AgentFlow {
   const f = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const text = (v: unknown, fallback: string, max: number) => (typeof v === 'string' ? v : fallback).slice(0, max);
@@ -1125,6 +1143,7 @@ export function normalizeState(raw: any): ConsoleState {
           linePersonas: normalizeLinePersonas(a.linePersonas),
           behavior,
           flow: normalizeFlow(a.flow, agentId !== 'a_qa'),
+          ...(normalizeProfile(a.profile) ? { profile: normalizeProfile(a.profile) } : {}),
           stt: {
             keyterms: String(a.stt?.keyterms ?? ''),
             eot: num(a.stt?.eot, 0.55, 0.1, 0.9),

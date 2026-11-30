@@ -281,6 +281,26 @@
       </div>
     </div>
 
+    <!-- New Agent pop-up -->
+    <div class="modal-backdrop" id="agent-wizard-modal" hidden>
+      <div class="modal">
+        <div class="modal-head">
+          <h3>New agent</h3>
+          <button class="g" id="agent-wizard-close" type="button" aria-label="Close new agent">✕</button>
+        </div>
+        <div class="note" style="margin-bottom: 10px">
+          Fill in who the agent is. Each answer is saved as its own field and written into a short, labelled profile at the top of the agent's
+          instructions. Name and campaign are locked once saved.
+        </div>
+        <div id="agent-wizard-form"></div>
+        <div class="note" id="agent-wizard-msg" style="white-space: pre-line"></div>
+        <div class="modal-foot">
+          <button class="g" id="agent-wizard-cancel" type="button">Cancel</button>
+          <button id="agent-wizard-create" type="button">Create agent</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Server-side.env API Keys Modal -->
     <div class="modal-backdrop" id="keys-modal" hidden>
       <div class="modal">

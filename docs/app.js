@@ -2126,6 +2126,7 @@
     const primary = ids.includes(legacy) ? legacy : ids[0] || '';
     return primary ? [primary, ...ids.filter((id) => id !== primary)] : ids;
   };
+  const assignedForNotice = (campaign) => campaignAgentIds(campaign).some((id) => S.agents.find((agent) => agent.id === id)?.injectCampaignDisclosure);
   const campaignHasAgent = (campaign, agentId) => campaignAgentIds(campaign).includes(agentId);
   const primaryCampaignAgent = (campaign) => S.agents.find((agent) => agent.id === campaignAgentIds(campaign)[0]);
   const assignCampaignAgent = (campaign, agentId, assigned) => {
@@ -2590,7 +2591,9 @@
     push(Boolean((c.viciCampaign || '').trim()), 'VICIdial campaign ID set');
     push(isValidXfer(c.xferType || 'ingroup', c.xferTarget), 'Live-agent transfer target set');
     push(Boolean(c.dnc), 'DNC scrub enabled');
-    push(Boolean((c.disclosure || '').trim()), 'Recording disclosure line present', true);
+    // Recording notice: always required for Medicare campaigns; optional elsewhere (checked only when a bot is set to speak it).
+    const isMedicareNotice = /medicare/i.test(`${c.name || ''} ${c.viciCampaign || ''}`);
+    if (isMedicareNotice || assignedForNotice(c)) push(Boolean((c.disclosure || '').trim()), isMedicareNotice ? 'Recording disclosure line present (required for Medicare)' : 'Recording notice is turned on, and its text is written', true);
     push(sMin !== null && eMin !== null && sMin < eMin && isValidTz(c.tz), `Calling window valid (${c.start} – ${c.end})`);
     const assignedAgents = campaignAgentIds(c)
       .map((id) => S.agents.find((agent) => agent.id === id))
@@ -2875,6 +2878,14 @@
     "a.flow.repeatLine": "What the bot says when it did not catch the caller's words.",
     "a.flow.noAnswerLine": "What the bot says when the caller stays silent.",
     "a.flow.noAnswerRepeats": "How many times to ask if anyone is there. 0 means say the greeting instead.",
+    "a.profile.role": "The agent's job title. Written into the short profile the bot reads at the top of its instructions.",
+    "a.profile.company": "The company the agent speaks for. Written into the profile the bot reads first.",
+    "a.profile.age": "The agent's age as a persona, for how it talks about itself. Optional.",
+    "a.profile.gender": "The agent's gender as a persona, for how it talks about itself. Optional.",
+    "a.profile.accent": "Accent or speaking style in words. Shapes word choice and rhythm; the sound itself comes from the voice you pick.",
+    "a.profile.toneNotes": "Anything else about the agent's manner, in your own words, such as patient with older callers.",
+    "a.profile.warmth": "1 is reserved and businesslike, 5 is very warm and caring. Written into the profile the bot reads.",
+    "a.profile.energy": "1 is very calm and unhurried, 5 is high-energy and lively. Written into the profile the bot reads.",
     "a.flow.defaultSkillsEnabled": "Human conversation craft, spoken delivery and a steady persona. Every new, duplicated and saved bot has it. Dropped first if a call's instructions get too long.",
     "a.flow.voiceDeliveryEnabled": "Adds guidance on intonation, pace and phrasing to the bot's instructions. It is dropped first if a call's instructions get too long.",
     "a.flow.voiceDelivery": "How the bot should sound: pace, warmth, pauses, sentence length. Leave blank to restore the default.",
@@ -5628,7 +5639,8 @@
     const authRequired = srv?.inventory?.authEnforced === true;
     const instantCount = agents.filter((ag) => ag.behavior?.bargeIn === 'instant').length;
     const rate8kCount = agents.filter((ag) => Number(ag.audio?.inRate) === 8000).length;
-    const discCount = campaigns.filter((cp) => String(cp.disclosure || '').trim().length >= 8).length;
+    const discCount = campaigns.filter((cp) => assignedForNotice(cp) && String(cp.disclosure || '').trim().length >= 8).length;
+    const noticeOnCount = campaigns.filter((cp) => assignedForNotice(cp)).length;
     const avgTtfb = Number(srv?.traffic?.avgTtfbMs || 0);
     // Readiness is the fraction of actual configuration checks that pass.
     // Unrun QA, browser audio overrides and unavailable server telemetry are
@@ -5672,7 +5684,7 @@
         label: 'Campaign safety configuration',
         score: passed(safetyChecks),
         max: safetyChecks.length,
-        detail: `${discCount}/${campaigns.length} disclosures; operator verification still required`,
+        detail: `${noticeOnCount}/${campaigns.length} campaigns speak a recording notice (optional); operator verification still required`,
       },
       {
         id: 'qa_readiness',
@@ -6250,6 +6262,34 @@
       .sort((a, b) => (a.level === b.level ? b.scopes.length - a.scopes.length : a.level === 'er' ? -1 : 1));
   }
 
+  // Name, campaign and the separate "who is this agent" fields. Agents made with the New Agent pop-up have a profile;
+  // once locked, name and campaign are read-only here and everywhere else (the server enforces it too).
+  function renderAgentIdentity(a) {
+    const p = a.profile;
+    if (!p) {
+      return `${F('Agent name', 'a.name')}${renderAgentCampaignAssignment(a)}
+     <div class="note">Optional: <button class="g" id="agent-add-profile" type="button">Add profile fields</button> to describe who this agent is (role, company, age, accent, warmth) in separate fields.</div>`;
+    }
+    const campaign = S.campaigns.find((c) => c.id === p.campaignId);
+    const identity = p.locked
+      ? `<div class="row"><div class="fld"><label>Agent name 🔒</label><input value="${esc(a.name)}" readonly></div>
+         <div class="fld"><label>Campaign 🔒</label><input value="${esc(campaign ? campaign.name : '—')}" readonly></div></div>
+         <div class="note">Name and campaign are locked. To change them, duplicate this agent or create a new one.</div>`
+      : `${F('Agent name', 'a.name')}
+         <div class="fld"><label for="agent-profile-campaign">Campaign</label>
+          <select id="agent-profile-campaign"><option value="">Choose a campaign…</option>${S.campaigns
+            .map((c) => `<option value="${esc(c.id)}" ${c.id === p.campaignId ? 'selected' : ''}>${esc(c.name)}</option>`)
+            .join('')}</select></div>
+         <div class="note">Pick the campaign, then lock. After locking, name and campaign cannot be edited.
+          <button class="g" id="agent-lock-profile" type="button" ${p.campaignId ? '' : 'disabled'}>Lock name and campaign</button></div>`;
+    return `${identity}
+     <h2>Agent profile</h2>
+     <div class="row">${F('Role / designation', 'a.profile.role')}${F('Company', 'a.profile.company')}</div>
+     <div class="row r3">${F('Age', 'a.profile.age')}${F('Gender', 'a.profile.gender')}${F('Accent / speaking style', 'a.profile.accent')}</div>
+     ${F('Anything else about manner', 'a.profile.toneNotes')}
+     <div class="row">${F('Warmth (1 reserved … 5 very warm)', 'a.profile.warmth', 'number', [], 'min="1" max="5" step="1"')}${F('Energy (1 calm … 5 lively)', 'a.profile.energy', 'number', [], 'min="1" max="5" step="1"')}</div>`;
+  }
+
   function renderAgentCampaignAssignment(agent) {
     const assigned = campaignsForAgent(agent.id);
     return `<fieldset class="assignment-box"><legend>Assigned campaigns</legend>
@@ -6683,8 +6723,7 @@
     <div class="card">
      ${renderSelectorBar('a')}
      ${renderSmokePanel('agent')}
-     ${F('Agent name', 'a.name')}
-     ${renderAgentCampaignAssignment(a)}
+     ${renderAgentIdentity(a)}
      ${F('Call handling direction', 'a.mode', 'sel', [
        ['outbound', 'Outbound – VICIdial dials lead, bot engages on answer'],
        ['inbound', 'Inbound – VICIdial In-Group routes caller to bot'],
@@ -6886,7 +6925,7 @@
       ${F('Target In-Group / Exten / DID', 'c.xferTarget')}
      </div>
      ${F('Fallback if no live closer available', 'c.fallback')}
-     ${F('Call recording disclosure (auto-prepended to bot greeting when enabled)', 'c.disclosure')}
+     ${F('Call recording notice text (optional; spoken only by bots that have the notice turned on)', 'c.disclosure')}
      <h2>️ Compliance &amp; Rules</h2>
      <div class="note wn">These rules are attached to this campaign and injected into its assigned bot’s live prompt. Write campaign-specific, actionable rules and review all claims with your compliance owner. This console is not legal advice or a compliance certification.</div>
      ${F('Mandatory campaign-specific rules and prohibited claims (20–8,000 characters)', 'c.complianceRules', 'ta', [], 'style="min-height:180px" maxlength="8000"')}
@@ -7009,6 +7048,9 @@
       const curMode = effectiveSimulatorMode();
       const hasDgKey = Boolean(secretsStatus?.DEEPGRAM_API_KEY?.configured);
       const simCampaigns = campaignsForAgent(a.id);
+      // An agent that belongs to exactly one campaign tests with it automatically; its campaign, persona, voice and
+      // intro all come from the agent's saved settings.
+      if (!sim.campaignId && !sim.active && !sim.connecting && simCampaigns.length === 1) setSimulatorCampaign(simCampaigns[0].id, a.id);
       const simCampaign = simulatorCampaign(a.id);
       const simCampaignBlockers = simCampaign
         ? [
@@ -7048,7 +7090,7 @@
      <div class="row" style="margin-top:8px">
       <div>
        <label for="sim-campaign">Campaign for this call (required)</label>
-       <select id="sim-campaign" ${sim.active || sim.connecting ? 'disabled' : ''}>
+       <select id="sim-campaign" ${sim.active || sim.connecting || simCampaigns.length === 1 ? 'disabled' : ''}>
         ${
           simCampaigns.length
             ? `${!simCampaign ? '<option value="" selected>Choose a campaign for this call…</option>' : ''}${simCampaigns.map((campaign) => `<option value="${esc(campaign.id)}" ${campaign.id === simCampaign?.id ? 'selected' : ''}>${esc(campaign.name)} · ${esc(campaign.viciCampaign || 'no VICIdial ID')}</option>`).join('')}`
@@ -8418,6 +8460,127 @@
     }
   }
 
+  // ==================== NEW AGENT POP-UP ====================
+  // Who the agent is, asked as separate fields. Each answer lands in the setting that already owns it (voice, tone,
+  // self-introduction, greeting, flow, instructions); only what had no home (role, company, age, gender, accent,
+  // warmth, energy, campaign) goes into the new profile. Name and campaign lock when the agent is created.
+  const WIZARD_TONES = [
+    ['warm_empathetic', 'Warm, caring & empathetic'],
+    ['energetic_upbeat', 'Bright, upbeat & friendly'],
+    ['charismatic_closer', 'Confident & persuasive'],
+    ['calm_concierge', 'Calm, articulate & executive'],
+  ];
+  const wizardEl = (id) => document.getElementById(id);
+  function wizardVoiceOptions(selected) {
+    const opts = botVoiceOptions({ tts: { voice: selected || '' } });
+    return opts.map((o) => `<option value="${esc(o[0])}" ${o[0] === selected ? 'selected' : ''}>${esc(o[1])}</option>`).join('');
+  }
+  function openAgentWizard() {
+    const modal = wizardEl('agent-wizard-modal');
+    const form = wizardEl('agent-wizard-form');
+    if (!modal || !form) return;
+    wizardEl('agent-wizard-msg').textContent = '';
+    const fld = (id, label, control) => `<div class="fld"><label for="${id}">${label}</label>${control}</div>`;
+    const inp = (id, ph = '', attrs = '') => `<input id="${id}" placeholder="${esc(ph)}" ${attrs}>`;
+    const sel = (id, opts, val = '') =>
+      `<select id="${id}">${opts.map((o) => `<option value="${esc(o[0])}" ${String(o[0]) === String(val) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+    const campaigns = S.campaigns.length
+      ? [['', 'Choose a campaign…'], ...S.campaigns.map((c) => [c.id, c.name])]
+      : [['', 'No campaign exists yet (you can assign one later)']];
+    form.innerHTML = `
+     <h4>1. Identity</h4>
+     <div class="row">${fld('aw-name', 'Agent name (locked after saving)', inp('aw-name', 'for example Jessica', 'maxlength="80"'))}
+      ${fld('aw-role', 'Role / designation', inp('aw-role', 'for example Medicare benefits assistant', 'maxlength="120"'))}</div>
+     <div class="row">${fld('aw-company', 'Company', inp('aw-company', 'who the agent speaks for', 'maxlength="120"'))}
+      ${fld('aw-campaign', 'Campaign (locked after saving)', sel('aw-campaign', campaigns))}</div>
+     <div class="row r3">${fld('aw-age', 'Age', inp('aw-age', 'for example 35', 'maxlength="30"'))}
+      ${fld('aw-gender', 'Gender', inp('aw-gender', 'for example female', 'maxlength="30"'))}
+      ${fld('aw-language', 'Language', sel('aw-language', [['en', 'English'], ['es', 'Spanish']], 'en'))}</div>
+     <h4>2. Manner</h4>
+     <div class="row">${fld('aw-tone', 'Tone', sel('aw-tone', WIZARD_TONES, 'warm_empathetic'))}
+      ${fld('aw-accent', 'Accent / speaking style', inp('aw-accent', 'for example neutral American, friendly Southern', 'maxlength="80"'))}</div>
+     ${fld('aw-toneNotes', 'Anything else about manner, in your own words', inp('aw-toneNotes', 'for example patient with older callers', 'maxlength="400"'))}
+     <div class="row">${fld('aw-warmth', 'Warmth (1 reserved … 5 very warm)', inp('aw-warmth', '', 'type="range" min="1" max="5" step="1" value="4"'))}
+      ${fld('aw-energy', 'Energy (1 calm … 5 lively)', inp('aw-energy', '', 'type="range" min="1" max="5" step="1" value="3"'))}</div>
+     <h4>3. Voice</h4>
+     ${fld('aw-voice', 'Voice', `<select id="aw-voice">${wizardVoiceOptions('')}</select>`)}
+     <div class="row r3">${fld('aw-speed', 'Speed (0.5 slow … 1.5 fast)', inp('aw-speed', '', 'type="number" min="0.5" max="1.5" step="0.05" value="1"'))}
+      ${fld('aw-expr', 'Expressivity (Flux voices)', sel('aw-expr', [[-2, '-2 Calmest'], [-1, '-1 Calm'], [0, '0 Default'], [1, '+1 Animated'], [2, '+2 Expressive']], 0))}
+      ${fld('aw-emotion', 'Emotion strength (self-hosted)', inp('aw-emotion', '', 'type="number" min="0.25" max="2" step="0.05" value="0.5"'))}</div>
+     ${fld('aw-variation', 'Delivery variation (self-hosted, 0.3 steady … 1.5 lively)', inp('aw-variation', '', 'type="number" min="0.3" max="1.5" step="0.05" value="0.8"'))}
+     <div class="note">There is no pitch control in the voice engines used here. To sound higher or lower, pick a different voice.</div>
+     <h4>4. Opening and introduction</h4>
+     ${fld('aw-greeting', 'Opening line (the fallback opening)', `<textarea id="aw-greeting" maxlength="600"></textarea>`)}
+     ${fld('aw-intro', 'Introduction after the caller answers', `<textarea id="aw-intro" maxlength="600"></textarea>`)}
+     ${fld('aw-selfIntro', 'When asked who it is, the agent says', `<textarea id="aw-selfIntro" maxlength="600"></textarea>`)}
+     <h4>5. Conversation features</h4>
+     <label class="chk-label"><input type="checkbox" id="aw-skills" style="width:auto" checked>Default skills set (human conversation craft, spoken delivery, steady persona)</label>
+     <label class="chk-label"><input type="checkbox" id="aw-gestures" style="width:auto" checked>Natural vocal reactions</label>
+     <label class="chk-label"><input type="checkbox" id="aw-qa" style="width:auto" checked>Answer general questions</label>
+     <label class="chk-label"><input type="checkbox" id="aw-notice" style="width:auto">Speak the campaign's recording notice (optional, off by default)</label>
+     <h4>6. Extra instructions</h4>
+     ${fld('aw-prompt', 'Anything else the agent should know (keep it short)', `<textarea id="aw-prompt" style="min-height:110px"></textarea>`)}`;
+    modal.hidden = false;
+    ensureVoiceCatalogLoaded().then(() => {
+      const v = wizardEl('aw-voice');
+      if (v && !modal.hidden) v.innerHTML = wizardVoiceOptions(v.value);
+    });
+    wizardEl('aw-name')?.focus();
+  }
+  function closeAgentWizard() {
+    const modal = wizardEl('agent-wizard-modal');
+    if (modal) modal.hidden = true;
+  }
+  function createAgentFromWizard() {
+    const msg = wizardEl('agent-wizard-msg');
+    const val = (id) => String(wizardEl(id)?.value ?? '').trim();
+    const name = val('aw-name');
+    if (!name) { msg.textContent = 'Enter the agent name.'; return; }
+    if (S.agents.some((a) => String(a.name).trim().toLowerCase() === name.toLowerCase())) {
+      msg.textContent = `An agent named "${name}" already exists. Choose another name.`;
+      return;
+    }
+    const campaignId = val('aw-campaign');
+    if (S.campaigns.length && !campaignId) { msg.textContent = 'Choose the campaign for this agent.'; return; }
+    const campaign = S.campaigns.find((c) => c.id === campaignId);
+    // Structure (technical tuning, functions) comes from the first bot or minimal defaults; identity never does.
+    const structure = S.agents[0] || {
+      mode: 'outbound', language: 'en', acceptViciCalls: true,
+      behavior: { bargeIn: 'instant', bargeInSensitivity: 'balanced', bargeInSensitivityPct: 50, latencyProfile: 'ultra', expressionStyle: 'warm_empathetic', vocalGestures: true, allowGeneralQa: true, selfIntro: '' },
+      stt: { keyterms: '', eot: 0.55, eager: 0.35, eotms: 2000, smartFormat: false },
+      llm: { temp: 0.7, reasoning: 'low' },
+      tts: { speed: 1, expr: 0 },
+      audio: { inEnc: 'linear16', inRate: 8000, outEnc: 'linear16', outRate: 8000 },
+      fnIds: [],
+    };
+    const clone = JSON.parse(JSON.stringify(structure));
+    const num = (id, fallback, min, max) => { const n = Number(val(id)); return Number.isFinite(n) && val(id) !== '' ? Math.min(max, Math.max(min, n)) : fallback; };
+    clone.id = uid('ag');
+    clone.name = name;
+    clone.language = val('aw-language') || 'en';
+    clone.greeting = val('aw-greeting');
+    clone.prompt = val('aw-prompt');
+    clone.randomGreetingEnabled = true;
+    clone.injectCampaignDisclosure = Boolean(wizardEl('aw-notice')?.checked);
+    clone.behavior = { ...(clone.behavior || {}), expressionStyle: val('aw-tone') || 'warm_empathetic', vocalGestures: Boolean(wizardEl('aw-gestures')?.checked), allowGeneralQa: Boolean(wizardEl('aw-qa')?.checked), selfIntro: val('aw-selfIntro') };
+    clone.flow = { ...(clone.flow || {}), introLine: val('aw-intro'), defaultSkillsEnabled: Boolean(wizardEl('aw-skills')?.checked) };
+    clone.tts = { ...(clone.tts || {}), voice: val('aw-voice'), speed: num('aw-speed', 1, 0.5, 1.5), expr: num('aw-expr', 0, -2, 2), expressiveness: num('aw-emotion', 0.5, 0.25, 2), variation: num('aw-variation', 0.8, 0.3, 1.5) };
+    clone.profile = {
+      role: val('aw-role'), company: val('aw-company'), age: val('aw-age'), gender: val('aw-gender'),
+      toneNotes: val('aw-toneNotes'), accent: val('aw-accent'),
+      warmth: num('aw-warmth', 4, 1, 5), energy: num('aw-energy', 3, 1, 5),
+      campaignId: campaign ? campaign.id : '', locked: Boolean(campaign),
+    };
+    S.agents.push(clone);
+    S.tests[clone.id] = [];
+    if (campaign) assignCampaignAgent(campaign, clone.id, true);
+    cur.a = clone.id;
+    closeAgentWizard();
+    render();
+    updateHeaderStatus();
+    updateLivePreview();
+  }
+
   function openKeysModal() {
     const modal = document.getElementById('keys-modal');
     const form = document.getElementById('keys-form');
@@ -9252,6 +9415,27 @@
       return;
     }
 
+    if (b.id === 'agent-wizard-close' || b.id === 'agent-wizard-cancel') { closeAgentWizard(); return; }
+    if (b.id === 'agent-wizard-create') { createAgentFromWizard(); return; }
+    if (b.id === 'agent-add-profile') {
+      const a = A();
+      if (a && !a.profile) {
+        const only = campaignsForAgent(a.id);
+        a.profile = { role: '', company: '', age: '', gender: '', toneNotes: '', accent: '', warmth: 3, energy: 3, campaignId: only.length === 1 ? only[0].id : '', locked: false };
+        render();
+        updateLivePreview();
+      }
+      return;
+    }
+    if (b.id === 'agent-lock-profile') {
+      const a = A();
+      if (a?.profile?.campaignId && S.campaigns.some((c) => c.id === a.profile.campaignId)) {
+        a.profile.locked = true;
+        render();
+        updateHeaderStatus();
+      }
+      return;
+    }
     if (b.id === 'btn-keys') {
       openKeysModal();
       return;
@@ -9880,47 +10064,7 @@
           updateLivePreview();
         }
       } else if (kind === 'a' && act === 'new') {
-        // New bot: blank identity/script on a usable structure — never a copy
-        // of another bot's prompt. Structure comes from the first bot (or
-        // minimal defaults) so the form renders; the operator writes the script.
-        const structure = arr[0] || {
-          mode: 'outbound',
-          language: 'en',
-          acceptViciCalls: true,
-          behavior: {
-            bargeIn: 'instant',
-            bargeInSensitivity: 'balanced',
-            bargeInSensitivityPct: 50,
-            latencyProfile: 'ultra',
-            expressionStyle: 'warm_empathetic',
-            vocalGestures: true,
-            allowGeneralQa: true,
-            selfIntro: '',
-          },
-          stt: { keyterms: '', eot: 0.55, eager: 0.35, eotms: 2000, smartFormat: false },
-          llm: { temp: 0.7, reasoning: 'low' },
-          tts: { speed: 1, expr: 0 },
-          audio: { inEnc: 'linear16', inRate: 8000, outEnc: 'linear16', outRate: 8000 },
-          fnIds: [],
-        };
-        const clone = JSON.parse(JSON.stringify(structure));
-        clone.id = uid('ag');
-        clone.name = `Untitled Agent ${arr.length + 1}`;
-        clone.greeting = '';
-        clone.prompt = '';
-        clone.randomGreetingEnabled = true;
-        clone.injectCampaignDisclosure = false;
-        arr.push(clone);
-        cur.a = clone.id;
-        S.tests[clone.id] = [];
-        render();
-        updateHeaderStatus();
-        updateLivePreview();
-        const nameInput = document.querySelector('[data-p="a.name"]');
-        if (nameInput) {
-          nameInput.focus();
-          nameInput.select();
-        }
+        openAgentWizard();
       } else if (kind === 'a' && act === 'dup') {
         // Duplicate bot: full copy of the selected bot (prompt, behavior,
         // tuning, functions) under a new ID. Campaign assignment lives on
@@ -9928,6 +10072,7 @@
         const clone = JSON.parse(JSON.stringify(currentObj));
         clone.id = uid('ag');
         clone.name = `${currentObj.name} (Copy)`;
+        if (clone.profile) clone.profile = { ...clone.profile, locked: false, campaignId: '' };
         // A copy should not sound like the original: ask for a female voice no other bot uses.
         if (globalServiceProvider('tts')?.type === 'deepgram') {
           const taken = arr.map((x) => x.tts?.voice || S.services?.tts?.model || '').filter(Boolean);
@@ -10041,6 +10186,7 @@
   document.addEventListener('mousedown', (e) => {
     if (e.target?.id === 'theme-modal') e.target.hidden = true;
     else if (e.target?.id === 'keys-modal') e.target.hidden = true;
+    else if (e.target?.id === 'agent-wizard-modal') e.target.hidden = true;
   });
 
   // Enter key on live simulator utterance input, auth login input, and Escape for modals
@@ -10048,8 +10194,10 @@
     if (e.key === 'Escape') {
       const tm = document.getElementById('theme-modal');
       const km = document.getElementById('keys-modal');
+      const wm = document.getElementById('agent-wizard-modal');
       if (tm && !tm.hidden) tm.hidden = true;
       else if (km && !km.hidden) km.hidden = true;
+      else if (wm && !wm.hidden) wm.hidden = true;
       return;
     }
     if (e.key === 'Enter' && e.target?.id === 'sim-inject-input') {
@@ -10150,6 +10298,18 @@
       return;
     }
 
+    if (t.id === 'agent-profile-campaign') {
+      const a = A();
+      if (a?.profile && !a.profile.locked) {
+        // One agent, one campaign: leave every other campaign and join the chosen one.
+        for (const c of S.campaigns) assignCampaignAgent(c, a.id, c.id === t.value);
+        a.profile.campaignId = t.value;
+        render();
+        updateLivePreview();
+        updateHeaderStatus();
+      }
+      return;
+    }
     if (t.dataset.agentCampaign) {
       const campaign = S.campaigns.find((entry) => entry.id === t.dataset.agentCampaign);
       if (campaign) assignCampaignAgent(campaign, A().id, t.checked);

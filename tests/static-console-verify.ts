@@ -394,12 +394,20 @@ async function run() {
     const cd = crud.d;
     const beforeAgents = crud.state().agents.length;
     const beforeCampaigns = crud.state().campaigns.length;
-    // New bot: blank identity/script, new ID, save dock opens.
+    // New bot: the New Agent pop-up opens; creating from it adds a blank-script agent and opens the save dock.
     crud.click(cd.getElementById('new-a')!); await tick();
+    assert.equal(cd.getElementById('agent-wizard-modal')!.hidden, false, 'New bot opens the New Agent pop-up');
+    crud.click(cd.getElementById('agent-wizard-create')!); await tick();
+    assert.match(cd.getElementById('agent-wizard-msg')!.textContent || '', /name/i, 'Pop-up asks for a name first');
+    (cd.getElementById('aw-name') as HTMLInputElement).value = 'Wizard Test';
+    const campSel = cd.getElementById('aw-campaign') as HTMLSelectElement;
+    campSel.value = Array.from(campSel.options).find((o) => o.value)!.value;
+    crud.click(cd.getElementById('agent-wizard-create')!); await tick();
+    assert.equal(cd.getElementById('agent-wizard-modal')!.hidden, true, 'Pop-up closes after creating');
     assert.equal(cd.getElementById('save-dock')!.hidden, false, 'New bot opens the save dock');
     assert.equal((cd.querySelector('[data-p="a.prompt"]') as HTMLTextAreaElement).value, '', 'New bot starts with an empty prompt (not a copy)');
     assert.equal((cd.querySelector('[data-p="a.greeting"]') as HTMLTextAreaElement).value, '', 'New bot starts with an empty opening');
-    assert.match((cd.querySelector('[data-p="a.name"]') as HTMLInputElement).value, /Untitled Agent/, 'New bot is named');
+    assert.equal((cd.querySelector('input[readonly]') as HTMLInputElement).value, 'Wizard Test', 'New bot is named from the pop-up and its name is locked');
     // Duplicate bot: full copy of the selected bot's prompt.
     (cd.getElementById('sel-a') as HTMLSelectElement).value = 'a_nova'; crud.change(cd.getElementById('sel-a')!);
     const novaPrompt = (cd.querySelector('[data-p="a.prompt"]') as HTMLTextAreaElement).value;
