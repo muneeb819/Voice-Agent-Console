@@ -2024,6 +2024,10 @@
     ws: null,
     verifyRunning: false,
     verifyResult: null,
+    carrier: null,
+    carrierCompare: null,
+    carrierPath: null,
+    carrierRunning: '',
     simRunning: false,
     simTransport: 'sip_rtp',
     simScenario: 'medicare_qualified_xfer',
@@ -4711,6 +4715,9 @@
       if (anaData.ok) {
         viciMon.analytics = anaData.analytics || null;
       }
+      if (!viciMon.carrier) {
+        try { const cr = await (await fetch('/api/vici/carrier')).json(); if (cr && cr.ok) viciMon.carrier = cr.sheet; } catch {}
+      }
       if (tab === 'vici' || tab === 'wallboard') render();
       else if (tab === 'dashboard') renderExecutiveCommandDeck();
     } catch {}
@@ -4950,6 +4957,66 @@
     </div>`,
       )
       .join('');
+  }
+
+  async function runCarrierAction(kind) {
+    if (serverlessCloudMode || viciMon.carrierRunning) return;
+    viciMon.carrierRunning = kind;
+    render();
+    try {
+      const res = await fetch(kind === 'compare' ? '/api/vici/carrier/compare' : '/api/vici/carrier/check', { method: 'POST' });
+      const data = await res.json();
+      if (kind === 'compare') viciMon.carrierCompare = data.ok ? data.comparison : { readOk: false, verdict: 'unknown', items: [], summary: data.error || 'Check failed.' };
+      else viciMon.carrierPath = data.ok ? data.rows : [{ id: 'err', hop: 'Check failed', ok: false, detail: data.error || 'Request failed' }];
+    } catch (err) {
+      const msg = err && err.message ? err.message : 'Request failed';
+      if (kind === 'compare') viciMon.carrierCompare = { readOk: false, verdict: 'unknown', items: [], summary: msg };
+      else viciMon.carrierPath = [{ id: 'err', hop: 'Check failed', ok: false, detail: msg }];
+    } finally {
+      viciMon.carrierRunning = '';
+      render();
+    }
+  }
+
+  function renderCarrierCard() {
+    if (serverlessCloudMode) return '';
+    const sheet = viciMon.carrier;
+    const cmp = viciMon.carrierCompare;
+    const path = viciMon.carrierPath;
+    const verdictText = { good: 'Carrier looks good', warn: 'Carrier needs a look', bad: 'Console and dialer differ', unknown: 'Not checked yet' };
+    const verdict = cmp ? cmp.verdict : 'unknown';
+    if (cmp && verdict === 'unknown') verdictText.unknown = 'Could not check the dialer';
+    const cls = verdict === 'good' ? 'ok' : verdict === 'bad' ? 'wn' : '';
+    const mark = (st) => (st === 'match' ? '<span class="ok">✓</span>' : st === 'differs' ? '<span class="wn">✗</span>' : '<span>–</span>');
+    const rowsHtml = cmp && cmp.items && cmp.items.length
+      ? `<table class="tbl" style="width:100%;font-size:12px;margin-top:8px"><tr><th></th><th style="text-align:left">Setting</th><th style="text-align:left">This console</th><th style="text-align:left">On the dialer</th></tr>${cmp.items
+          .map((i) => `<tr><td>${mark(i.status)}</td><td>${esc(i.label)}${i.hint ? `<div class="hint" style="opacity:.75">${esc(i.hint)}</div>` : ''}</td><td><code>${esc(i.console)}</code></td><td><code>${esc(i.dialer)}</code></td></tr>`)
+          .join('')}</table>`
+      : '';
+    const pathHtml = path
+      ? `<div style="margin-top:8px;font-size:12px">${path
+          .map((r) => `<div>${r.ok === null ? '–' : r.ok ? '<span class="ok">✓</span>' : '<span class="wn">✗</span>'} <b>${esc(r.hop)}</b>: ${esc(r.detail)}</div>`)
+          .join('')}</div>`
+      : '';
+    return `
+     <h2>Carrier &amp; dialplan <span class="hint" style="font-weight:400">as set on your VICIdial dialer</span></h2>
+     <div class="note ${cls}"><b>${esc(verdictText[verdict] || verdictText.unknown)}.</b> ${esc(cmp ? cmp.summary : 'Press “Compare with dialer” to read the carrier that is really running on your dialer and compare it with this console’s settings.')}</div>
+     <div class="bar" style="margin:8px 0">
+      <button class="b" id="btn-carrier-compare" ${viciMon.carrierRunning ? 'disabled' : ''}>${viciMon.carrierRunning === 'compare' ? '⏳ Reading the dialer…' : 'Compare with dialer'}</button>
+      <button class="g" id="btn-carrier-check" ${viciMon.carrierRunning ? 'disabled' : ''}>${viciMon.carrierRunning === 'check' ? '⏳ Testing the route…' : 'Test the transfer route'}</button>
+     </div>
+     ${rowsHtml}
+     ${pathHtml}
+     ${
+       sheet
+         ? `<details style="margin-top:10px"><summary><b>Paste into VICIdial</b> (Admin → Carriers → ${esc(sheet.carrierId)})</summary>
+      <div class="note">Carrier ID <code>${esc(sheet.carrierId)}</code> · Protocol <code>${esc(sheet.protocol)}</code> · Server IP <code>${esc(sheet.serverIp)}</code> · Registration string: leave blank.<br>To change these values, edit the bridge host, SIP port or extension in Settings; this card then shows what the dialer should have.</div>
+      <div class="bar"><button class="g" data-copy-carrier="account">Copy account entry</button> <button class="g" data-copy-carrier="dialplan">Copy dialplan entry</button></div>
+      <pre style="max-height:180px;overflow:auto;font-size:11px">${esc(sheet.accountEntry)}</pre>
+      <pre style="max-height:220px;overflow:auto;font-size:11px">${esc(sheet.dialplanEntry)}</pre>
+     </details>`
+         : ''
+     }`;
   }
 
   async function runViciConnectivityCheck() {
@@ -7477,6 +7544,7 @@
      </div>
 
      <div class="note wn">Loopback test CDRs are mixed with bridge history. Their mock VICIdial successes do not confirm real transfers, dispositions or DNC updates; older records may not distinguish tests from live calls.</div>
+     ${renderCarrierCard()}
      <h2>Recent SQLite Bridge Call CDRs &amp; VICIdial API Trail <button class="g" id="btn-clear-vici-logs" style="font-size:11px;padding:3px 8px;text-transform:none">Clear CDRs</button></h2>
      <div id="vici-cdr-box">${renderBridgeCdrList()}</div>
      <div class="note">
@@ -9732,6 +9800,24 @@
 
     if (b.id === 'btn-vici-sim') {
       await runViciLoopbackSim();
+      return;
+    }
+    if (b.id === 'btn-carrier-compare') {
+      await runCarrierAction('compare');
+      return;
+    }
+    if (b.id === 'btn-carrier-check') {
+      await runCarrierAction('check');
+      return;
+    }
+    if (b.dataset && b.dataset.copyCarrier) {
+      const text = viciMon.carrier ? (b.dataset.copyCarrier === 'account' ? viciMon.carrier.accountEntry : viciMon.carrier.dialplanEntry) : '';
+      try {
+        await navigator.clipboard.writeText(text);
+        b.textContent = 'Copied ✓';
+      } catch {
+        b.textContent = 'Copy failed – select the text below';
+      }
       return;
     }
     if (b.id === 'btn-vici-verify') {

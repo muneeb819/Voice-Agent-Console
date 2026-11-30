@@ -377,6 +377,8 @@ export function apiAuthMiddleware(req: Request, res: Response, next: NextFunctio
       (p.startsWith('/screening/') && req.method !== 'GET' && req.method !== 'HEAD') ||
       p === '/speech-service/test' ||
       p === '/vici/verify' ||
+      p === '/vici/carrier/compare' ||
+      p === '/vici/carrier/check' ||
       p === '/vici/api-user' ||
       p === '/rds/config' ||
       p === '/rds/test' ||

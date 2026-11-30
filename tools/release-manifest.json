@@ -358,5 +358,10 @@
   "dist/own-llm.js",
   "src/own-agent.ts",
   "src/own-llm.ts",
-  "tests/own-agent-verify.ts"
+  "tests/own-agent-verify.ts",
+  "dist/carrier-sync.js",
+  "dist/transfer-probes.js",
+  "src/carrier-sync.ts",
+  "src/transfer-probes.ts",
+  "tests/carrier-sync-verify.ts"
 ]

@@ -37,6 +37,8 @@ const state_guard_1 = require("./state-guard");
 const data_paths_1 = require("./data-paths");
 const voice_pick_1 = require("./voice-pick");
 const diagnostics_1 = require("./diagnostics");
+const carrier_sync_1 = require("./carrier-sync");
+const transfer_probes_1 = require("./transfer-probes");
 const dialer_reports_1 = require("./dialer-reports");
 const deepgram_catalog_1 = require("./deepgram-catalog");
 const env_store_1 = require("./env-store");
@@ -1089,6 +1091,17 @@ function createApp(viciBridge) {
             logs: (0, db_1.listBridgeCallLogs)(20),
         });
     });
+    // Carrier & dialplan: what to paste into VICIdial, and whether the dialer's live carrier agrees with this console.
+    app.get('/api/vici/carrier', (_req, res) => {
+        res.json({ ok: true, sheet: (0, carrier_sync_1.buildCarrierSheet)((0, db_1.getConsoleState)()) });
+    });
+    app.post('/api/vici/carrier/compare', asyncRoute(async (_req, res) => {
+        res.json({ ok: true, comparison: await (0, carrier_sync_1.compareCarrierWithDialer)((0, db_1.getConsoleState)()) });
+    }));
+    app.post('/api/vici/carrier/check', asyncRoute(async (_req, res) => {
+        // Read-only hop checks. The optional test dial (which can ring a closer) is only available from the command line.
+        res.json({ ok: true, rows: await (0, transfer_probes_1.runPathProbes)((0, db_1.getConsoleState)().vici) });
+    }));
     // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
     const reportSources = () => (0, dialer_reports_1.buildSources)((0, db_1.getConsoleState)(), (st) => (fn, params) => new vici_client_1.VicidialApiClient(st.vici).report(fn, params));
     const pickSource = (req, res) => {

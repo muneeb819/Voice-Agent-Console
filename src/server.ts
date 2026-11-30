@@ -90,6 +90,8 @@ import { credentialRoutingChanges, enforceLockedProfiles } from './state-guard';
 import { DATA_DIR } from './data-paths';
 import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
+import { buildCarrierSheet, compareCarrierWithDialer } from './carrier-sync';
+import { runPathProbes } from './transfer-probes';
 import {
   buildBotReport,
   buildCampaignReport,
@@ -1267,6 +1269,18 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       logs: listBridgeCallLogs(20),
     });
   });
+
+  // Carrier & dialplan: what to paste into VICIdial, and whether the dialer's live carrier agrees with this console.
+  app.get('/api/vici/carrier', (_req: Request, res: Response) => {
+    res.json({ ok: true, sheet: buildCarrierSheet(getConsoleState()) });
+  });
+  app.post('/api/vici/carrier/compare', asyncRoute(async (_req: Request, res: Response) => {
+    res.json({ ok: true, comparison: await compareCarrierWithDialer(getConsoleState()) });
+  }));
+  app.post('/api/vici/carrier/check', asyncRoute(async (_req: Request, res: Response) => {
+    // Read-only hop checks. The optional test dial (which can ring a closer) is only available from the command line.
+    res.json({ ok: true, rows: await runPathProbes(getConsoleState().vici) });
+  }));
 
   // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
   const reportSources = () => buildSources(getConsoleState(), (st) => (fn, params) => new VicidialApiClient(st.vici).report(fn, params));
