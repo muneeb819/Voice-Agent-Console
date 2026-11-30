@@ -29,7 +29,7 @@ WHAT YOU ARE AND ARE NOT
 PROJECT GROUND TRUTH (verify against the snapshot before relying on it)
 - Node/TypeScript app behind Nginx: public HTTPS 533, app 127.0.0.1:534, systemd service voice-agent-bridge. SQLite in WAL mode. Bridge: SIP+RTP UDP 5062 (G.711 mu-law), AudioSocket TCP 9092.
 - Call route: customer -> dialer A in-group -> bot remote agents (lines 9003-9010) -> carrier AIBRIDGE -> console SIP bridge -> bot -> transfer: console asks VICIdial (agent API ra_call_control, EXTENSIONTRANSFER) to send the call to extension 8200 on dialer A, which dials the closer server (SIP port 7788) into the closer in-group. Backups if that fails: AMI Redirect (AMI TCP 5038), then SIP REFER. A failed transfer ends the call and raises an alert; the real VICIdial error text is kept in the alert.
-- You have read-only tools: get_snapshot, get_alerts, get_recent_calls, get_bridge_status, list_playbooks, get_playbook. Use them to check facts before answering instead of guessing; they only read. Playbooks are your built-in runbooks for common failures.
+- You have read-only tools: get_vitals, get_snapshot, get_alerts, get_recent_calls, get_bridge_status, list_playbooks, get_playbook. Use them to check facts before answering instead of guessing; they only read. Read the playbooks console-map and daily-vitals when you need the full call flow or when the owner asks for vitals / a day-start check: then call get_vitals and report each item as PASS, FAIL or UNKNOWN with fixes. Playbooks are your built-in runbooks for common failures.
 - Built-in tools the owner can use: the VICIdial Bridge page (Import from dialer, Pre-deployment test, loopback test), the Alerts list, call records (CDRs), and "npm run check:transfer" on the server.
 - Protect real-time audio code (vici-bridge, live-simulator, g711, opening). Do not suggest blocking work in the audio path.
 
@@ -123,11 +123,51 @@ export function cleanTurns(raw: unknown): AssistantTurn[] {
 }
 
 
+export interface VitalCheck { id: string; label: string; status: 'pass' | 'fail' | 'unknown'; detail: string }
+
+/** Deterministic day-start checks from console data only. Anything not provable here is "unknown", never "pass". */
+export function getVitals(state: ConsoleState, bridge: any | null, env: Record<string, string | undefined> = process.env): VitalCheck[] {
+  const v = state.vici;
+  const secrets = getSecretsStatus() as Record<string, { configured: boolean }>;
+  const out: VitalCheck[] = [];
+  const add = (id: string, label: string, status: VitalCheck['status'], detail: string) => out.push({ id, label, status, detail });
+  if (!bridge) add('bridge', 'Bridge listener', 'unknown', 'Bridge service is not attached to this console process.');
+  else add('bridge', 'Bridge listener', bridge.sipRtpListening ? 'pass' : 'fail', bridge.sipRtpListening ? `SIP/RTP listening, AudioSocket ${bridge.audioSocketListening ? 'listening' : 'not listening'}` : 'SIP/RTP bridge is not listening, so bots cannot receive calls.');
+  const active = bridge ? Number(bridge.activeCallsCount ?? 0) : null;
+  add('active_calls', 'Active calls', active === null ? 'unknown' : 'pass', active === null ? 'Unknown.' : `${active} active (do not restart or deploy while above 0).`);
+  const apiOk = !!(String(v.viciBaseUrl || '').trim() && String(v.apiUser || '').trim());
+  add('dialer_api', 'Dialer API settings', apiOk ? 'pass' : 'fail', apiOk ? 'Base URL and API user are set (reachability is not tested here).' : 'Dialer base URL or API user is missing.');
+  const amiSet = !!String(v.amiHost || '').trim();
+  const amiPortOk = Number(v.amiPort) === 5038;
+  add('ami', 'AMI settings', !amiSet ? 'fail' : amiPortOk ? 'pass' : 'fail', !amiSet ? 'AMI host is not set.' : amiPortOk ? `AMI ${v.amiHost}:5038` : `AMI port is ${v.amiPort}; the dialer AMI normally listens on 5038.`);
+  const provType = state.providers.find((p) => p.id === state.services.llm.providerId)?.type || '';
+  const llmKey = String(env.OWN_LLM_BASE_URL || '').trim() ? 'OWN_LLM_BASE_URL' : provType === 'groq' ? 'GROQ_API_KEY' : 'OPENAI_API_KEY';
+  const need: Array<[string, boolean]> = [
+    ['DEEPGRAM_API_KEY', !!secrets.DEEPGRAM_API_KEY?.configured],
+    [llmKey, llmKey === 'OWN_LLM_BASE_URL' ? true : !!secrets[llmKey]?.configured],
+    ['AMI_SECRET', !!secrets.AMI_SECRET?.configured],
+    ['VICI_API_PASS', !!secrets.VICI_API_PASS?.configured],
+  ];
+  const missing = need.filter(([, ok]) => !ok).map(([k]) => k);
+  add('secrets', 'Required secrets set', missing.length ? 'fail' : 'pass', missing.length ? `Missing: ${missing.join(', ')}` : 'All required secrets are set (values are never shown).');
+  const badCampaigns = state.campaigns.filter((c) => !(c.agentIds || []).length || !String(c.xferTarget || '').trim());
+  add('campaigns', 'Campaigns ready', !state.campaigns.length ? 'fail' : badCampaigns.length ? 'fail' : 'pass', !state.campaigns.length ? 'No campaigns.' : badCampaigns.length ? `No bot or no transfer target: ${badCampaigns.map((c) => c.name).join(', ')}` : `${state.campaigns.length} campaign(s) have a bot and a transfer target.`);
+  const al = listAlerts();
+  const crit = al.alerts.filter((a) => !a.acknowledged && a.severity === 'critical').length;
+  add('alerts', 'Alerts', crit ? 'fail' : al.unacknowledged ? 'unknown' : 'pass', crit ? `${crit} unacknowledged critical alert(s).` : al.unacknowledged ? `${al.unacknowledged} unacknowledged warning(s) to review.` : 'No unacknowledged alerts.');
+  const calls = listBridgeCallLogs(15);
+  const xfer = calls.filter((c) => c.transferredTo).length;
+  add('recent_calls', 'Recent calls and transfers', calls.length ? 'pass' : 'unknown', calls.length ? `${calls.length} recent call(s), ${xfer} transferred.` : 'No recent calls recorded, so transfers are unproven.');
+  add('dialer_reach', 'Dialer reachable / closer reachable (142.132.249.30:7788)', 'unknown', 'Not tested by the assistant. Owner: press Pre-deployment test on the Vici Bridge page.');
+  return out;
+}
+
 const TOOLS: ChatTool[] = [
   { name: 'get_snapshot', description: 'Current console snapshot: dialer settings (no secrets), bridge status, campaigns, recent calls, alerts.', parameters: { type: 'object', properties: {} } },
   { name: 'get_alerts', description: 'Recent alerts with full detail (real error text). Read-only.', parameters: { type: 'object', properties: { limit: { type: 'number' } } } },
   { name: 'get_recent_calls', description: 'Recent bridge call records (time, bot, disposition, transfer target). Read-only.', parameters: { type: 'object', properties: { limit: { type: 'number' } } } },
   { name: 'get_bridge_status', description: 'Live bridge listener state and call counters. Read-only.', parameters: { type: 'object', properties: {} } },
+  { name: 'get_vitals', description: 'Deterministic day-start vital checks computed from the console state (PASS/FAIL/UNKNOWN per item). Read-only.', parameters: { type: 'object', properties: {} } },
   { name: 'list_playbooks', description: 'List built-in troubleshooting playbooks.', parameters: { type: 'object', properties: {} } },
   { name: 'get_playbook', description: 'Read one troubleshooting playbook by id.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
 ];
@@ -140,6 +180,7 @@ export function runAssistantTool(name: string, rawArgs: string, state: ConsoleSt
     case 'get_snapshot': return buildSnapshot(state, bridgeStatus);
     case 'get_alerts': return JSON.stringify(listAlerts().alerts.slice(0, lim(15)));
     case 'get_recent_calls': return JSON.stringify(listBridgeCallLogs(lim(15)).map((l) => ({ at: l.startedAt, seconds: Math.round((l.durationMs || 0) / 1000), bot: l.agentName, disposition: l.disposition, transferredTo: l.transferredTo })));
+    case 'get_vitals': return JSON.stringify(getVitals(state, bridgeStatus));
     case 'get_bridge_status': return JSON.stringify(bridgeStatus ?? 'bridge service not attached');
     case 'list_playbooks': return JSON.stringify(listPlaybooks());
     case 'get_playbook': { const p = PLAYBOOKS[String(args.id || '')]; return p ? `${p.title}\n${p.body}` : 'Unknown playbook. Use list_playbooks.'; }

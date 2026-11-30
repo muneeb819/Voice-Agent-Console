@@ -10610,7 +10610,7 @@
     fab.textContent = 'CTO Assistant';
     const panel = document.createElement('div');
     panel.id = 'cto-panel';
-    panel.innerHTML = '<header><span>CTO Assistant <small>read-only advisor</small></span><label style="font-weight:400;font-size:12px"><input type="checkbox" id="cto-speak"> read answers aloud</label></header><div id="cto-log"></div><form id="cto-form"><textarea id="cto-input" placeholder="Ask about calls, transfers, alerts, settings…" rows="1"></textarea><button type="button" class="cto-b" id="cto-mic" title="Hold to talk: click to start, click again to send">Mic</button><button type="submit" class="cto-b">Send</button></form>';
+    panel.innerHTML = '<header><span>CTO Assistant <small>read-only advisor</small></span><label style="font-weight:400;font-size:12px"><input type="checkbox" id="cto-speak"> read answers aloud</label></header><div id="cto-log"></div><form id="cto-form"><textarea id="cto-input" placeholder="Ask about calls, transfers, alerts, settings…" rows="1"></textarea><button type="button" class="cto-b" id="cto-vitals" title="Run the day-start vital checks">Vitals</button><button type="button" class="cto-b" id="cto-mic" title="Hold to talk: click to start, click again to send">Mic</button><button type="submit" class="cto-b">Send</button></form>';
     document.body.appendChild(fab);
     document.body.appendChild(panel);
     const log = panel.querySelector('#cto-log');
@@ -10665,6 +10665,7 @@
     input.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); panel.querySelector('#cto-form').requestSubmit(); }
     });
+    panel.querySelector('#cto-vitals').addEventListener('click', () => ask('Run the day-start vital checks.', false));
     let rec = null, chunks = [];
     mic.addEventListener('click', async () => {
       if (rec) { rec.stop(); return; }

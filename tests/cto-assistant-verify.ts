@@ -3,7 +3,7 @@ import http from 'http';
 import net from 'net';
 import { createServerWithSimulator } from '../src/server';
 import { raiseAlert } from '../src/alerts';
-import { cleanTurns, synthesizeSpeech, transcribeAudio, runAssistantTool, askAssistant } from '../src/cto-assistant';
+import { cleanTurns, synthesizeSpeech, transcribeAudio, runAssistantTool, askAssistant, getVitals } from '../src/cto-assistant';
 import { getConsoleState } from '../src/db';
 
 (async () => {
@@ -106,6 +106,25 @@ import { getConsoleState } from '../src/db';
     assert.ok(/Unknown playbook/.test(runAssistantTool('get_playbook', '{"id":"nope"}', getConsoleState(), null)));
     toolLlm.close();
     console.log('✓ assistant tools: read-only tools and playbooks are called through the model loop; no action tool exists');
+  }
+
+  // Day-start vitals are deterministic and never mark unproven items as pass.
+  {
+    const st = getConsoleState();
+    const base = getVitals(st, null, {});
+    assert.equal(base.find((c) => c.id === 'bridge')!.status, 'unknown');
+    assert.equal(base.find((c) => c.id === 'dialer_reach')!.status, 'unknown', 'reachability is never claimed');
+    const bad = getVitals({ ...st, vici: { ...st.vici, amiPort: 7788, amiHost: '5.9.21.61' } } as any, { sipRtpListening: true, audioSocketListening: true, activeCallsCount: 2 }, {});
+    assert.equal(bad.find((c) => c.id === 'ami')!.status, 'fail');
+    assert.ok(/5038/.test(bad.find((c) => c.id === 'ami')!.detail));
+    assert.equal(bad.find((c) => c.id === 'bridge')!.status, 'pass');
+    assert.ok(/2 active/.test(bad.find((c) => c.id === 'active_calls')!.detail));
+    const good = getVitals({ ...st, vici: { ...st.vici, amiPort: 5038, amiHost: '5.9.21.61' } } as any, { sipRtpListening: true }, {});
+    assert.equal(good.find((c) => c.id === 'ami')!.status, 'pass');
+    assert.ok(JSON.parse(runAssistantTool('get_vitals', '{}', st, null)).length >= 9);
+    assert.ok(/5\.9\.21\.61/.test(runAssistantTool('get_playbook', '{"id":"console-map"}', st, null)), 'call-flow map is available to the assistant');
+    assert.ok(/PASS \/ FAIL \/ UNKNOWN/.test(runAssistantTool('get_playbook', '{"id":"daily-vitals"}', st, null)));
+    console.log('✓ assistant vitals: deterministic PASS/FAIL/UNKNOWN checks; AMI port 7788 fails; reachability stays unknown; call-flow map and checklist playbooks present');
   }
 
   // Deepgram calls with an injected fetch (no network)
