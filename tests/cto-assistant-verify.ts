@@ -3,7 +3,7 @@ import http from 'http';
 import net from 'net';
 import { createServerWithSimulator } from '../src/server';
 import { raiseAlert } from '../src/alerts';
-import { cleanTurns, synthesizeSpeech, transcribeAudio, runAssistantTool, askAssistant, getVitals } from '../src/cto-assistant';
+import { cleanTurns, synthesizeSpeech, synthesizeViaSpeechService, transcribeAudio, transcribeViaSpeechService, runAssistantTool, askAssistant, getVitals } from '../src/cto-assistant';
 import { getConsoleState } from '../src/db';
 
 (async () => {
@@ -121,6 +121,11 @@ import { getConsoleState } from '../src/db';
     assert.ok(/2 active/.test(bad.find((c) => c.id === 'active_calls')!.detail));
     const good = getVitals({ ...st, vici: { ...st.vici, amiPort: 5038, amiHost: '5.9.21.61' } } as any, { sipRtpListening: true }, {});
     assert.equal(good.find((c) => c.id === 'ami')!.status, 'pass');
+    assert.equal(base.find((c) => c.id === 'voice_engine')!.status, 'fail', 'Deepgram mode is flagged');
+    const ownV = getVitals(st, null, { VOICE_ENGINE: 'own', SPEECH_SERVICE_URL: 'http://127.0.0.1:8000' });
+    assert.equal(ownV.find((c) => c.id === 'voice_engine')!.status, 'pass');
+    assert.equal(ownV.find((c) => c.id === 'speech_service')!.status, 'unknown', 'reachability is never claimed');
+    assert.ok(!/DEEPGRAM/.test(ownV.find((c) => c.id === 'secrets')!.detail), 'no Deepgram key needed in own mode');
     assert.ok(JSON.parse(runAssistantTool('get_vitals', '{}', st, null)).length >= 9);
     assert.ok(/5\.9\.21\.61/.test(runAssistantTool('get_playbook', '{"id":"console-map"}', st, null)), 'call-flow map is available to the assistant');
     assert.ok(/PASS \/ FAIL \/ UNKNOWN/.test(runAssistantTool('get_playbook', '{"id":"daily-vitals"}', st, null)));
@@ -140,6 +145,27 @@ import { getConsoleState } from '../src/db';
   assert.equal(mp3.length, 3);
   assert.ok(!/[*`#]/.test(JSON.parse(call.init.body).text), 'markdown symbols are not spoken');
   await assert.rejects(() => transcribeAudio(Buffer.alloc(0), 'audio/webm', 'k', fakeFetch), /No audio/);
+  // Own speech service path (mock fetch only: no real service is contacted).
+  const svcSeen: Array<{ url: string; auth: string; body: any }> = [];
+  const svcFetch: any = async (url: string, init: any) => {
+    svcSeen.push({ url, auth: String(init?.headers?.Authorization || ''), body: init?.body });
+    if (url.endsWith('/v1/audio/transcriptions')) return new Response(JSON.stringify({ text: ' own words ' }), { status: 200 });
+    if (url.endsWith('/v1/audio/speech')) return new Response(new Uint8Array([9, 8, 7]), { status: 200 });
+    return new Response('no', { status: 404 });
+  };
+  assert.equal(await transcribeViaSpeechService(Buffer.from([1, 2]), 'audio/webm', 'http://svc:8000', { Authorization: 'Bearer k' }, svcFetch), 'own words');
+  assert.equal(svcSeen[0].url, 'http://svc:8000/v1/audio/transcriptions');
+  assert.equal(svcSeen[0].auth, 'Bearer k');
+  assert.ok(svcSeen[0].body instanceof FormData && svcSeen[0].body.get('file'), 'audio is sent as a multipart file');
+  const wav = await synthesizeViaSpeechService('**Hi** `there`', 'http://svc:8000', { Authorization: 'Bearer k' }, svcFetch);
+  assert.deepEqual([...wav], [9, 8, 7]);
+  const spoken = JSON.parse(svcSeen[1].body);
+  assert.equal(spoken.input, 'Hi there');
+  assert.equal(spoken.response_format, 'mp3');
+  assert.ok(!svcSeen.some((c) => /deepgram/i.test(c.url)), 'own mode never calls Deepgram');
+  await assert.rejects(() => transcribeViaSpeechService(Buffer.alloc(0), 'audio/webm', 'http://svc', {}, svcFetch), /No audio/);
+  await assert.rejects(() => synthesizeViaSpeechService('  ', 'http://svc', {}, svcFetch), /Nothing to speak/);
+  await assert.rejects(() => transcribeViaSpeechService(Buffer.from([1]), 'audio/webm', 'http://svc', {}, (async () => new Response('x', { status: 503 })) as any), /answered 503/);
   console.log('✓ assistant voice: speech-to-text and text-to-speech requests are built correctly (mocked Deepgram; not run against the real service)');
   console.log('ALL CTO ASSISTANT CHECKS PASSED');
   process.exit(0);

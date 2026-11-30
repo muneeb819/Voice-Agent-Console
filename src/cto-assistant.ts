@@ -142,8 +142,9 @@ export function getVitals(state: ConsoleState, bridge: any | null, env: Record<s
   add('ami', 'AMI settings', !amiSet ? 'fail' : amiPortOk ? 'pass' : 'fail', !amiSet ? 'AMI host is not set.' : amiPortOk ? `AMI ${v.amiHost}:5038` : `AMI port is ${v.amiPort}; the dialer AMI normally listens on 5038.`);
   const provType = state.providers.find((p) => p.id === state.services.llm.providerId)?.type || '';
   const llmKey = String(env.OWN_LLM_BASE_URL || '').trim() ? 'OWN_LLM_BASE_URL' : provType === 'groq' ? 'GROQ_API_KEY' : 'OPENAI_API_KEY';
+  const ownMode = String(env.VOICE_ENGINE || '').toLowerCase() === 'own';
   const need: Array<[string, boolean]> = [
-    ['DEEPGRAM_API_KEY', !!secrets.DEEPGRAM_API_KEY?.configured],
+    ...(ownMode ? [] : ([['DEEPGRAM_API_KEY', !!secrets.DEEPGRAM_API_KEY?.configured]] as Array<[string, boolean]>)),
     [llmKey, llmKey === 'OWN_LLM_BASE_URL' ? true : !!secrets[llmKey]?.configured],
     ['AMI_SECRET', !!secrets.AMI_SECRET?.configured],
     ['VICI_API_PASS', !!secrets.VICI_API_PASS?.configured],
@@ -158,6 +159,12 @@ export function getVitals(state: ConsoleState, bridge: any | null, env: Record<s
   const calls = listBridgeCallLogs(15);
   const xfer = calls.filter((c) => c.transferredTo).length;
   add('recent_calls', 'Recent calls and transfers', calls.length ? 'pass' : 'unknown', calls.length ? `${calls.length} recent call(s), ${xfer} transferred.` : 'No recent calls recorded, so transfers are unproven.');
+  const own = String(env.VOICE_ENGINE || '').toLowerCase() === 'own';
+  add('voice_engine', 'Voice engine (Deepgram or own speech service)', own ? 'pass' : 'fail', own ? 'Own voice engine is on: calls use your speech service and your language model, not Deepgram.' : 'VOICE_ENGINE is not "own", so calls still use Deepgram (listening, speaking and its agent). To leave Deepgram: set VOICE_ENGINE=own in the console .env, point Plug-ins listening and voice at the self-hosted speech service, and restart when no calls are live.');
+  if (own) {
+    const sUrl = String(env.SPEECH_SERVICE_URL || '').trim() || !!secrets.SPEECH_SERVICE_URL?.configured;
+    add('speech_service', 'Speech service address', 'unknown', sUrl ? 'Address is saved; whether it answers is not tested here (run speech-check.sh on the server).' : 'No speech service address is saved, so the default http://127.0.0.1:8000 is used. Whether it answers is not tested here (run speech-check.sh on the server).');
+  }
   add('dialer_reach', 'Dialer reachable / closer reachable (142.132.249.30:7788)', 'unknown', 'Not tested by the assistant. Owner: press Pre-deployment test on the Vici Bridge page.');
   return out;
 }
@@ -239,5 +246,27 @@ export async function synthesizeSpeech(text: string, apiKey: string, fetchImpl: 
   if (!clean) throw new Error('Nothing to speak.');
   const res = await fetchImpl(DG_SPEAK, { method: 'POST', headers: { Authorization: `Token ${apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: clean }) });
   if (!res.ok) throw new Error(`Text-to-speech answered ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Assistant listening through the self-hosted speech service (faster-whisper), used when VOICE_ENGINE=own. */
+export async function transcribeViaSpeechService(audio: Buffer, contentType: string, baseUrl: string, headers: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<string> {
+  if (!audio.length) throw new Error('No audio was received.');
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(audio)], { type: contentType || 'audio/webm' }), 'speech.webm');
+  form.append('model', 'whisper-1');
+  form.append('response_format', 'json');
+  const res = await fetchImpl(`${baseUrl}/v1/audio/transcriptions`, { method: 'POST', headers, body: form });
+  if (!res.ok) throw new Error(`Speech service (listening) answered ${res.status}`);
+  const data: any = await res.json();
+  return String(data?.text || '').trim();
+}
+
+/** Assistant speaking through the self-hosted speech service (Kokoro), used when VOICE_ENGINE=own. */
+export async function synthesizeViaSpeechService(text: string, baseUrl: string, headers: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+  const clean = String(text || '').replace(/[`*#>|_]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500);
+  if (!clean) throw new Error('Nothing to speak.');
+  const res = await fetchImpl(`${baseUrl}/v1/audio/speech`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'kokoro', input: clean, voice: 'af_heart', response_format: 'mp3' }) });
+  if (!res.ok) throw new Error(`Speech service (speaking) answered ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
 }
