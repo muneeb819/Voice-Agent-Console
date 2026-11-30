@@ -1582,11 +1582,33 @@ class VicidialBridgeService {
                         raRes = fallbackRes;
                     }
                 }
+                // One more try with a fresh agent_status lookup. The first attempt can hit a stale line or call id
+                // (the remote agent line moves while the bot talks); the retry re-resolves both before giving up.
+                if (!raRes.ok) {
+                    const firstFailure = raRes.responseText;
+                    await new Promise((resolve) => setTimeout(resolve, 700));
+                    if (!closed) {
+                        await resolveLiveRemoteAgentUser(true);
+                        const retryRes = await viciClient.transferRemoteAgentCall({
+                            callerCode: liveCallerCode,
+                            remoteAgentUser,
+                            xferType,
+                            xferTarget,
+                            status: disposition || 'XFER',
+                        });
+                        addTranscript('system', `VICIdial transfer retry ${retryRes.ok ? 'succeeded' : 'failed'} (first try: ${firstFailure}${retryRes.ok ? '' : `; retry: ${retryRes.responseText}`})`);
+                        raRes = retryRes.ok ? retryRes : { ...retryRes, responseText: `${firstFailure}; retry: ${retryRes.responseText}` };
+                    }
+                }
                 xferOk = raRes.ok;
-                detail = raRes.responseText;
+                detail = `VICIdial: ${raRes.responseText}`;
             }
-            // Fallback to Asterisk AMI Redirect when channel is known and call wasn't a Remote Agent leg
-            if (!xferOk && channel) {
+            // Fallback to Asterisk AMI Redirect when channel is known and call wasn't a Remote Agent leg.
+            // An in-group name is not a dialplan extension, so AMI cannot route to it: skip instead of misreporting.
+            if (!xferOk && channel && xferType === 'ingroup') {
+                detail = `${detail ? `${detail}; ` : ''}AMI skipped (an in-group target needs the dialer's agent API)`;
+            }
+            if (!xferOk && channel && xferType !== 'ingroup') {
                 const amiRes = await amiClient.redirectChannel({
                     channel,
                     exten: xferTarget,
@@ -1600,7 +1622,7 @@ class VicidialBridgeService {
                     responseText: `${amiRes.response}: ${amiRes.message}`,
                 });
                 xferOk = amiRes.ok;
-                detail = amiRes.message;
+                detail = `${detail ? `${detail}; ` : ''}AMI: ${amiRes.message}`;
             }
             // Last resort: ask the dialer over the SIP call itself (no extra port needed).
             // Only for a dialplan extension target, and only when the console option is on.

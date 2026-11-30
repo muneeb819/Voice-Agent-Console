@@ -57,9 +57,16 @@ async function main() {
 
   // ---------------------------------------------------------------- fixtures
   const viciRequests: Array<Record<string, string>> = [];
+  let failNextTransfers = 0; // simulate the dialer refusing the first transfer attempt(s)
   const viciApi = http.createServer((req, res) => {
     const params = Object.fromEntries(new URL(req.url || '/', 'http://x').searchParams.entries());
     viciRequests.push(params);
+    if (params.function === 'ra_call_control' && /TRANSFER/.test(params.stage || '') && failNextTransfers > 0) {
+      failNextTransfers -= 1;
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ERROR: ra_call_control simulated stale line');
+      return;
+    }
     if (params.function === 'update_lead' && Object.values(params).some((v) => /SLOWNOTES/.test(String(v)))) {
       setTimeout(() => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('SUCCESS: synthetic slow'); }, 3000);
       return;
@@ -296,6 +303,28 @@ async function main() {
     await until(() => call.result.byeAt > 0, `${agent.name}: bot leg released after transfer`, 15000);
     assert.ok(!viciRequests.some((p) => p.function === 'ra_call_control' && p.stage === 'HANGUP' && p.value === call.callerCode), `${agent.name}: transferred call is not hung up in VICIdial`);
     console.log(`✓ TRANSFER ${agent.name} (ext ${ext}): XFER saved, ${xfer.stage} to ${xfer.ingroup_choices || xfer.phone_number}, caller NOT hung up`);
+    call.close();
+    viciRequests.length = 0;
+  }
+
+  // ------------------------------- 3b) first transfer attempt refused: one fresh retry still connects the caller
+  {
+    const { campaign, agent } = phoneBots[0];
+    const ext = `${inv.vici.aiExten}${campaign.slot}`;
+    failNextTransfers = 1;
+    const call = await placeCall(ext, { steps: [
+      { user: "Yes, I'm interested. I'm 70 and I have Medicare Part A and Part B." },
+      { fn: 'set_disposition', args: { code: 'XFER', notes: 'Qualified' } },
+      { fn: 'transfer_to_live_agent', args: { reason: 'Qualified and interested' } },
+      { audioDone: true },
+    ] });
+    await until(() => viciRequests.filter((p) => p.function === 'ra_call_control' && p.value === call.callerCode && /TRANSFER/.test(p.stage || '')).length >= 2, `${agent.name}: transfer retried after a refusal`, 12000);
+    await until(() => call.result.byeAt > 0, `${agent.name}: bot leg released after the retried transfer`, 15000);
+    const attempts = viciRequests.filter((p) => p.function === 'ra_call_control' && p.value === call.callerCode && /TRANSFER/.test(p.stage || ''));
+    assert.equal(attempts.length, 2, 'exactly one retry, not a retry storm');
+    assert.equal(failNextTransfers, 0, 'the simulated refusal was consumed by the first attempt');
+    assert.ok(!viciRequests.some((p) => p.function === 'ra_call_control' && p.stage === 'HANGUP' && p.value === call.callerCode), 'a transfer that succeeds on retry never hangs the caller up');
+    console.log(`✓ TRANSFER RETRY ${agent.name}: first attempt refused by the dialer, one fresh retry connected the caller, no HANGUP`);
     call.close();
     viciRequests.length = 0;
   }

@@ -810,7 +810,13 @@ export function generateViciConfig(state: ConsoleState): string {
     ` same => n,Set(CHANNEL(audiowriteformat)=slin)`,
     ` same => n,Set(MMA_AMD=\${DB_DELETE(MMA_AMD/\${CALLERID(name)})})`,
     ` same => n,Set(_BRIDGE_UUID=\${CURL(http://${v.bridgeHost}:${consolePort}/api/vici/register-call,uniqueid=\${CHANNEL(uniqueid)}&vici_cid=\${URIENCODE(\${CALLERID(name)})}&phone=\${URIENCODE(\${CALLERID(num)})}&exten=\${EXTEN}&channel=\${URIENCODE(\${CHANNEL})}&amd=\${URIENCODE(\${CUT(MMA_AMD,/,1-2)})}&amd_sig=\${CUT(MMA_AMD,/,3)})})`,
+    ` same => n,GotoIf($["\${LEN(\${_BRIDGE_UUID})}" != "36"]?bridge_down)`,
     ` same => n,AudioSocket(\${_BRIDGE_UUID},${v.bridgeHost}:${v.bridgePort})`,
+    ` same => n,Hangup()`,
+    `; Failsafe: the console did not hand back a session id (console down or unreachable). End cleanly and log it,`,
+    `; so the dialer records a failed leg instead of the caller hearing dead air.`,
+    ` same => n(bridge_down),NoOp(AI bridge unavailable for \${EXTEN}: no session id from register-call)`,
+    ` same => n,Playback(sorry-youre-having-problems&goodbye)`,
     ` same => n,Hangup()`,
   ].join('\n');
 
