@@ -363,5 +363,6 @@
   "dist/transfer-probes.js",
   "src/carrier-sync.ts",
   "src/transfer-probes.ts",
-  "tests/carrier-sync-verify.ts"
+  "tests/carrier-sync-verify.ts",
+  "tests/dialer-import-verify.ts"
 ]

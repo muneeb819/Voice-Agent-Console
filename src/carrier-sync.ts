@@ -167,3 +167,57 @@ export async function compareCarrierWithDialer(state: ConsoleState, ami: Asteris
         : 'Console and dialer agree. The carrier looks good.',
   };
 }
+
+export interface DialerScan {
+  readOk: boolean;
+  readError?: string;
+  /** Settings the dialer holds that this console copies. */
+  changes: Array<{ key: 'bridgeHost' | 'sipPort'; label: string; dialer: string; console: string; differs: boolean }>;
+  /** Where the dialer sends a transferred call (read only: this is the closer side, not a console setting). */
+  transferRoute: { exten: string; host: string; port: number; number: string; line: string } | null;
+  transferRouteNote: string;
+  summary: string;
+}
+
+const EXTEN_FOR_TRANSFER = (state: ConsoleState): string => {
+  const t = String(state.campaigns.find((c) => /^\d{3,}$/.test(String(c.xferTarget || '')))?.xferTarget || '');
+  return t || '8200';
+};
+
+/** Reads the dialer's carrier and transfer route over AMI, so the console can copy them. Read-only. */
+export async function scanDialerSettings(state: ConsoleState, ami: AsteriskAmiClient = new AsteriskAmiClient(state.vici)): Promise<DialerScan> {
+  const peer = await ami.runCommand('sip show peer ai-bridge', 6000);
+  if (!peer.ok) {
+    return { readOk: false, readError: peer.message, changes: [], transferRoute: null, transferRouteNote: '', summary: `Could not read the dialer: ${peer.message}. Check the AMI port (5038) and secret, then try again.` };
+  }
+  const changes: DialerScan['changes'] = [];
+  const found = /Name\s*:\s*ai-bridge/i.test(peer.output);
+  if (!found) {
+    return { readOk: true, changes, transferRoute: null, transferRouteNote: '', summary: 'The dialer has no carrier called ai-bridge yet. Use "Paste into VICIdial" to add it first.' };
+  }
+  const addr = field(peer.output, 'Addr->IP').replace(/\s*\(.*$/, '');
+  const m = addr.match(/^(.+):(\d{1,5})$/);
+  if (m) {
+    changes.push({ key: 'bridgeHost', label: 'Bridge host (where the dialer sends calls)', dialer: m[1], console: state.vici.bridgeHost, differs: m[1] !== state.vici.bridgeHost });
+    changes.push({ key: 'sipPort', label: 'SIP port', dialer: m[2], console: String(state.vici.sipPort), differs: Number(m[2]) !== Number(state.vici.sipPort) });
+  }
+  const exten = EXTEN_FOR_TRANSFER(state);
+  const dp = await ami.runCommand(`dialplan show ${exten}@default`, 6000);
+  let transferRoute: DialerScan['transferRoute'] = null;
+  let note = '';
+  if (!dp.ok) note = `Could not read the transfer route ${exten}: ${dp.message}`;
+  else {
+    const line = dp.output.split(/\r?\n/).find((l) => /Dial\(\s*SIP\//i.test(l)) || '';
+    const r = line.match(/Dial\(\s*SIP\/([^:/@)]+):(\d{1,5})\/([^,)\s]+)/i);
+    if (r) transferRoute = { exten, host: r[1], port: Number(r[2]), number: r[3], line: line.trim().slice(0, 160) };
+    else note = line ? `Route ${exten} exists but its Dial line is not in the form SIP/host:port/number: ${line.trim().slice(0, 120)}` : `The dialer has no route for extension ${exten}.`;
+  }
+  const diff = changes.filter((c) => c.differs);
+  return {
+    readOk: true,
+    changes,
+    transferRoute,
+    transferRouteNote: note,
+    summary: diff.length ? `The dialer differs from this console on ${diff.length} setting${diff.length > 1 ? 's' : ''}. Press Apply to copy them.` : 'This console already matches the dialer.',
+  };
+}

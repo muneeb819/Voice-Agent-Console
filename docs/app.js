@@ -2028,6 +2028,9 @@
     carrierCompare: null,
     carrierPath: null,
     carrierRunning: '',
+    dialerScan: null,
+    dialerApplied: [],
+    predeploy: null,
     simRunning: false,
     simTransport: 'sip_rtp',
     simScenario: 'medicare_qualified_xfer',
@@ -4959,19 +4962,27 @@
       .join('');
   }
 
-  async function runCarrierAction(kind) {
+  async function runCarrierAction(kind, apply) {
     if (serverlessCloudMode || viciMon.carrierRunning) return;
     viciMon.carrierRunning = kind;
     render();
     try {
-      const res = await fetch(kind === 'compare' ? '/api/vici/carrier/compare' : '/api/vici/carrier/check', { method: 'POST' });
-      const data = await res.json();
-      if (kind === 'compare') viciMon.carrierCompare = data.ok ? data.comparison : { readOk: false, verdict: 'unknown', items: [], summary: data.error || 'Check failed.' };
-      else viciMon.carrierPath = data.ok ? data.rows : [{ id: 'err', hop: 'Check failed', ok: false, detail: data.error || 'Request failed' }];
+      if (kind === 'import') {
+        const res = await fetch('/api/vici/dialer-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apply: apply === true }) });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'Import failed');
+        viciMon.dialerScan = data.scan;
+        viciMon.dialerApplied = data.applied || [];
+        if (data.state && typeof loadFromServer === 'function') await loadFromServer();
+      } else {
+        const res = await fetch('/api/vici/predeploy-test', { method: 'POST' });
+        const data = await res.json();
+        viciMon.predeploy = data.ok ? data.rows : [{ id: 'err', hop: 'Test failed', ok: false, detail: data.error || 'Request failed' }];
+      }
     } catch (err) {
       const msg = err && err.message ? err.message : 'Request failed';
-      if (kind === 'compare') viciMon.carrierCompare = { readOk: false, verdict: 'unknown', items: [], summary: msg };
-      else viciMon.carrierPath = [{ id: 'err', hop: 'Check failed', ok: false, detail: msg }];
+      if (kind === 'import') viciMon.dialerScan = { readOk: false, readError: msg, changes: [], transferRoute: null, transferRouteNote: '', summary: msg };
+      else viciMon.predeploy = [{ id: 'err', hop: 'Test failed', ok: false, detail: msg }];
     } finally {
       viciMon.carrierRunning = '';
       render();
@@ -4981,36 +4992,43 @@
   function renderCarrierCard() {
     if (serverlessCloudMode) return '';
     const sheet = viciMon.carrier;
-    const cmp = viciMon.carrierCompare;
-    const path = viciMon.carrierPath;
-    const verdictText = { good: 'Carrier looks good', warn: 'Carrier needs a look', bad: 'Console and dialer differ', unknown: 'Not checked yet' };
-    const verdict = cmp ? cmp.verdict : 'unknown';
-    if (cmp && verdict === 'unknown') verdictText.unknown = 'Could not check the dialer';
-    const cls = verdict === 'good' ? 'ok' : verdict === 'bad' ? 'wn' : '';
-    const mark = (st) => (st === 'match' ? '<span class="ok">✓</span>' : st === 'differs' ? '<span class="wn">✗</span>' : '<span>–</span>');
-    const rowsHtml = cmp && cmp.items && cmp.items.length
-      ? `<table class="tbl" style="width:100%;font-size:12px;margin-top:8px"><tr><th></th><th style="text-align:left">Setting</th><th style="text-align:left">This console</th><th style="text-align:left">On the dialer</th></tr>${cmp.items
-          .map((i) => `<tr><td>${mark(i.status)}</td><td>${esc(i.label)}${i.hint ? `<div class="hint" style="opacity:.75">${esc(i.hint)}</div>` : ''}</td><td><code>${esc(i.console)}</code></td><td><code>${esc(i.dialer)}</code></td></tr>`)
-          .join('')}</table>`
-      : '';
-    const pathHtml = path
-      ? `<div style="margin-top:8px;font-size:12px">${path
-          .map((r) => `<div>${r.ok === null ? '–' : r.ok ? '<span class="ok">✓</span>' : '<span class="wn">✗</span>'} <b>${esc(r.hop)}</b>: ${esc(r.detail)}</div>`)
-          .join('')}</div>`
+    const scan = viciMon.dialerScan;
+    const pre = viciMon.predeploy;
+    const busy = !!viciMon.carrierRunning;
+    const mark = (ok) => (ok === null ? '–' : ok ? '<span class="ok">✓</span>' : '<span class="wn">✗</span>');
+    const differing = scan && scan.readOk ? scan.changes.filter((c) => c.differs) : [];
+    let scanHtml = '';
+    if (scan) {
+      const applied = viciMon.dialerApplied && viciMon.dialerApplied.length ? `<div class="note ok">Copied into this console: ${esc(viciMon.dialerApplied.join(', '))}.</div>` : '';
+      const rows = scan.readOk && scan.changes.length
+        ? `<table class="tbl" style="width:100%;font-size:12px;margin-top:8px"><tr><th></th><th style="text-align:left">Setting</th><th style="text-align:left">On the dialer</th><th style="text-align:left">This console</th></tr>${scan.changes
+            .map((c) => `<tr><td>${mark(!c.differs)}</td><td>${esc(c.label)}</td><td><code>${esc(c.dialer)}</code></td><td><code>${esc(c.console)}</code></td></tr>`)
+            .join('')}</table>`
+        : '';
+      const route = scan.transferRoute
+        ? `<div style="margin-top:8px;font-size:12px"><b>Transfer:</b> the dialer sends extension <code>${esc(scan.transferRoute.exten)}</code> to the closer server <code>${esc(scan.transferRoute.host)}:${esc(scan.transferRoute.port)}</code>, number <code>${esc(scan.transferRoute.number)}</code>.</div>`
+        : scan.transferRouteNote
+          ? `<div class="note wn" style="margin-top:8px">${esc(scan.transferRouteNote)}</div>`
+          : '';
+      scanHtml = `${applied}<div class="note ${scan.readOk && !differing.length ? 'ok' : 'wn'}" style="margin-top:8px">${esc(scan.summary)}</div>${rows}${route}${
+        differing.length ? `<div class="bar" style="margin-top:8px"><button class="b" id="btn-dialer-apply" ${busy ? 'disabled' : ''}>Apply the dialer's settings to this console</button></div>` : ''
+      }`;
+    }
+    const preHtml = pre
+      ? `<div style="margin-top:10px;font-size:12px">${pre.map((r) => `<div>${mark(r.ok)} <b>${esc(r.hop)}</b>: ${esc(r.detail)}</div>`).join('')}<div class="note ${pre.every((r) => r.ok !== false) ? 'ok' : 'wn'}" style="margin-top:6px">${pre.every((r) => r.ok !== false) ? 'Every step passed. A real call is still the final proof.' : 'Fix the ✗ step first; it is where a real transfer would fail.'}</div></div>`
       : '';
     return `
-     <h2>Carrier &amp; dialplan <span class="hint" style="font-weight:400">as set on your VICIdial dialer</span></h2>
-     <div class="note ${cls}"><b>${esc(verdictText[verdict] || verdictText.unknown)}.</b> ${esc(cmp ? cmp.summary : 'Press “Compare with dialer” to read the carrier that is really running on your dialer and compare it with this console’s settings.')}</div>
+     <h2>Dialer settings &amp; pre-deployment test</h2>
+     <div class="note">Reads where your VICIdial dialer sends calls and where it transfers them, copies that into this console, and tests the hand-off before you go live.</div>
      <div class="bar" style="margin:8px 0">
-      <button class="b" id="btn-carrier-compare" ${viciMon.carrierRunning ? 'disabled' : ''}>${viciMon.carrierRunning === 'compare' ? '⏳ Reading the dialer…' : 'Compare with dialer'}</button>
-      <button class="g" id="btn-carrier-check" ${viciMon.carrierRunning ? 'disabled' : ''}>${viciMon.carrierRunning === 'check' ? '⏳ Testing the route…' : 'Test the transfer route'}</button>
+      <button class="b" id="btn-dialer-import" ${busy ? 'disabled' : ''}>${viciMon.carrierRunning === 'import' ? '⏳ Reading the dialer…' : 'Import from dialer'}</button>
+      <button class="g" id="btn-predeploy" ${busy ? 'disabled' : ''}>${viciMon.carrierRunning === 'predeploy' ? '⏳ Testing…' : 'Pre-deployment test'}</button>
      </div>
-     ${rowsHtml}
-     ${pathHtml}
+     ${scanHtml}
+     ${preHtml}
      ${
        sheet
-         ? `<details style="margin-top:10px"><summary><b>Paste into VICIdial</b> (Admin → Carriers → ${esc(sheet.carrierId)})</summary>
-      <div class="note">Carrier ID <code>${esc(sheet.carrierId)}</code> · Protocol <code>${esc(sheet.protocol)}</code> · Server IP <code>${esc(sheet.serverIp)}</code> · Registration string: leave blank.<br>To change these values, edit the bridge host, SIP port or extension in Settings; this card then shows what the dialer should have.</div>
+         ? `<details style="margin-top:10px"><summary>Dialer doesn’t have the carrier yet? Paste into VICIdial (Admin → Carriers → ${esc(sheet.carrierId)})</summary>
       <div class="bar"><button class="g" data-copy-carrier="account">Copy account entry</button> <button class="g" data-copy-carrier="dialplan">Copy dialplan entry</button></div>
       <pre style="max-height:180px;overflow:auto;font-size:11px">${esc(sheet.accountEntry)}</pre>
       <pre style="max-height:220px;overflow:auto;font-size:11px">${esc(sheet.dialplanEntry)}</pre>
@@ -9802,12 +9820,16 @@
       await runViciLoopbackSim();
       return;
     }
-    if (b.id === 'btn-carrier-compare') {
-      await runCarrierAction('compare');
+    if (b.id === 'btn-dialer-import') {
+      await runCarrierAction('import', false);
       return;
     }
-    if (b.id === 'btn-carrier-check') {
-      await runCarrierAction('check');
+    if (b.id === 'btn-dialer-apply') {
+      await runCarrierAction('import', true);
+      return;
+    }
+    if (b.id === 'btn-predeploy') {
+      await runCarrierAction('predeploy');
       return;
     }
     if (b.dataset && b.dataset.copyCarrier) {

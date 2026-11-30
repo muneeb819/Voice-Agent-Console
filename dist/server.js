@@ -1102,6 +1102,55 @@ function createApp(viciBridge) {
         // Read-only hop checks. The optional test dial (which can ring a closer) is only available from the command line.
         res.json({ ok: true, rows: await (0, transfer_probes_1.runPathProbes)((0, db_1.getConsoleState)().vici) });
     }));
+    // Copy the dialer's carrier settings into this console (scan first; apply only when asked).
+    app.post('/api/vici/dialer-import', asyncRoute(async (req, res) => {
+        const scan = await (0, carrier_sync_1.scanDialerSettings)((0, db_1.getConsoleState)());
+        let applied = [];
+        if (req.body?.apply === true && scan.readOk) {
+            const st = (0, db_1.getConsoleState)();
+            const next = JSON.parse(JSON.stringify(st));
+            for (const c of scan.changes) {
+                if (!c.differs)
+                    continue;
+                if (c.key === 'bridgeHost')
+                    next.vici.bridgeHost = c.dialer;
+                if (c.key === 'sipPort')
+                    next.vici.sipPort = Number(c.dialer);
+                applied.push(c.label);
+            }
+            if (applied.length)
+                (0, db_1.saveConsoleState)(next, `Imported from dialer: ${applied.join(', ')}`);
+        }
+        res.json({ ok: true, scan, applied, state: applied.length ? buildPayload((0, db_1.getConsoleState)()) : undefined });
+    }));
+    // One-button check before deploying: simulated qualified call through the real bridge (mock dialer), then the live route hops.
+    app.post('/api/vici/predeploy-test', asyncRoute(async (_req, res) => {
+        const rows = [];
+        const st = (0, db_1.getConsoleState)();
+        const campaign = st.campaigns[0];
+        if (!viciBridge || !campaign) {
+            rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: !campaign ? 'No campaign exists to test with.' : 'The bridge service is not running.' });
+        }
+        else {
+            try {
+                const sim = await (0, vici_loopback_tester_1.runSimulatedViciBridgeCall)(viciBridge, { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'mock_ai', campaignId: campaign.id });
+                const reqs = (sim.viciRequestsReceived || sim.viciRequests || []).map((r) => r.query || r);
+                const xfer = reqs.find((r) => r.function === 'ra_call_control' && /TRANSFER/.test(String(r.stage || '')));
+                const hung = reqs.some((r) => r.function === 'ra_call_control' && r.stage === 'HANGUP');
+                rows.push({
+                    id: 'sim',
+                    hop: 'Simulated call: bot qualifies the caller and asks the dialer to transfer',
+                    ok: !!xfer && !hung,
+                    detail: xfer ? `the bridge sent ${xfer.stage} to ${xfer.ingroup_choices || xfer.phone_number || 'the target'}${hung ? ', but then hung the caller up' : ' and kept the caller connected'} (practice dialer: proves the console's logic, not your real dialer)` : 'the bot never asked the dialer to transfer the call',
+                });
+            }
+            catch (e) {
+                rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: `${String(e?.message || e)}${/Timed out/i.test(String(e?.message || e)) ? ' (the practice call did not finish: check that the first campaign has a bot assigned and its compliance rules filled in)' : ''}` });
+            }
+        }
+        const live = await (0, transfer_probes_1.runPathProbes)(st.vici);
+        res.json({ ok: true, rows: [...rows, ...live.filter((r) => r.id !== 'dial')] });
+    }));
     // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
     const reportSources = () => (0, dialer_reports_1.buildSources)((0, db_1.getConsoleState)(), (st) => (fn, params) => new vici_client_1.VicidialApiClient(st.vici).report(fn, params));
     const pickSource = (req, res) => {
