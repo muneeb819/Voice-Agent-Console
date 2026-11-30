@@ -86,10 +86,13 @@ import {
 } from './rds-mssql';
 import { listScreeningResultsForBackfill } from './screening/store';
 import { createDefaultState, normalizeState } from './defaults';
-import { credentialRoutingChanges } from './state-guard';
+import { credentialRoutingChanges, enforceLockedProfiles } from './state-guard';
 import { DATA_DIR } from './data-paths';
 import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
+import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
+import { runPathProbes } from './transfer-probes';
+import { askAssistant, cleanTurns, synthesizeSpeech, synthesizeViaSpeechService, transcribeAudio, transcribeViaSpeechService } from './cto-assistant';
 import {
   buildBotReport,
   buildCampaignReport,
@@ -161,6 +164,7 @@ import {
 } from './demo-tunnel';
 import {
   getSpeechServiceBaseUrl,
+  getSpeechServiceHeaders,
   normalizeSpeechServiceUrl,
   setSpeechSelfHostsProvider,
   runSpeechServiceRoundTripSmoke,
@@ -1023,7 +1027,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           return;
         }
       }
-      const { state, changes, revisionId } = saveConsoleState(bodyState);
+      const guarded = enforceLockedProfiles(getConsoleState(), normalizeState(bodyState));
+      const { state, changes, revisionId } = saveConsoleState(guarded);
       res.json({
         ok: true,
         changes,
@@ -1266,6 +1271,116 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       logs: listBridgeCallLogs(20),
     });
   });
+
+  // Carrier & dialplan: what to paste into VICIdial, and whether the dialer's live carrier agrees with this console.
+  app.get('/api/vici/carrier', (_req: Request, res: Response) => {
+    res.json({ ok: true, sheet: buildCarrierSheet(getConsoleState()) });
+  });
+  app.post('/api/vici/carrier/compare', asyncRoute(async (_req: Request, res: Response) => {
+    res.json({ ok: true, comparison: await compareCarrierWithDialer(getConsoleState()) });
+  }));
+  app.post('/api/vici/carrier/check', asyncRoute(async (_req: Request, res: Response) => {
+    // Read-only hop checks. The optional test dial (which can ring a closer) is only available from the command line.
+    res.json({ ok: true, rows: await runPathProbes(getConsoleState().vici) });
+  }));
+
+  // Copy the dialer's carrier settings into this console (scan first; apply only when asked).
+  app.post('/api/vici/dialer-import', asyncRoute(async (req: Request, res: Response) => {
+    const scan = await scanDialerSettings(getConsoleState());
+    let applied: string[] = [];
+    if (req.body?.apply === true && scan.readOk) {
+      const st = getConsoleState();
+      const next = JSON.parse(JSON.stringify(st));
+      for (const c of scan.changes) {
+        if (!c.differs) continue;
+        if (c.key === 'bridgeHost') next.vici.bridgeHost = c.dialer;
+        if (c.key === 'sipPort') next.vici.sipPort = Number(c.dialer);
+        applied.push(c.label);
+      }
+      if (applied.length) saveConsoleState(next, `Imported from dialer: ${applied.join(', ')}`);
+    }
+    res.json({ ok: true, scan, applied, state: applied.length ? buildPayload(getConsoleState()) : undefined });
+  }));
+
+  // One-button check before deploying: simulated qualified call through the real bridge (mock dialer), then the live route hops.
+  app.post('/api/vici/predeploy-test', asyncRoute(async (_req: Request, res: Response) => {
+    const rows: Array<{ id: string; hop: string; ok: boolean | null; detail: string }> = [];
+    const st = getConsoleState();
+    const campaign = st.campaigns[0];
+    if (!viciBridge || !campaign) {
+      rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: !campaign ? 'No campaign exists to test with.' : 'The bridge service is not running.' });
+    } else {
+      try {
+        const sim: any = await runSimulatedViciBridgeCall(viciBridge, { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'mock_ai', campaignId: campaign.id });
+        const reqs: any[] = (sim.viciRequestsReceived || sim.viciRequests || []).map((r: any) => r.query || r);
+        const xfer = reqs.find((r) => r.function === 'ra_call_control' && /TRANSFER/.test(String(r.stage || '')));
+        const hung = reqs.some((r) => r.function === 'ra_call_control' && r.stage === 'HANGUP');
+        rows.push({
+          id: 'sim',
+          hop: 'Simulated call: bot qualifies the caller and asks the dialer to transfer',
+          ok: !!xfer && !hung,
+          detail: xfer ? `the bridge sent ${xfer.stage} to ${xfer.ingroup_choices || xfer.phone_number || 'the target'}${hung ? ', but then hung the caller up' : ' and kept the caller connected'} (practice dialer: proves the console's logic, not your real dialer)` : 'the bot never asked the dialer to transfer the call',
+        });
+      } catch (e: any) {
+        rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: `${String(e?.message || e)}${/Timed out/i.test(String(e?.message || e)) ? ' (the practice call did not finish: check that the first campaign has a bot assigned and its compliance rules filled in)' : ''}` });
+      }
+    }
+    const live = await runPathProbes(st.vici);
+    res.json({ ok: true, rows: [...rows, ...live.filter((r) => r.id !== 'dial')] });
+  }));
+
+  // CTO Assistant (read-only advisor, text + voice). Admin-only; capped so a stuck client cannot run up LLM/voice costs.
+  let assistantWindowStart = Date.now();
+  let assistantCount = 0;
+  const assistantAllowed = (res: Response): boolean => {
+    if (Date.now() - assistantWindowStart > 60_000) { assistantWindowStart = Date.now(); assistantCount = 0; }
+    if (++assistantCount > 30) {
+      res.status(429).json({ ok: false, error: 'The assistant is rate limited (30 requests a minute). Wait a moment.' });
+      return false;
+    }
+    return true;
+  };
+  app.post('/api/assistant/chat', asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const reply = await askAssistant({
+        state: getConsoleState(),
+        bridgeStatus: viciBridge ? viciBridge.getStatus() : null,
+        turns: cleanTurns(req.body?.messages),
+        voice: req.body?.voice === true,
+      });
+      res.json({ ok: true, reply });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+  app.post('/api/assistant/stt', express.raw({ type: () => true, limit: 10 * 1024 * 1024 }), asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const type = String(req.headers['content-type'] || 'audio/webm');
+      const text = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
+        ? await transcribeViaSpeechService(body, type, getSpeechServiceBaseUrl(), getSpeechServiceHeaders())
+        : await transcribeAudio(body, type, getSecret('DEEPGRAM_API_KEY'));
+      res.json({ ok: true, text });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+  app.post('/api/assistant/tts', asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const say = String(req.body?.text || '');
+      const audio = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
+        ? await synthesizeViaSpeechService(say, getSpeechServiceBaseUrl(), getSpeechServiceHeaders())
+        : await synthesizeSpeech(say, getSecret('DEEPGRAM_API_KEY'));
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(audio);
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
 
   // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
   const reportSources = () => buildSources(getConsoleState(), (st) => (fn, params) => new VicidialApiClient(st.vici).report(fn, params));

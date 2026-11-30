@@ -63,6 +63,21 @@ export interface AgentLinePersona {
   active: boolean;    // Enable/disable this individual line persona
 }
 
+// Who the agent is, as separate fields. The console writes these into a short labelled block at the top of the
+// agent's instructions, so the bot reads clear facts instead of digging them out of a long prompt.
+export interface AgentProfile {
+  role: string;       // job title / designation
+  company: string;
+  age: string;        // free text, e.g. "35" or "mid 30s"
+  gender: string;     // free text
+  toneNotes: string;  // the operator's own words about manner (the tone preset itself is behavior.expressionStyle)
+  accent: string;
+  warmth: number;     // 1 (reserved) .. 5 (very warm)
+  energy: number;     // 1 (calm) .. 5 (very energetic)
+  campaignId: string; // the one campaign this agent belongs to
+  locked: boolean;    // name and campaign can no longer be edited
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -78,6 +93,7 @@ export interface Agent {
   linePersonas?: AgentLinePersona[]; // 1-to-many sub-personas sharing this agent's master System Prompt
   behavior: AgentBehavior;
   flow?: AgentFlow; // always present after loading (normalizeState fills defaults)
+  profile?: AgentProfile; // set for agents made with the New Agent pop-up; older agents have none
   stt: {
     keyterms: string;
     eot: number;

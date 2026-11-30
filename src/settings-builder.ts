@@ -601,7 +601,10 @@ export function validateCampaign(state: ConsoleState, campaign: Campaign): Valid
   push(Boolean(viciCampaign), 'VICIdial campaign ID is set');
   push(isValidTransferTarget(campaign.xferType, xferTarget), 'Live-agent transfer target (ingroup/extension/number) is set');
   push(Boolean(campaign.dnc), 'DNC scrub is enabled');
-  push(Boolean(String(campaign.disclosure || '').trim()), 'Call recording disclosure line is present', true);
+  // Recording notice: always required for Medicare campaigns (CMS recording/disclaimer rules); optional elsewhere,
+  // checked only when a bot of the campaign is set to speak it.
+  const isMedicare = /medicare/i.test(`${campaign.name || ''} ${viciCampaign || ''}`);
+  if (isMedicare || assignedAgents.some((a) => a.injectCampaignDisclosure)) push(Boolean(String(campaign.disclosure || '').trim()), isMedicare ? 'Call recording disclosure line is present (required for Medicare)' : 'Recording notice is turned on, and its text is written', true);
   push(isValidCallingWindow(campaign.start, campaign.end, campaign.tz), `Calling window valid (${campaign.start} – ${campaign.end})`);
   push(assignedAgents.length > 0 && assignedAgents.length === campaignAgentIds(campaign).length, 'Explicitly assigned to at least one existing bot agent');
   push(allowedDispositions.length > 0, 'At least one allowed VICIdial disposition code is configured');
@@ -807,7 +810,13 @@ export function generateViciConfig(state: ConsoleState): string {
     ` same => n,Set(CHANNEL(audiowriteformat)=slin)`,
     ` same => n,Set(MMA_AMD=\${DB_DELETE(MMA_AMD/\${CALLERID(name)})})`,
     ` same => n,Set(_BRIDGE_UUID=\${CURL(http://${v.bridgeHost}:${consolePort}/api/vici/register-call,uniqueid=\${CHANNEL(uniqueid)}&vici_cid=\${URIENCODE(\${CALLERID(name)})}&phone=\${URIENCODE(\${CALLERID(num)})}&exten=\${EXTEN}&channel=\${URIENCODE(\${CHANNEL})}&amd=\${URIENCODE(\${CUT(MMA_AMD,/,1-2)})}&amd_sig=\${CUT(MMA_AMD,/,3)})})`,
+    ` same => n,GotoIf($["\${LEN(\${_BRIDGE_UUID})}" != "36"]?bridge_down)`,
     ` same => n,AudioSocket(\${_BRIDGE_UUID},${v.bridgeHost}:${v.bridgePort})`,
+    ` same => n,Hangup()`,
+    `; Failsafe: the console did not hand back a session id (console down or unreachable). End cleanly and log it,`,
+    `; so the dialer records a failed leg instead of the caller hearing dead air.`,
+    ` same => n(bridge_down),NoOp(AI bridge unavailable for \${EXTEN}: no session id from register-call)`,
+    ` same => n,Playback(sorry-youre-having-problems&goodbye)`,
     ` same => n,Hangup()`,
   ].join('\n');
 

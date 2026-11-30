@@ -265,6 +265,7 @@
   "start.bat",
   "start.sh",
   "tests/account-lifecycle-verify.ts",
+  "tests/audit-fixes-verify.ts",
   "tests/backend-audit-verify.ts",
   "tests/alerts-verify.ts",
   "tests/barge-in-verify.ts",
@@ -348,6 +349,7 @@
   "tests/help-popups-verify.ts",
   "tests/dialer-reports-verify.ts",
   "tests/default-skills-verify.ts",
+  "tests/agent-profile-verify.ts",
   "tests/diagnostics-verify.ts",
   "tests/process-guards-verify.ts",
   "tests/phone-bot-rotation-verify.ts",
@@ -356,5 +358,16 @@
   "dist/own-llm.js",
   "src/own-agent.ts",
   "src/own-llm.ts",
-  "tests/own-agent-verify.ts"
+  "tests/own-agent-verify.ts",
+  "dist/carrier-sync.js",
+  "dist/transfer-probes.js",
+  "src/carrier-sync.ts",
+  "src/transfer-probes.ts",
+  "tests/carrier-sync-verify.ts",
+  "tests/dialer-import-verify.ts",
+  "dist/cto-assistant.js",
+  "src/cto-assistant.ts",
+  "tests/cto-assistant-verify.ts",
+  "dist/cto-playbooks.js",
+  "src/cto-playbooks.ts"
 ]

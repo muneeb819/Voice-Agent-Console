@@ -200,14 +200,14 @@ async function run() {
   assert.match(initialLogo || '', /mma-atelier-icon\.png/);
   assert.doesNotMatch(initialLogo || '', /mma-atelier-logo\.png/, 'Header uses the crest icon beside the wordmark');
   assert.equal(d.documentElement.dataset.theme, 'atelier');
-  assert.match(d.getElementById('theme-studio-hero')!.textContent || '', /Atelier Oxblood/);
+  assert.match(d.getElementById('theme-studio-hero')!.textContent || '', /Moss & Paper/);
   assert.equal(d.querySelectorAll('#theme-studio-hero .theme-hero-palette span').length, 3, 'House palette is shown once');
-  assert.equal(d.querySelectorAll('#theme-swatch-grid [data-pick-theme]').length, 5, 'Five curated house editions');
+  assert.equal(d.querySelectorAll('#theme-swatch-grid [data-pick-theme]').length, 2, 'Two curated house editions');
   assert.equal(d.getElementById('theme-modal')!.hidden, false, 'Theme studio is open from the rail footer');
-  click(d.querySelector('[data-pick-theme="terracotta"]')!);
-  assert.equal(d.documentElement.dataset.theme, 'terracotta');
-  assert.match(d.getElementById('theme-studio-hero')!.textContent || '', /Aegean Clay/);
-  assert.match(d.getElementById('theme-active-lbl')!.textContent || '', /Aegean/);
+  click(d.querySelector('[data-pick-theme="botanic"]')!);
+  assert.equal(d.documentElement.dataset.theme, 'botanic');
+  assert.match(d.getElementById('theme-studio-hero')!.textContent || '', /Greenhouse Ink/);
+  assert.match(d.getElementById('theme-active-lbl')!.textContent || '', /Greenhouse/);
   assert.equal(d.querySelectorAll('#theme-swatch-grid .theme-card.on').length, 1, 'Exactly one edition is selected');
   assert.match((d.querySelector('#brand-mark img') as HTMLImageElement).getAttribute('src') || '', /mma-atelier-icon\.png/);
   assert.match((d.querySelector('link[rel="icon"]') as HTMLLinkElement).href, /mma-atelier-icon\.png/);
@@ -394,12 +394,20 @@ async function run() {
     const cd = crud.d;
     const beforeAgents = crud.state().agents.length;
     const beforeCampaigns = crud.state().campaigns.length;
-    // New bot: blank identity/script, new ID, save dock opens.
+    // New bot: the New Agent pop-up opens; creating from it adds a blank-script agent and opens the save dock.
     crud.click(cd.getElementById('new-a')!); await tick();
+    assert.equal(cd.getElementById('agent-wizard-modal')!.hidden, false, 'New bot opens the New Agent pop-up');
+    crud.click(cd.getElementById('agent-wizard-create')!); await tick();
+    assert.match(cd.getElementById('agent-wizard-msg')!.textContent || '', /name/i, 'Pop-up asks for a name first');
+    (cd.getElementById('aw-name') as HTMLInputElement).value = 'Wizard Test';
+    const campSel = cd.getElementById('aw-campaign') as HTMLSelectElement;
+    campSel.value = Array.from(campSel.options).find((o) => o.value)!.value;
+    crud.click(cd.getElementById('agent-wizard-create')!); await tick();
+    assert.equal(cd.getElementById('agent-wizard-modal')!.hidden, true, 'Pop-up closes after creating');
     assert.equal(cd.getElementById('save-dock')!.hidden, false, 'New bot opens the save dock');
     assert.equal((cd.querySelector('[data-p="a.prompt"]') as HTMLTextAreaElement).value, '', 'New bot starts with an empty prompt (not a copy)');
     assert.equal((cd.querySelector('[data-p="a.greeting"]') as HTMLTextAreaElement).value, '', 'New bot starts with an empty opening');
-    assert.match((cd.querySelector('[data-p="a.name"]') as HTMLInputElement).value, /Untitled Agent/, 'New bot is named');
+    assert.equal((cd.querySelector('input[readonly]') as HTMLInputElement).value, 'Wizard Test', 'New bot is named from the pop-up and its name is locked');
     // Duplicate bot: full copy of the selected bot's prompt.
     (cd.getElementById('sel-a') as HTMLSelectElement).value = 'a_nova'; crud.change(cd.getElementById('sel-a')!);
     const novaPrompt = (cd.querySelector('[data-p="a.prompt"]') as HTMLTextAreaElement).value;

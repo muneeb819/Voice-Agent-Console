@@ -64,19 +64,19 @@
   --panel: var(--sf-solid);
   --panel-soft: var(--sf);
 
-  --ac: #7a2e2a;
-  --ac-2: #4f6349;
-  --ac-3: #b08a3e;
-  --ac-hv: #5c1f1c;
+  --ac: #3f6448;
+  --ac-2: #7a6548;
+  --ac-3: #a38d5c;
+  --ac-hv: #2f4f38;
   --ac-on: #fff8ec;
-  --ac-grad: #7a2e2a;
-  --ac-soft: rgba(122, 46, 42, 0.1);
+  --ac-grad: #3f6448;
+  --ac-soft: rgba(63, 100, 72, 0.1);
   --ac-glow: transparent;
   --cyan: var(--ac);
   --purple: var(--ac-2);
 
   --bd: rgba(65, 45, 32, 0.16);
-  --bd-strong: rgba(122, 46, 42, 0.34);
+  --bd-strong: rgba(63, 100, 72, 0.34);
   --line: var(--bd);
   --line-strong: var(--bd-strong);
 
@@ -92,7 +92,7 @@
   --nav-bg: #26201d;
   --nav-tx: #d9cec0;
   --nav-hover: #342a25;
-  --nav-active: #7a2e2a;
+  --nav-active: #3f6448;
   --nav-active-tx: #fff8ec;
   --btn-hover: #241f1a;
   --btn-hover-text: #fff8ec;
@@ -315,13 +315,13 @@
 :root[data-theme="crimson"],
 :root[data-theme="pearl"],
 :root[data-theme="sakura"] {
-  --ac: #7a2e2a;
+  --ac: #3f6448;
   --ac-2: #4f6349;
   --ac-3: #b08a3e;
-  --ac-hv: #5c1f1c;
+  --ac-hv: #2f4f38;
   --ac-on: #fff8ec;
-  --ac-grad: #7a2e2a;
-  --ac-soft: rgba(122, 46, 42, 0.1);
+  --ac-grad: #3f6448;
+  --ac-soft: rgba(63, 100, 72, 0.1);
   --ac-glow: transparent;
   --bp-accent: var(--ac);
 }
@@ -362,6 +362,7 @@ body::after {
   user-select: none;
   z-index: 2;
   animation: watermarkBreathe 42s ease-in-out infinite alternate;
+  display: none; /* plain paper: no logo pressed behind the work */
 }
 
 @keyframes watermarkBreathe {
@@ -427,8 +428,8 @@ header .header-brand {
 }
 
 .header-brand .brand-mark {
-  width: 54px !important;
-  height: 54px !important;
+  width: 62px !important;
+  height: 62px !important;
   aspect-ratio: auto !important;
   filter: none !important;
   animation: crestIn 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -1435,8 +1436,8 @@ header.console-header::before {
 }
 
 .header-brand .brand-mark {
-  width: 58px !important;
-  height: 58px !important;
+  width: 62px !important;
+  height: 62px !important;
 }
 
 .brand-lockup-name { font-size: 13.5px; letter-spacing: 0.055em; }
@@ -2891,3 +2892,6 @@ html:not(.fx-full) *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* Natural controls: sliders, checkboxes and radios follow the moss accent instead of the browser default blue. */
+input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color: var(--ac); }

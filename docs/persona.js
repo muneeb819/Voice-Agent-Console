@@ -77,6 +77,32 @@
     ];
   }
 
+  // The agent's profile (set in the New Agent pop-up) as a short labelled block, so the bot reads clear facts about
+  // who it is instead of digging them out of a long prompt. Agents without a profile add nothing.
+  const WARMTH_WORDS = ['reserved and businesslike', 'polite and measured', 'friendly', 'warm', 'very warm and caring'];
+  const ENERGY_WORDS = ['very calm and unhurried', 'calm', 'balanced', 'upbeat', 'high-energy and lively'];
+  function profileLines(agent, campaign) {
+    const p = agent && agent.profile;
+    if (!p || typeof p !== 'object') return [];
+    const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    const name = clean(agent.name);
+    const out = [];
+    if (name) out.push('- Your name is ' + name + '.');
+    if (clean(p.role)) out.push('- Your role: ' + clean(p.role) + '.');
+    if (clean(p.company)) out.push('- You speak for: ' + clean(p.company) + '.');
+    if (campaign && clean(campaign.name)) out.push('- Your campaign: ' + clean(campaign.name) + '.');
+    if (clean(p.age)) out.push('- Your age as a persona: ' + clean(p.age) + '.');
+    if (clean(p.gender)) out.push('- Your gender as a persona: ' + clean(p.gender) + '.');
+    if (clean(p.toneNotes)) out.push('- Your manner: ' + clean(p.toneNotes).replace(/[.]+$/, '') + '.');
+    const w = Math.round(Number(p.warmth));
+    const e = Math.round(Number(p.energy));
+    if (w >= 1 && w <= 5) out.push('- Warmth: ' + w + ' out of 5 (' + WARMTH_WORDS[w - 1] + ').');
+    if (e >= 1 && e <= 5) out.push('- Energy: ' + e + ' out of 5 (' + ENERGY_WORDS[e - 1] + ').');
+    if (clean(p.accent)) out.push('- Accent and speech style: ' + clean(p.accent) + '. Reflect it in word choice and rhythm, never in odd spellings.');
+    if (!out.length) return [];
+    return ['', '=== AGENT PROFILE (these facts about you override any other name, role or manner written above) ===', ...out];
+  }
+
   // Natural, human-sounding delivery (written for text-to-speech). Honesty is
   // unchanged: the integrity rules still require admitting to being an AI.
 
@@ -190,7 +216,7 @@
   function composePromptParts(agent, campaign) {
     const basePrompt = String((agent && agent.prompt) || '').trim();
     const b = agent && agent.behavior;
-    const lines = [];
+    const lines = [...profileLines(agent, campaign)];
 
     if (b) {
       lines.push('', '=== REAL-TIME VOICE ASSISTANT, BARGE-IN, EXPRESSIONS & GENERAL Q&A ===');
@@ -665,5 +691,6 @@
     FLOW_DEFAULTS,
     DEFAULT_SKILLS_HEADER,
     DEFAULT_SKILLS_TEXT,
+    profileLines,
   };
 });

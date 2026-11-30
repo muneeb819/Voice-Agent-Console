@@ -376,6 +376,11 @@ function apiAuthMiddleware(req, res, next) {
             (p.startsWith('/screening/') && req.method !== 'GET' && req.method !== 'HEAD') ||
             p === '/speech-service/test' ||
             p === '/vici/verify' ||
+            p === '/vici/carrier/compare' ||
+            p === '/vici/dialer-import' ||
+            p.startsWith('/assistant/') ||
+            p === '/vici/predeploy-test' ||
+            p === '/vici/carrier/check' ||
             p === '/vici/api-user' ||
             p === '/rds/config' ||
             p === '/rds/test' ||
