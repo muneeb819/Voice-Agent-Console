@@ -3,7 +3,8 @@ import http from 'http';
 import net from 'net';
 import { createServerWithSimulator } from '../src/server';
 import { raiseAlert } from '../src/alerts';
-import { cleanTurns, synthesizeSpeech, transcribeAudio } from '../src/cto-assistant';
+import { cleanTurns, synthesizeSpeech, transcribeAudio, runAssistantTool, askAssistant, getVitals } from '../src/cto-assistant';
+import { getConsoleState } from '../src/db';
 
 (async () => {
   const seen: any[] = [];
@@ -70,6 +71,60 @@ import { cleanTurns, synthesizeSpeech, transcribeAudio } from '../src/cto-assist
     server.close();
     llm.close();
     await viciBridge!.stop?.();
+  }
+
+
+  // Tools: the model asks for a playbook, gets it, then answers using it. Tools are read-only.
+  {
+    const rounds: any[] = [];
+    const toolLlm = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (d) => (body += d));
+      req.on('end', () => {
+        const m = JSON.parse(body).messages;
+        rounds.push(m);
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        const last = m[m.length - 1];
+        if (last.role !== 'tool') {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'get_playbook', arguments: '{"id":"transfer-failure"}' } }, { index: 1, id: 'c2', function: { name: 'get_alerts', arguments: '{"limit":3}' } }] } }] })}\n\n`);
+        } else {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Used tools: ' + m.filter((x: any) => x.role === 'tool').length } }] })}\n\n`);
+        }
+        res.end('data: [DONE]\n\n');
+      });
+    });
+    await new Promise<void>((r) => toolLlm.listen(0, '127.0.0.1', () => r()));
+    const reply = await askAssistant({
+      state: getConsoleState(), bridgeStatus: null, turns: [{ role: 'user', content: 'transfer failed' }],
+      env: { OWN_LLM_BASE_URL: `http://127.0.0.1:${(toolLlm.address() as net.AddressInfo).port}` },
+    });
+    assert.equal(reply, 'Used tools: 2');
+    const toolMsgs = rounds[1].filter((x: any) => x.role === 'tool');
+    assert.ok(/ra_call_control|remote agent|8200/i.test(toolMsgs[0].content), 'the playbook text reaches the model');
+    assert.ok(rounds[0].length >= 2 && rounds[0][0].role === 'system');
+    assert.ok(/Unknown tool/.test(runAssistantTool('restart_service', '{}', getConsoleState(), null)), 'there is no tool that can act');
+    assert.ok(/Unknown playbook/.test(runAssistantTool('get_playbook', '{"id":"nope"}', getConsoleState(), null)));
+    toolLlm.close();
+    console.log('✓ assistant tools: read-only tools and playbooks are called through the model loop; no action tool exists');
+  }
+
+  // Day-start vitals are deterministic and never mark unproven items as pass.
+  {
+    const st = getConsoleState();
+    const base = getVitals(st, null, {});
+    assert.equal(base.find((c) => c.id === 'bridge')!.status, 'unknown');
+    assert.equal(base.find((c) => c.id === 'dialer_reach')!.status, 'unknown', 'reachability is never claimed');
+    const bad = getVitals({ ...st, vici: { ...st.vici, amiPort: 7788, amiHost: '5.9.21.61' } } as any, { sipRtpListening: true, audioSocketListening: true, activeCallsCount: 2 }, {});
+    assert.equal(bad.find((c) => c.id === 'ami')!.status, 'fail');
+    assert.ok(/5038/.test(bad.find((c) => c.id === 'ami')!.detail));
+    assert.equal(bad.find((c) => c.id === 'bridge')!.status, 'pass');
+    assert.ok(/2 active/.test(bad.find((c) => c.id === 'active_calls')!.detail));
+    const good = getVitals({ ...st, vici: { ...st.vici, amiPort: 5038, amiHost: '5.9.21.61' } } as any, { sipRtpListening: true }, {});
+    assert.equal(good.find((c) => c.id === 'ami')!.status, 'pass');
+    assert.ok(JSON.parse(runAssistantTool('get_vitals', '{}', st, null)).length >= 9);
+    assert.ok(/5\.9\.21\.61/.test(runAssistantTool('get_playbook', '{"id":"console-map"}', st, null)), 'call-flow map is available to the assistant');
+    assert.ok(/PASS \/ FAIL \/ UNKNOWN/.test(runAssistantTool('get_playbook', '{"id":"daily-vitals"}', st, null)));
+    console.log('✓ assistant vitals: deterministic PASS/FAIL/UNKNOWN checks; AMI port 7788 fails; reachability stays unknown; call-flow map and checklist playbooks present');
   }
 
   // Deepgram calls with an injected fetch (no network)

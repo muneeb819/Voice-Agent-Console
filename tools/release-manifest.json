@@ -367,5 +367,7 @@
   "tests/dialer-import-verify.ts",
   "dist/cto-assistant.js",
   "src/cto-assistant.ts",
-  "tests/cto-assistant-verify.ts"
+  "tests/cto-assistant-verify.ts",
+  "dist/cto-playbooks.js",
+  "src/cto-playbooks.ts"
 ]
