@@ -378,6 +378,7 @@ function apiAuthMiddleware(req, res, next) {
             p === '/vici/verify' ||
             p === '/vici/carrier/compare' ||
             p === '/vici/dialer-import' ||
+            p.startsWith('/assistant/') ||
             p === '/vici/predeploy-test' ||
             p === '/vici/carrier/check' ||
             p === '/vici/api-user' ||
