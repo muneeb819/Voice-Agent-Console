@@ -265,6 +265,7 @@
   "start.bat",
   "start.sh",
   "tests/account-lifecycle-verify.ts",
+  "tests/audit-fixes-verify.ts",
   "tests/backend-audit-verify.ts",
   "tests/alerts-verify.ts",
   "tests/barge-in-verify.ts",
