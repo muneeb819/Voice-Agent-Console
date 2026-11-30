@@ -92,7 +92,7 @@ import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
 import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
 import { runPathProbes } from './transfer-probes';
-import { askAssistant, cleanTurns, synthesizeSpeech, transcribeAudio } from './cto-assistant';
+import { askAssistant, cleanTurns, synthesizeSpeech, synthesizeViaSpeechService, transcribeAudio, transcribeViaSpeechService } from './cto-assistant';
 import {
   buildBotReport,
   buildCampaignReport,
@@ -164,6 +164,7 @@ import {
 } from './demo-tunnel';
 import {
   getSpeechServiceBaseUrl,
+  getSpeechServiceHeaders,
   normalizeSpeechServiceUrl,
   setSpeechSelfHostsProvider,
   runSpeechServiceRoundTripSmoke,
@@ -1356,7 +1357,11 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.post('/api/assistant/stt', express.raw({ type: () => true, limit: 10 * 1024 * 1024 }), asyncRoute(async (req: Request, res: Response) => {
     if (!assistantAllowed(res)) return;
     try {
-      const text = await transcribeAudio(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers['content-type'] || 'audio/webm'), getSecret('DEEPGRAM_API_KEY'));
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const type = String(req.headers['content-type'] || 'audio/webm');
+      const text = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
+        ? await transcribeViaSpeechService(body, type, getSpeechServiceBaseUrl(), getSpeechServiceHeaders())
+        : await transcribeAudio(body, type, getSecret('DEEPGRAM_API_KEY'));
       res.json({ ok: true, text });
     } catch (err: any) {
       res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
@@ -1365,7 +1370,10 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.post('/api/assistant/tts', asyncRoute(async (req: Request, res: Response) => {
     if (!assistantAllowed(res)) return;
     try {
-      const audio = await synthesizeSpeech(String(req.body?.text || ''), getSecret('DEEPGRAM_API_KEY'));
+      const say = String(req.body?.text || '');
+      const audio = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
+        ? await synthesizeViaSpeechService(say, getSpeechServiceBaseUrl(), getSpeechServiceHeaders())
+        : await synthesizeSpeech(say, getSecret('DEEPGRAM_API_KEY'));
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-store');
       res.send(audio);

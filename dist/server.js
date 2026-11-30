@@ -1186,7 +1186,11 @@ function createApp(viciBridge) {
         if (!assistantAllowed(res))
             return;
         try {
-            const text = await (0, cto_assistant_1.transcribeAudio)(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers['content-type'] || 'audio/webm'), (0, env_store_1.getSecret)('DEEPGRAM_API_KEY'));
+            const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+            const type = String(req.headers['content-type'] || 'audio/webm');
+            const text = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
+                ? await (0, cto_assistant_1.transcribeViaSpeechService)(body, type, (0, speech_service_client_1.getSpeechServiceBaseUrl)(), (0, speech_service_client_1.getSpeechServiceHeaders)())
+                : await (0, cto_assistant_1.transcribeAudio)(body, type, (0, env_store_1.getSecret)('DEEPGRAM_API_KEY'));
             res.json({ ok: true, text });
         }
         catch (err) {
@@ -1197,7 +1201,10 @@ function createApp(viciBridge) {
         if (!assistantAllowed(res))
             return;
         try {
-            const audio = await (0, cto_assistant_1.synthesizeSpeech)(String(req.body?.text || ''), (0, env_store_1.getSecret)('DEEPGRAM_API_KEY'));
+            const say = String(req.body?.text || '');
+            const audio = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
+                ? await (0, cto_assistant_1.synthesizeViaSpeechService)(say, (0, speech_service_client_1.getSpeechServiceBaseUrl)(), (0, speech_service_client_1.getSpeechServiceHeaders)())
+                : await (0, cto_assistant_1.synthesizeSpeech)(say, (0, env_store_1.getSecret)('DEEPGRAM_API_KEY'));
             res.setHeader('Content-Type', 'audio/mpeg');
             res.setHeader('Cache-Control', 'no-store');
             res.send(audio);
