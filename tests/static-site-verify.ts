@@ -114,7 +114,7 @@ async function run() {
   assert(/:root\[data-theme="atelier"\]\s*\{/.test(atelier), 'House default tokens must be explicit');
   assert(/data-theme="cyan_signal"[\s\S]{0,500}data-theme="sakura"/.test(atelier), 'Legacy saved themes must resolve to house tokens');
   assert(/--bg:\s*#f3ede2/.test(atelier), 'House chalk ground is pinned');
-  assert(/--ac:\s*#7a2e2a/.test(atelier), 'House oxblood accent is pinned at a readable contrast');
+  assert(/--ac:\s*#3f6448/.test(atelier), 'House moss accent is pinned at a readable contrast (about 5.6:1 on the paper ground)');
   assert(/body::after[\s\S]{0,500}mma-atelier-watermark\.png/.test(atelier), 'Every page gets the crest watermark');
   assert(/pointer-events:\s*none/.test(atelier), 'The watermark must not intercept input');
   assert(/prefers-reduced-motion: reduce/.test(atelier), 'House layer must honor reduced motion');

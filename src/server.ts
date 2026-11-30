@@ -86,7 +86,7 @@ import {
 } from './rds-mssql';
 import { listScreeningResultsForBackfill } from './screening/store';
 import { createDefaultState, normalizeState } from './defaults';
-import { credentialRoutingChanges } from './state-guard';
+import { credentialRoutingChanges, enforceLockedProfiles } from './state-guard';
 import { DATA_DIR } from './data-paths';
 import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
@@ -1023,7 +1023,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           return;
         }
       }
-      const { state, changes, revisionId } = saveConsoleState(bodyState);
+      const guarded = enforceLockedProfiles(getConsoleState(), normalizeState(bodyState));
+      const { state, changes, revisionId } = saveConsoleState(guarded);
       res.json({
         ok: true,
         changes,

@@ -601,7 +601,10 @@ export function validateCampaign(state: ConsoleState, campaign: Campaign): Valid
   push(Boolean(viciCampaign), 'VICIdial campaign ID is set');
   push(isValidTransferTarget(campaign.xferType, xferTarget), 'Live-agent transfer target (ingroup/extension/number) is set');
   push(Boolean(campaign.dnc), 'DNC scrub is enabled');
-  push(Boolean(String(campaign.disclosure || '').trim()), 'Call recording disclosure line is present', true);
+  // Recording notice: always required for Medicare campaigns (CMS recording/disclaimer rules); optional elsewhere,
+  // checked only when a bot of the campaign is set to speak it.
+  const isMedicare = /medicare/i.test(`${campaign.name || ''} ${viciCampaign || ''}`);
+  if (isMedicare || assignedAgents.some((a) => a.injectCampaignDisclosure)) push(Boolean(String(campaign.disclosure || '').trim()), isMedicare ? 'Call recording disclosure line is present (required for Medicare)' : 'Recording notice is turned on, and its text is written', true);
   push(isValidCallingWindow(campaign.start, campaign.end, campaign.tz), `Calling window valid (${campaign.start} – ${campaign.end})`);
   push(assignedAgents.length > 0 && assignedAgents.length === campaignAgentIds(campaign).length, 'Explicitly assigned to at least one existing bot agent');
   push(allowedDispositions.length > 0, 'At least one allowed VICIdial disposition code is configured');

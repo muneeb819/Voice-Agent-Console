@@ -32,6 +32,7 @@ interface PersonaApi {
   MAX_CAMPAIGN_RULES: number;
   DEFAULT_SKILLS_HEADER: string;
   DEFAULT_SKILLS_TEXT: string;
+  profileLines(agent: any, campaign?: any): string[];
   callPromptReport(agent: any, campaign: any, openingChars?: number): {
     instructionsChars: number; instructionsCutChars: number; instructionsLines: number; cutLines: string[];
     rulesChars: number; rulesCutChars: number; rulesLimit: number; callChars: number; phoneChars: number;
@@ -58,4 +59,5 @@ export const {
   callPromptReport,
   DEFAULT_SKILLS_HEADER,
   DEFAULT_SKILLS_TEXT,
+  profileLines,
 } = api;

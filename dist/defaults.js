@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SEEDED_BUILTIN_BOTS = exports.DEEPGRAM_LLM_PROVIDERS = exports.DEEPGRAM_MANAGED_LLM_CATALOG = exports.DEFAULT_MAX_CALL_SEC = exports.SPEECH_SERVICE_DEFAULT_VOICES = exports.SPEECH_SERVICE_STT_MODELS = exports.MISSING_CAMPAIGN_RULES = exports.VOICE_AGENT_STT_MODELS = exports.DEFAULT_GREETING_LINES = exports.DEFAULT_SPEAKING_STYLE = void 0;
+exports.normalizeProfile = normalizeProfile;
 exports.defaultVoiceAgentSttModel = defaultVoiceAgentSttModel;
 exports.defaultSelfIntroForAgent = defaultSelfIntroForAgent;
 exports.normalizeMaxCallSec = normalizeMaxCallSec;
@@ -18,6 +19,24 @@ const barge_in_1 = require("./barge-in");
 const sentinel_qa_1 = require("./sentinel-qa");
 const voice_pick_1 = require("./voice-pick");
 const line_personas_1 = require("./line-personas");
+function normalizeProfile(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return undefined;
+    const text = (v, max) => (typeof v === 'string' ? v : '').trim().slice(0, max);
+    const level = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(5, Math.max(1, n)) : 3; };
+    return {
+        role: text(raw.role, 120),
+        company: text(raw.company, 120),
+        age: text(raw.age, 30),
+        gender: text(raw.gender, 30),
+        toneNotes: text(raw.toneNotes, 400),
+        accent: text(raw.accent, 80),
+        warmth: level(raw.warmth),
+        energy: level(raw.energy),
+        campaignId: text(raw.campaignId, 80),
+        locked: Boolean(raw.locked),
+    };
+}
 function normalizeFlow(raw, skillsDefault = true) {
     const f = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     const text = (v, fallback, max) => (typeof v === 'string' ? v : fallback).slice(0, max);
@@ -1018,6 +1037,7 @@ function normalizeState(raw) {
                 linePersonas: (0, line_personas_1.normalizeLinePersonas)(a.linePersonas),
                 behavior,
                 flow: normalizeFlow(a.flow, agentId !== 'a_qa'),
+                ...(normalizeProfile(a.profile) ? { profile: normalizeProfile(a.profile) } : {}),
                 stt: {
                     keyterms: String(a.stt?.keyterms ?? ''),
                     eot: num(a.stt?.eot, 0.55, 0.1, 0.9),

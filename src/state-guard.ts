@@ -53,3 +53,28 @@ export function credentialRoutingChanges(prev: ConsoleState, next: ConsoleState)
   if (JSON.stringify(a.functions) !== JSON.stringify(b.functions)) changed.push('function webhook URLs, methods or headers');
   return changed;
 }
+
+/**
+ * An agent made with the New Agent pop-up has its name and campaign locked once saved. A stale tab or a hand-edited
+ * request must not change them, so the server restores both from the stored copy: the name, the campaign link, and
+ * the agent's membership in campaigns (it belongs to exactly its own campaign).
+ */
+export function enforceLockedProfiles(prev: ConsoleState, next: ConsoleState): ConsoleState {
+  const locked = prev.agents.filter((a) => a.profile?.locked);
+  if (!locked.length) return next;
+  const agents = next.agents.map((a) => {
+    const before = locked.find((l) => l.id === a.id);
+    if (!before) return a;
+    return { ...a, name: before.name, profile: { ...(a.profile || before.profile!), campaignId: before.profile!.campaignId, locked: true } };
+  });
+  const lockedIds = new Set(locked.filter((l) => agents.some((a) => a.id === l.id)).map((l) => l.id));
+  const home = new Map(locked.map((l) => [l.id, l.profile!.campaignId]));
+  const campaigns = next.campaigns.map((c) => {
+    const ids = [...new Set([c.agentId, ...(c.agentIds || [])].filter(Boolean))];
+    const kept = ids.filter((id) => !lockedIds.has(id) || home.get(id) === c.id);
+    const add = [...lockedIds].filter((id) => home.get(id) === c.id && !kept.includes(id));
+    const all = [...kept, ...add];
+    return { ...c, agentIds: all, agentId: all.includes(c.agentId) ? c.agentId : all[0] || '' };
+  });
+  return { ...next, agents, campaigns };
+}

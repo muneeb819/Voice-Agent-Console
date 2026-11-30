@@ -4318,3 +4318,8 @@ label.vclone-file, :root[data-theme] label.vclone-file { text-transform: none !i
 .help-btn:hover, .help-btn:focus-visible, .help-btn[aria-expanded="true"] { opacity: 1; }
 .help-pop { position: absolute; z-index: 1000; padding: 8px 10px; border-radius: 8px; background: #111827; color: #f9fafb; font-size: 12px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .help-pop[hidden] { display: none; }
+
+/* New Agent pop-up */
+#agent-wizard-modal .modal { max-height: 90vh; overflow-y: auto; }
+#agent-wizard-modal h4 { margin: 14px 0 6px; }
+#agent-wizard-modal .modal-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
