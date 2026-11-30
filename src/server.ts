@@ -91,6 +91,7 @@ import { DATA_DIR } from './data-paths';
 import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
 import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
+import { buildDialerConfig } from './dialer-config';
 import { runPathProbes } from './transfer-probes';
 import { askAssistant, cleanTurns, synthesizeSpeech, synthesizeViaSpeechService, transcribeAudio, transcribeViaSpeechService } from './cto-assistant';
 import {
@@ -1300,6 +1301,20 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       if (applied.length) saveConsoleState(next, `Imported from dialer: ${applied.join(', ')}`);
     }
     res.json({ ok: true, scan, applied, state: applied.length ? buildPayload(getConsoleState()) : undefined });
+  }));
+
+  // Read-only report of everything the console and the dialer say about statuses, in-groups, campaigns, carrier and call routing.
+  // Admin-only (auth-guard). ?live=0 skips every call to the dialer. Secrets are never included.
+  app.get('/api/vici/dialer-config', asyncRoute(async (req: Request, res: Response) => {
+    const st = getConsoleState();
+    const report = await buildDialerConfig(st, {
+      query: (fn, params) => new VicidialApiClient(st.vici).report(fn, params),
+      ami: new AsteriskAmiClient(st.vici),
+      logs: listBridgeCallLogs(getBridgeLogRetention()),
+      live: String(req.query.live ?? '1') !== '0',
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(report);
   }));
 
   // One-button check before deploying: simulated qualified call through the real bridge (mock dialer), then the live route hops.
