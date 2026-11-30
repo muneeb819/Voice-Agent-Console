@@ -48,3 +48,9 @@ for (const slot of [1, 2, 3, 4, 5, 9, 10, 12]) {
 // Sanity: the old broken pattern would not have matched the 5-digit extension.
 assert(!asteriskMatches(`_${state.vici.aiExten}X.`, `${state.vici.aiExten}3`), 'regression guard: _<prefix>X. does not match a 5-digit extension');
 console.log('✓ dialplan: generated patterns match every bot extension (5- and 6-digit)');
+
+// AudioSocket mode must not drop callers silently when register-call returns no session id.
+assert(/GotoIf\(\$\["\$\{LEN\(\$\{_BRIDGE_UUID\}\)\}" != "36"\]\?bridge_down\)/.test(text), 'AudioSocket dialplan checks the session id before AudioSocket()');
+assert(/same => n\(bridge_down\),/.test(text), 'AudioSocket dialplan has a bridge_down failsafe label');
+assert(text.indexOf('GotoIf($["${LEN(${_BRIDGE_UUID})}"') < text.indexOf('AudioSocket(${_BRIDGE_UUID}'), 'the session-id check runs before AudioSocket()');
+console.log('✓ dialplan: AudioSocket failsafe branch present and ordered before AudioSocket()');
