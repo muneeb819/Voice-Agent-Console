@@ -24,6 +24,8 @@
   "deploy/update-vac.sh",
   "deploy/nginx-free-port80.py",
   "deploy/vicibox-install.sh",
+  "deploy/transfer-8200/README.md",
+  "deploy/transfer-8200/extensions-ai-transfer.conf",
   "deploy/voice-agent-bridge.service",
   "dist/ami-client.js",
   "dist/alerts.js",
