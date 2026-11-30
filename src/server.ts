@@ -92,6 +92,7 @@ import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
 import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
 import { runPathProbes } from './transfer-probes';
+import { askAssistant, cleanTurns, synthesizeSpeech, transcribeAudio } from './cto-assistant';
 import {
   buildBotReport,
   buildCampaignReport,
@@ -1325,6 +1326,52 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
     const live = await runPathProbes(st.vici);
     res.json({ ok: true, rows: [...rows, ...live.filter((r) => r.id !== 'dial')] });
+  }));
+
+  // CTO Assistant (read-only advisor, text + voice). Admin-only; capped so a stuck client cannot run up LLM/voice costs.
+  let assistantWindowStart = Date.now();
+  let assistantCount = 0;
+  const assistantAllowed = (res: Response): boolean => {
+    if (Date.now() - assistantWindowStart > 60_000) { assistantWindowStart = Date.now(); assistantCount = 0; }
+    if (++assistantCount > 30) {
+      res.status(429).json({ ok: false, error: 'The assistant is rate limited (30 requests a minute). Wait a moment.' });
+      return false;
+    }
+    return true;
+  };
+  app.post('/api/assistant/chat', asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const reply = await askAssistant({
+        state: getConsoleState(),
+        bridgeStatus: viciBridge ? viciBridge.getStatus() : null,
+        turns: cleanTurns(req.body?.messages),
+        voice: req.body?.voice === true,
+      });
+      res.json({ ok: true, reply });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+  app.post('/api/assistant/stt', express.raw({ type: () => true, limit: 10 * 1024 * 1024 }), asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const text = await transcribeAudio(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers['content-type'] || 'audio/webm'), getSecret('DEEPGRAM_API_KEY'));
+      res.json({ ok: true, text });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+  app.post('/api/assistant/tts', asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const audio = await synthesizeSpeech(String(req.body?.text || ''), getSecret('DEEPGRAM_API_KEY'));
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(audio);
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
   }));
 
   // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.

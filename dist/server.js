@@ -39,6 +39,7 @@ const voice_pick_1 = require("./voice-pick");
 const diagnostics_1 = require("./diagnostics");
 const carrier_sync_1 = require("./carrier-sync");
 const transfer_probes_1 = require("./transfer-probes");
+const cto_assistant_1 = require("./cto-assistant");
 const dialer_reports_1 = require("./dialer-reports");
 const deepgram_catalog_1 = require("./deepgram-catalog");
 const env_store_1 = require("./env-store");
@@ -1150,6 +1151,60 @@ function createApp(viciBridge) {
         }
         const live = await (0, transfer_probes_1.runPathProbes)(st.vici);
         res.json({ ok: true, rows: [...rows, ...live.filter((r) => r.id !== 'dial')] });
+    }));
+    // CTO Assistant (read-only advisor, text + voice). Admin-only; capped so a stuck client cannot run up LLM/voice costs.
+    let assistantWindowStart = Date.now();
+    let assistantCount = 0;
+    const assistantAllowed = (res) => {
+        if (Date.now() - assistantWindowStart > 60_000) {
+            assistantWindowStart = Date.now();
+            assistantCount = 0;
+        }
+        if (++assistantCount > 30) {
+            res.status(429).json({ ok: false, error: 'The assistant is rate limited (30 requests a minute). Wait a moment.' });
+            return false;
+        }
+        return true;
+    };
+    app.post('/api/assistant/chat', asyncRoute(async (req, res) => {
+        if (!assistantAllowed(res))
+            return;
+        try {
+            const reply = await (0, cto_assistant_1.askAssistant)({
+                state: (0, db_1.getConsoleState)(),
+                bridgeStatus: viciBridge ? viciBridge.getStatus() : null,
+                turns: (0, cto_assistant_1.cleanTurns)(req.body?.messages),
+                voice: req.body?.voice === true,
+            });
+            res.json({ ok: true, reply });
+        }
+        catch (err) {
+            res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+        }
+    }));
+    app.post('/api/assistant/stt', express_1.default.raw({ type: () => true, limit: 10 * 1024 * 1024 }), asyncRoute(async (req, res) => {
+        if (!assistantAllowed(res))
+            return;
+        try {
+            const text = await (0, cto_assistant_1.transcribeAudio)(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), String(req.headers['content-type'] || 'audio/webm'), (0, env_store_1.getSecret)('DEEPGRAM_API_KEY'));
+            res.json({ ok: true, text });
+        }
+        catch (err) {
+            res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+        }
+    }));
+    app.post('/api/assistant/tts', asyncRoute(async (req, res) => {
+        if (!assistantAllowed(res))
+            return;
+        try {
+            const audio = await (0, cto_assistant_1.synthesizeSpeech)(String(req.body?.text || ''), (0, env_store_1.getSecret)('DEEPGRAM_API_KEY'));
+            res.setHeader('Content-Type', 'audio/mpeg');
+            res.setHeader('Cache-Control', 'no-store');
+            res.send(audio);
+        }
+        catch (err) {
+            res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+        }
     }));
     // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
     const reportSources = () => (0, dialer_reports_1.buildSources)((0, db_1.getConsoleState)(), (st) => (fn, params) => new vici_client_1.VicidialApiClient(st.vici).report(fn, params));

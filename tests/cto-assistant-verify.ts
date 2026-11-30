@@ -1,0 +1,91 @@
+import assert from 'assert';
+import http from 'http';
+import net from 'net';
+import { createServerWithSimulator } from '../src/server';
+import { raiseAlert } from '../src/alerts';
+import { cleanTurns, synthesizeSpeech, transcribeAudio } from '../src/cto-assistant';
+
+(async () => {
+  const seen: any[] = [];
+  const llm = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      seen.push(JSON.parse(body));
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'CURRENT STATUS: ' } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'two alerts are open.' } }] })}\n\n`);
+      res.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise<void>((r) => llm.listen(0, '127.0.0.1', () => r()));
+  process.env.OWN_LLM_BASE_URL = `http://127.0.0.1:${(llm.address() as net.AddressInfo).port}`;
+  process.env.OPENAI_API_KEY = 'sk-SECRET-VALUE-DO-NOT-LEAK';
+  process.env.AMI_SECRET = 'ami-SECRET-VALUE-DO-NOT-LEAK';
+  delete process.env.DEEPGRAM_API_KEY;
+  process.env.BRIDGE_ALLOWED_IPS = '*';
+  raiseAlert({ kind: 'transfer_failed', severity: 'critical', title: 'Transfer failed', detail: 'VICIdial: ERROR: no live call (marker-9f3a)', key: 'k1' } as any);
+
+  // turn cleaning
+  const turns = cleanTurns([{ role: 'assistant', content: 'stray' }, { role: 'user', content: 'x'.repeat(9000) }, { role: 'bogus', content: 'no' }, { role: 'user', content: '  hi  ' }]);
+  assert.equal(turns[0].role, 'user');
+  assert.equal(turns[0].content.length, 4000, 'long turns are capped');
+  assert.equal(turns.length, 2);
+  console.log('✓ assistant: turns are cleaned (starts with the user, junk dropped, long text capped)');
+
+  const { server, viciBridge } = createServerWithSimulator({ enableBridge: true, host: 'localhost', audioSocketPort: 0, sipPort: 0 });
+  await viciBridge!.start();
+  await new Promise<void>((r) => server.listen(0, 'localhost', () => r()));
+  const base = `http://localhost:${(server.address() as net.AddressInfo).port}`;
+  const post = async (p: string, body: any) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    const r = await post('/api/assistant/chat', { messages: [{ role: 'user', content: 'Why did the last transfer fail?' }] });
+    const j: any = await r.json();
+    assert.ok(j.ok, JSON.stringify(j));
+    assert.equal(j.reply, 'CURRENT STATUS: two alerts are open.');
+    const sent = JSON.stringify(seen[0]);
+    assert.ok(/read-only/i.test(seen[0].messages[0].content) && /READ-ONLY/.test(seen[0].messages[0].content), 'system prompt states it is read-only');
+    assert.ok(sent.includes('LIVE SNAPSHOT') && sent.includes('marker-9f3a'), 'the live alert text reaches the assistant');
+    assert.ok(!sent.includes('SECRET-VALUE-DO-NOT-LEAK'), 'no secret value is ever sent to the model');
+    assert.ok(/"AMI_SECRET": true/.test(seen[0].messages[0].content), 'only whether a secret is set is shared');
+    assert.ok(!/LISTENING by voice/.test(sent), 'text mode does not ask for spoken-length answers');
+    console.log('✓ assistant chat: answers from the console LLM with live alerts in view, read-only rule in the prompt, no secrets sent');
+
+    const v = await post('/api/assistant/chat', { voice: true, messages: [{ role: 'user', content: 'status?' }] });
+    assert.ok((await v.json() as any).ok);
+    assert.ok(/LISTENING by voice/.test(JSON.stringify(seen[1])), 'voice mode asks for 1-3 short sentences');
+    console.log('✓ assistant chat (voice): replies are told to stay short enough to speak');
+
+    const empty = await post('/api/assistant/chat', { messages: [] });
+    assert.equal(empty.status, 502);
+    assert.ok(/Send a message/.test(((await empty.json()) as any).error));
+    console.log('✓ assistant chat: an empty request is refused with a clear message');
+
+    const stt = await fetch(base + '/api/assistant/stt', { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: Buffer.from([1, 2, 3]) });
+    assert.equal(stt.status, 502);
+    assert.ok(/DEEPGRAM_API_KEY is missing/.test(((await stt.json()) as any).error));
+    console.log('✓ assistant voice: without a Deepgram key the endpoints say exactly what is missing');
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+    llm.close();
+    await viciBridge!.stop?.();
+  }
+
+  // Deepgram calls with an injected fetch (no network)
+  let call: any;
+  const fakeFetch = (async (url: string, init: any) => {
+    call = { url, init };
+    if (String(url).includes('/listen')) return new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: ' hello there ' }] }] } }), { status: 200 });
+    return new Response(new Uint8Array([9, 8, 7]), { status: 200 });
+  }) as any;
+  assert.equal(await transcribeAudio(Buffer.from([1]), 'audio/webm', 'dg-key', fakeFetch), 'hello there');
+  assert.equal(call.init.headers.Authorization, 'Token dg-key');
+  const mp3 = await synthesizeSpeech('**Status** `ok` # done', 'dg-key', fakeFetch);
+  assert.equal(mp3.length, 3);
+  assert.ok(!/[*`#]/.test(JSON.parse(call.init.body).text), 'markdown symbols are not spoken');
+  await assert.rejects(() => transcribeAudio(Buffer.alloc(0), 'audio/webm', 'k', fakeFetch), /No audio/);
+  console.log('✓ assistant voice: speech-to-text and text-to-speech requests are built correctly (mocked Deepgram; not run against the real service)');
+  console.log('ALL CTO ASSISTANT CHECKS PASSED');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

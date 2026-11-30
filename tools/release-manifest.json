@@ -364,5 +364,8 @@
   "src/carrier-sync.ts",
   "src/transfer-probes.ts",
   "tests/carrier-sync-verify.ts",
-  "tests/dialer-import-verify.ts"
+  "tests/dialer-import-verify.ts",
+  "dist/cto-assistant.js",
+  "src/cto-assistant.ts",
+  "tests/cto-assistant-verify.ts"
 ]

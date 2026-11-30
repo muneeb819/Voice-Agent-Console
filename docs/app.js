@@ -10583,6 +10583,122 @@
     } catch {}
   }
 
+
+  // ---- CTO Assistant: floating chat + voice panel (read-only advisor) ----
+  (function initCtoAssistant() {
+    if (document.getElementById('cto-fab')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+      #cto-fab{position:fixed;right:18px;bottom:18px;z-index:9000;border:0;border-radius:999px;padding:11px 16px;font:600 13px system-ui,sans-serif;cursor:pointer;background:var(--ac,#3f6b4a);color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+      #cto-panel{position:fixed;right:18px;bottom:68px;z-index:9000;width:min(400px,calc(100vw - 24px));height:min(560px,calc(100vh - 100px));display:none;flex-direction:column;background:var(--sf-solid,#fbf8f1);color:var(--tx,#222);border:1px solid var(--bd-strong,rgba(0,0,0,.15));border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.3);overflow:hidden;font:14px system-ui,sans-serif}
+      #cto-panel.open{display:flex}
+      #cto-panel header{padding:10px 12px;font-weight:600;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(0,0,0,.1)}
+      #cto-panel header small{font-weight:400;opacity:.7}
+      #cto-log{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+      .cto-m{padding:8px 10px;border-radius:10px;max-width:92%;white-space:pre-wrap;word-break:break-word}
+      .cto-u{align-self:flex-end;background:rgba(63,107,74,.18)}
+      .cto-a{align-self:flex-start;background:rgba(0,0,0,.06)}
+      #cto-panel form{display:flex;gap:6px;padding:8px;border-top:1px solid rgba(0,0,0,.1)}
+      #cto-input{flex:1;resize:none;height:38px;border-radius:8px;border:1px solid rgba(0,0,0,.2);padding:7px;font:inherit;background:transparent;color:inherit}
+      #cto-panel button.cto-b{border:0;border-radius:8px;padding:0 12px;cursor:pointer;background:var(--ac,#3f6b4a);color:#fff;font-weight:600}
+      #cto-mic.rec{background:#b3261e}
+    `;
+    document.head.appendChild(style);
+    const fab = document.createElement('button');
+    fab.id = 'cto-fab';
+    fab.type = 'button';
+    fab.textContent = 'CTO Assistant';
+    const panel = document.createElement('div');
+    panel.id = 'cto-panel';
+    panel.innerHTML = '<header><span>CTO Assistant <small>read-only advisor</small></span><label style="font-weight:400;font-size:12px"><input type="checkbox" id="cto-speak"> read answers aloud</label></header><div id="cto-log"></div><form id="cto-form"><textarea id="cto-input" placeholder="Ask about calls, transfers, alerts, settings…" rows="1"></textarea><button type="button" class="cto-b" id="cto-mic" title="Hold to talk: click to start, click again to send">Mic</button><button type="submit" class="cto-b">Send</button></form>';
+    document.body.appendChild(fab);
+    document.body.appendChild(panel);
+    const log = panel.querySelector('#cto-log');
+    const input = panel.querySelector('#cto-input');
+    const speakBox = panel.querySelector('#cto-speak');
+    const mic = panel.querySelector('#cto-mic');
+    const history = [];
+    let busy = false;
+    function add(role, text) {
+      const d = document.createElement('div');
+      d.className = 'cto-m ' + (role === 'user' ? 'cto-u' : 'cto-a');
+      d.textContent = text;
+      log.appendChild(d);
+      log.scrollTop = log.scrollHeight;
+      return d;
+    }
+    add('assistant', 'I can see live console data (settings, calls, alerts) and explain problems and fixes. I only read and advise: I cannot run commands, restart anything or change settings. What would you like to check?');
+    async function speak(text) {
+      try {
+        const r = await fetch('/api/assistant/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Voice playback failed');
+        const url = URL.createObjectURL(await r.blob());
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        await a.play();
+      } catch (e) { add('assistant', 'Voice: ' + (e && e.message ? e.message : 'failed')); }
+    }
+    async function ask(text, viaVoice) {
+      if (busy || !text.trim()) return;
+      busy = true;
+      history.push({ role: 'user', content: text });
+      add('user', text);
+      const pending = add('assistant', 'Thinking…');
+      try {
+        const r = await fetch('/api/assistant/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: history, voice: !!(viaVoice || speakBox.checked) }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) throw new Error(j.error || 'The assistant did not answer (HTTP ' + r.status + ')');
+        pending.textContent = j.reply;
+        history.push({ role: 'assistant', content: j.reply });
+        if (viaVoice || speakBox.checked) await speak(j.reply);
+      } catch (e) {
+        pending.textContent = 'Could not answer: ' + (e && e.message ? e.message : 'request failed');
+        history.pop();
+      } finally { busy = false; }
+    }
+    panel.querySelector('#cto-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const t = input.value;
+      input.value = '';
+      ask(t, false);
+    });
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); panel.querySelector('#cto-form').requestSubmit(); }
+    });
+    let rec = null, chunks = [];
+    mic.addEventListener('click', async () => {
+      if (rec) { rec.stop(); return; }
+      if (!navigator.mediaDevices || !window.MediaRecorder) { add('assistant', 'This browser cannot record audio. Use the text box.'); return; }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        chunks = [];
+        rec = new MediaRecorder(stream);
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const type = rec.mimeType || 'audio/webm';
+          rec = null;
+          mic.classList.remove('rec');
+          mic.textContent = 'Mic';
+          try {
+            const r = await fetch('/api/assistant/stt', { method: 'POST', headers: { 'Content-Type': type }, body: new Blob(chunks, { type }) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok || !j.ok) throw new Error(j.error || 'Speech-to-text failed');
+            if (!j.text) { add('assistant', 'I did not catch any speech. Try again.'); return; }
+            await ask(j.text, true);
+          } catch (e) { add('assistant', 'Voice: ' + (e && e.message ? e.message : 'failed')); }
+        };
+        rec.start();
+        mic.classList.add('rec');
+        mic.textContent = 'Stop';
+      } catch (e) { rec = null; add('assistant', 'Microphone unavailable: ' + (e && e.message ? e.message : 'permission denied')); }
+    });
+    fab.addEventListener('click', () => {
+      panel.classList.toggle('open');
+      if (panel.classList.contains('open')) input.focus();
+    });
+  })();
+
   loadFromServer();
   setInterval(() => {
     if (!document.hidden && S && !serverlessCloudMode) {
