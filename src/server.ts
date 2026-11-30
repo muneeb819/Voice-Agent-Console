@@ -90,7 +90,7 @@ import { credentialRoutingChanges, enforceLockedProfiles } from './state-guard';
 import { DATA_DIR } from './data-paths';
 import { pickDistinctFemaleVoice } from './voice-pick';
 import { probeDeepgramKey, runDiagnostics } from './diagnostics';
-import { buildCarrierSheet, compareCarrierWithDialer } from './carrier-sync';
+import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
 import { runPathProbes } from './transfer-probes';
 import {
   buildBotReport,
@@ -1280,6 +1280,51 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.post('/api/vici/carrier/check', asyncRoute(async (_req: Request, res: Response) => {
     // Read-only hop checks. The optional test dial (which can ring a closer) is only available from the command line.
     res.json({ ok: true, rows: await runPathProbes(getConsoleState().vici) });
+  }));
+
+  // Copy the dialer's carrier settings into this console (scan first; apply only when asked).
+  app.post('/api/vici/dialer-import', asyncRoute(async (req: Request, res: Response) => {
+    const scan = await scanDialerSettings(getConsoleState());
+    let applied: string[] = [];
+    if (req.body?.apply === true && scan.readOk) {
+      const st = getConsoleState();
+      const next = JSON.parse(JSON.stringify(st));
+      for (const c of scan.changes) {
+        if (!c.differs) continue;
+        if (c.key === 'bridgeHost') next.vici.bridgeHost = c.dialer;
+        if (c.key === 'sipPort') next.vici.sipPort = Number(c.dialer);
+        applied.push(c.label);
+      }
+      if (applied.length) saveConsoleState(next, `Imported from dialer: ${applied.join(', ')}`);
+    }
+    res.json({ ok: true, scan, applied, state: applied.length ? buildPayload(getConsoleState()) : undefined });
+  }));
+
+  // One-button check before deploying: simulated qualified call through the real bridge (mock dialer), then the live route hops.
+  app.post('/api/vici/predeploy-test', asyncRoute(async (_req: Request, res: Response) => {
+    const rows: Array<{ id: string; hop: string; ok: boolean | null; detail: string }> = [];
+    const st = getConsoleState();
+    const campaign = st.campaigns[0];
+    if (!viciBridge || !campaign) {
+      rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: !campaign ? 'No campaign exists to test with.' : 'The bridge service is not running.' });
+    } else {
+      try {
+        const sim: any = await runSimulatedViciBridgeCall(viciBridge, { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'mock_ai', campaignId: campaign.id });
+        const reqs: any[] = (sim.viciRequestsReceived || sim.viciRequests || []).map((r: any) => r.query || r);
+        const xfer = reqs.find((r) => r.function === 'ra_call_control' && /TRANSFER/.test(String(r.stage || '')));
+        const hung = reqs.some((r) => r.function === 'ra_call_control' && r.stage === 'HANGUP');
+        rows.push({
+          id: 'sim',
+          hop: 'Simulated call: bot qualifies the caller and asks the dialer to transfer',
+          ok: !!xfer && !hung,
+          detail: xfer ? `the bridge sent ${xfer.stage} to ${xfer.ingroup_choices || xfer.phone_number || 'the target'}${hung ? ', but then hung the caller up' : ' and kept the caller connected'} (practice dialer: proves the console's logic, not your real dialer)` : 'the bot never asked the dialer to transfer the call',
+        });
+      } catch (e: any) {
+        rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: `${String(e?.message || e)}${/Timed out/i.test(String(e?.message || e)) ? ' (the practice call did not finish: check that the first campaign has a bot assigned and its compliance rules filled in)' : ''}` });
+      }
+    }
+    const live = await runPathProbes(st.vici);
+    res.json({ ok: true, rows: [...rows, ...live.filter((r) => r.id !== 'dial')] });
   }));
 
   // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
