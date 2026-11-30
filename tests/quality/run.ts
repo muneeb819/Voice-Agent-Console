@@ -14,6 +14,12 @@ const root = path.resolve(__dirname, '../..');
 
 async function main() {
   const t0 = Date.now();
+  // The harness needs a known admin password for the auth checks. Default to a
+  // deterministic throwaway value so `npm run test:quality` works standalone;
+  // callers can still override it via the environment (see README.md).
+  if (!process.env.ADMIN_PASSWORD) {
+    process.env.ADMIN_PASSWORD = 'Quality-Test-Only-Password-1';
+  }
   await runUnit();
   const unitCount = results.length;
 
