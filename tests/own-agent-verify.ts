@@ -20,6 +20,10 @@ async function main() {
   assert.throws(() => resolveLlmEndpoint('anthropic', {}), /OpenAI-compatible/);
   assert.throws(() => resolveLlmEndpoint('open_ai', {}), /OPENAI_API_KEY/);
   assert.strictEqual(resolveLlmEndpoint('groq', { GROQ_API_KEY: 'k' }).baseUrl, 'https://api.groq.com/openai/v1');
+  assert.throws(() => resolveLlmEndpoint('google', {}), /GEMINI_API_KEY/);
+  const gem = resolveLlmEndpoint('google', { GEMINI_API_KEY: 'g-key' });
+  assert.strictEqual(gem.baseUrl, 'https://generativelanguage.googleapis.com/v1beta/openai');
+  assert.strictEqual(gem.apiKey, 'g-key');
   assert.strictEqual(resolveLlmEndpoint('anthropic', { OWN_LLM_BASE_URL: 'http://gpu:8000/v1/' }).baseUrl, 'http://gpu:8000/v1');
 
   // ---- LLM stream: text and split tool-call arguments

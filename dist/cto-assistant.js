@@ -143,7 +143,7 @@ function getVitals(state, bridge, env = process.env) {
     const amiPortOk = Number(v.amiPort) === 5038;
     add('ami', 'AMI settings', !amiSet ? 'fail' : amiPortOk ? 'pass' : 'fail', !amiSet ? 'AMI host is not set.' : amiPortOk ? `AMI ${v.amiHost}:5038` : `AMI port is ${v.amiPort}; the dialer AMI normally listens on 5038.`);
     const provType = state.providers.find((p) => p.id === state.services.llm.providerId)?.type || '';
-    const llmKey = String(env.OWN_LLM_BASE_URL || '').trim() ? 'OWN_LLM_BASE_URL' : provType === 'groq' ? 'GROQ_API_KEY' : 'OPENAI_API_KEY';
+    const llmKey = String(env.OWN_LLM_BASE_URL || '').trim() ? 'OWN_LLM_BASE_URL' : provType === 'groq' ? 'GROQ_API_KEY' : provType === 'google' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
     const ownMode = String(env.VOICE_ENGINE || '').toLowerCase() === 'own';
     const need = [
         ...(ownMode ? [] : [['DEEPGRAM_API_KEY', !!secrets.DEEPGRAM_API_KEY?.configured]]),

@@ -163,7 +163,7 @@ export const defaultOwnAgentDeps: OwnAgentDeps = {
     })();
   },
   chat: ({ providerType, ...req }) =>
-    streamChat({ ...req, endpoint: resolveLlmEndpoint(providerType, { ...process.env, OPENAI_API_KEY: getSecret('OPENAI_API_KEY'), GROQ_API_KEY: getSecret('GROQ_API_KEY') }) }),
+    streamChat({ ...req, endpoint: resolveLlmEndpoint(providerType, { ...process.env, OPENAI_API_KEY: getSecret('OPENAI_API_KEY'), GROQ_API_KEY: getSecret('GROQ_API_KEY'), GEMINI_API_KEY: getSecret('GEMINI_API_KEY') }) }),
 };
 
 // ------------------------------------------------------------------ one call

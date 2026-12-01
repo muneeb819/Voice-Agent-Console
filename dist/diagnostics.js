@@ -94,9 +94,9 @@ async function runDiagnostics(input) {
         if (!tts || tts.type !== 'speech_service')
             problems.push('the voice is not a self-hosted voice');
         if (!input.ownLlmUrl) {
-            const key = llm?.type === 'groq' ? 'GROQ_API_KEY' : llm?.type === 'open_ai' ? 'OPENAI_API_KEY' : '';
+            const key = llm?.type === 'groq' ? 'GROQ_API_KEY' : llm?.type === 'google' ? 'GEMINI_API_KEY' : llm?.type === 'open_ai' ? 'OPENAI_API_KEY' : '';
             if (!key)
-                problems.push('the thinking model must be OpenAI or Groq (or set OWN_LLM_BASE_URL)');
+                problems.push('the thinking model must be OpenAI, Groq or Google Gemini (or set OWN_LLM_BASE_URL)');
             else if (!secrets[key]?.configured)
                 problems.push(`${key} is not saved`);
         }

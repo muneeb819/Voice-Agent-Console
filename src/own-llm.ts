@@ -28,6 +28,7 @@ export interface LlmEndpoint {
 const KNOWN_BASES: Record<string, { baseUrl: string; keyName: string }> = {
   open_ai: { baseUrl: 'https://api.openai.com/v1', keyName: 'OPENAI_API_KEY' },
   groq: { baseUrl: 'https://api.groq.com/openai/v1', keyName: 'GROQ_API_KEY' },
+  google: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keyName: 'GEMINI_API_KEY' },
 };
 
 /**
@@ -40,7 +41,7 @@ export function resolveLlmEndpoint(providerType: string, env: Record<string, str
   const known = KNOWN_BASES[providerType];
   if (!known) {
     throw new Error(
-      `The own voice engine talks to OpenAI-compatible LLMs only. Choose OpenAI or Groq in Plug-ins, or set OWN_LLM_BASE_URL to your own server (provider "${providerType || 'none'}" is not supported).`
+      `The own voice engine talks to OpenAI-compatible LLMs only. Choose OpenAI, Groq or Google Gemini in Plug-ins, or set OWN_LLM_BASE_URL to your own server (provider "${providerType || 'none'}" is not supported).`
     );
   }
   const apiKey = String(env[known.keyName] || '').trim();

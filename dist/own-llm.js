@@ -10,6 +10,7 @@ exports.streamChat = streamChat;
 const KNOWN_BASES = {
     open_ai: { baseUrl: 'https://api.openai.com/v1', keyName: 'OPENAI_API_KEY' },
     groq: { baseUrl: 'https://api.groq.com/openai/v1', keyName: 'GROQ_API_KEY' },
+    google: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keyName: 'GEMINI_API_KEY' },
 };
 /**
  * Where to send chat requests for a provider type. A self-hosted server (OWN_LLM_BASE_URL) wins for every type,
@@ -21,7 +22,7 @@ function resolveLlmEndpoint(providerType, env) {
         return { baseUrl: own, apiKey: String(env.OWN_LLM_API_KEY || '').trim() };
     const known = KNOWN_BASES[providerType];
     if (!known) {
-        throw new Error(`The own voice engine talks to OpenAI-compatible LLMs only. Choose OpenAI or Groq in Plug-ins, or set OWN_LLM_BASE_URL to your own server (provider "${providerType || 'none'}" is not supported).`);
+        throw new Error(`The own voice engine talks to OpenAI-compatible LLMs only. Choose OpenAI, Groq or Google Gemini in Plug-ins, or set OWN_LLM_BASE_URL to your own server (provider "${providerType || 'none'}" is not supported).`);
     }
     const apiKey = String(env[known.keyName] || '').trim();
     if (!apiKey)

@@ -140,7 +140,7 @@ exports.defaultOwnAgentDeps = {
             }
         })();
     },
-    chat: ({ providerType, ...req }) => (0, own_llm_1.streamChat)({ ...req, endpoint: (0, own_llm_1.resolveLlmEndpoint)(providerType, { ...process.env, OPENAI_API_KEY: (0, env_store_1.getSecret)('OPENAI_API_KEY'), GROQ_API_KEY: (0, env_store_1.getSecret)('GROQ_API_KEY') }) }),
+    chat: ({ providerType, ...req }) => (0, own_llm_1.streamChat)({ ...req, endpoint: (0, own_llm_1.resolveLlmEndpoint)(providerType, { ...process.env, OPENAI_API_KEY: (0, env_store_1.getSecret)('OPENAI_API_KEY'), GROQ_API_KEY: (0, env_store_1.getSecret)('GROQ_API_KEY'), GEMINI_API_KEY: (0, env_store_1.getSecret)('GEMINI_API_KEY') }) }),
 };
 /** Reads the Settings message the bridge sends and says plainly what this engine cannot do. */
 function parseSettings(msg) {
