@@ -156,6 +156,12 @@ class JobManager:
             await asyncio.to_thread(self.result_path(jid).write_text, json.dumps(result, ensure_ascii=False))
             await asyncio.to_thread(self.store.set_status, jid, "completed")
             finished = True
+            keys = getattr(self.rt, "keys", None)
+            if keys is not None:
+                try:
+                    await asyncio.to_thread(keys.add_usage, job["owner"], stt_seconds=len(audio) / 16000, requests=1)
+                except Exception:  # noqa: BLE001 - metering must never fail a finished job
+                    log.exception("job metering failed")
             metrics.JOBS_TOTAL.labels("completed").inc()
         except AudioError as exc:
             await asyncio.to_thread(self.store.set_status, jid, "failed", str(exc))

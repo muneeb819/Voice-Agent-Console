@@ -9,10 +9,18 @@ WORKDIR /srv
 
 # ---- Main STT + TTS API target ----
 FROM base AS api
+# torch >= 2.6 is required by sentence-transformers/transformers 5 (caller-intent model).
+# GPU (default): CUDA 12.6 wheels.  CPU-only host:  --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cu126
+ARG TORCH_VERSION=2.7.1
 COPY requirements.txt .
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu124 torch==2.5.1 \
+RUN pip install --no-cache-dir --index-url ${TORCH_INDEX} torch==${TORCH_VERSION} \
     && pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+COPY speech_client ./speech_client
+COPY speech_mcp ./speech_mcp
+# Fine-tuned caller-intent model (training/caller_intent). CPU inference, ~90 MB.
+COPY models/caller-intent /srv/models/caller-intent
 COPY deploy/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /data /models && chown -R speech:speech /data /models /srv
 USER speech

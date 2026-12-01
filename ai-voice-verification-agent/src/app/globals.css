@@ -1,0 +1,189 @@
+@import "tailwindcss";
+
+@theme {
+  /* bakelite + painted steel of a cord switchboard */
+  --color-bake: #141210;
+  --color-panel: #1c1916;
+  --color-bezel: #28231e;
+  --color-hair: #3a332b;
+  --color-ink: #ede4d6;
+  --color-muted: #9a9086;
+  /* lamp colours — each one means a state */
+  --color-amber: #f0a93b;
+  --color-verd: #57a79b;
+  --color-lampred: #d6472f;
+  /* toll ticket */
+  --color-paper: #e9e0ce;
+  --color-paperink: #241f1a;
+
+  --font-display: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-voice: "Newsreader", Georgia, "Times New Roman", serif;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    background-color: var(--color-bake);
+    color: var(--color-ink);
+    font-family: var(--font-display);
+    overscroll-behavior: none;
+  }
+  ::selection {
+    background: var(--color-amber);
+    color: #141210;
+  }
+}
+
+@layer utilities {
+  .engraved {
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.75);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ---- console chrome ------------------------------------------------ */
+
+.label {
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.rule {
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--color-hair) 0 4px,
+    transparent 4px 8px
+  );
+}
+
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.35;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.022) 0 1px,
+    transparent 1px 3px
+  );
+}
+
+.inset-well {
+  box-shadow:
+    inset 0 1px 0 rgba(0, 0, 0, 0.65),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.raised {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+/* ---- lamps --------------------------------------------------------- */
+
+@keyframes lamp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.32;
+  }
+}
+@keyframes lamp-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 10px 1px currentColor;
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 4px 0 currentColor;
+    opacity: 0.72;
+  }
+}
+@keyframes bar {
+  0% {
+    transform: scaleY(0.18);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+@keyframes ring-shake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-9deg);
+  }
+  75% {
+    transform: rotate(9deg);
+  }
+}
+@keyframes ticket-in {
+  from {
+    transform: translateX(46px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.lamp-pulse {
+  animation: lamp-pulse 1.05s steps(2, end) infinite;
+}
+.lamp-breathe {
+  animation: lamp-breathe 2.4s ease-in-out infinite;
+}
+.ring-shake {
+  animation: ring-shake 0.5s ease-in-out infinite;
+  transform-origin: 50% 20%;
+}
+.ticket-in {
+  animation: ticket-in 0.45s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+/* ---- scrollbars ---------------------------------------------------- */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a332b transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #3a332b;
+  border-radius: 0;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---- reduced motion ------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

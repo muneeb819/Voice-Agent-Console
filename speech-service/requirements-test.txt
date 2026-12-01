@@ -10,3 +10,5 @@ soxr>=0.5,<2
 imageio-ffmpeg>=0.5.1
 prometheus-client==0.21.1
 pytest>=8
+mcp==2.3.0  # hosted MCP endpoint at /mcp
+websockets>=13  # realtime client tests
