@@ -31,14 +31,15 @@ export interface EvalResult {
 
 /** Ticks once a second while a call is on the line. */
 function useElapsed(call: Call | null, live: boolean) {
-  const [, force] = useState(0);
+  // the clock lives in state (set by the interval), so rendering stays pure
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!live) return;
-    const t = setInterval(() => force((n) => n + 1), 1000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [live]);
   if (!call) return "—";
-  const end = call.endedAt ? new Date(call.endedAt).getTime() : Date.now();
+  const end = call.endedAt ? new Date(call.endedAt).getTime() : Math.max(now, new Date(call.startedAt).getTime());
   return fmtDuration(end - new Date(call.startedAt).getTime());
 }
 
@@ -103,7 +104,7 @@ export default function Instrument({
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.16]"
           style={{
-            backgroundImage: "url(images/steel.jpg)",
+            backgroundImage: "var(--texture-steel)",
             backgroundSize: "460px",
             mixBlendMode: "overlay",
           }}
@@ -136,7 +137,7 @@ export default function Instrument({
                 <Field
                   k="Risk"
                   v={member.riskFlag ?? "clear"}
-                  tone={member.riskFlag ? "#d6472f" : "#57a79b"}
+                  tone={member.riskFlag ? "var(--color-lampred)" : "var(--color-verd)"}
                 />
               </dl>
             ) : (
@@ -252,7 +253,7 @@ export default function Instrument({
         {lastEval && state === "verifying" ? (
           <p
             className="px-4 pb-1.5 font-mono text-[11px]"
-            style={{ color: lastEval.pass ? "#57a79b" : "#d6472f" }}
+            style={{ color: lastEval.pass ? "var(--color-verd)" : "var(--color-lampred)" }}
           >
             {lastEval.pass ? "✓" : "✕"} {lastEval.detail}
           </p>
@@ -379,13 +380,13 @@ function EventRow({ event }: { event: CallEvent }) {
 
   if (event.kind === "transfer" || event.kind === "hangup") {
     const good = event.kind === "transfer";
-    const c = good ? "#57a79b" : "#d6472f";
+    const c = good ? "var(--color-verd)" : "var(--color-lampred)";
     return (
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         className="border-y px-3 py-2.5"
-        style={{ borderColor: `${c}66`, background: `${c}14` }}
+        style={{ borderColor: `color-mix(in srgb, ${c} 40%, transparent)`, background: `color-mix(in srgb, ${c} 8%, transparent)` }}
       >
         <div className="flex items-baseline justify-between gap-3">
           <span
@@ -410,14 +411,14 @@ function EventRow({ event }: { event: CallEvent }) {
         className={`pl-3 ${isCustomer ? "" : "border-l-2 border-amber/70"}`}
       >
         <div className="flex items-baseline gap-2">
-          <span className="label" style={{ color: isCustomer ? "#9a9086" : "#f0a93b" }}>
+          <span className="label" style={{ color: isCustomer ? "var(--color-muted)" : "var(--color-amber)" }}>
             {isCustomer ? "caller" : "patchbay"}
           </span>
           <span className="font-mono text-[10px] text-muted tabular">{t}</span>
           {typeof meta.score === "number" ? (
             <span
               className="font-mono text-[10px]"
-              style={{ color: meta.pass === false ? "#d6472f" : "#57a79b" }}
+              style={{ color: meta.pass === false ? "var(--color-lampred)" : "var(--color-verd)" }}
             >
               conf {(Number(meta.score) * 100).toFixed(0)}%
             </span>
@@ -445,13 +446,13 @@ function EventRow({ event }: { event: CallEvent }) {
   const c =
     event.kind === "eval"
       ? pass === true
-        ? "#57a79b"
+        ? "var(--color-verd)"
         : pass === false
-          ? "#d6472f"
-          : "#9a9086"
+          ? "var(--color-lampred)"
+          : "var(--color-muted)"
       : event.kind === "ring"
-        ? "#f0a93b"
-        : "#9a9086";
+        ? "var(--color-amber)"
+        : "var(--color-muted)";
 
   return (
     <div className="flex items-baseline gap-2.5 font-mono text-[11px] leading-relaxed">
@@ -467,7 +468,7 @@ function EventRow({ event }: { event: CallEvent }) {
                 ? "· note"
                 : "·"}
       </span>
-      <span className="text-muted" style={{ color: c === "#9a9086" ? undefined : c }}>
+      <span className="text-muted" style={{ color: c === "var(--color-muted)" ? undefined : c }}>
         {event.text}
       </span>
     </div>
@@ -485,7 +486,7 @@ function Stamp({
   label: string;
   destination: Destination | null;
 }) {
-  const c = verified ? "#3f7f74" : "#b83a24";
+  const c = verified ? "var(--color-stamp-ok)" : "var(--color-stamp-bad)";
   return (
     <motion.div
       initial={{ scale: 1.75, opacity: 0, rotate: -16 }}
@@ -494,13 +495,13 @@ function Stamp({
       transition={{ type: "spring", stiffness: 300, damping: 17, mass: 0.75 }}
       className="relative select-none"
       style={{
-        background: "#e9e0ce",
+        background: "var(--color-paper)",
         color: c,
         boxShadow: "0 18px 40px rgba(0,0,0,.55)",
         border: `4px double ${c}`,
         padding: "14px 26px",
         backgroundImage:
-          "repeating-linear-gradient(45deg, rgba(36,31,26,.05) 0 2px, transparent 2px 5px)",
+          "repeating-linear-gradient(45deg, color-mix(in srgb, var(--color-paperink) 5%, transparent) 0 2px, transparent 2px 5px)",
       }}
     >
       <p
@@ -527,20 +528,54 @@ function Stamp({
   );
 }
 
+/** A field of jacks and patch cords, drawn in the theme's own colours (no image files). */
+function JackField() {
+  const cols = 9;
+  const rows = 5;
+  const cords = [
+    { a: [2, 1], b: [6, 3], c: "var(--color-amber)" },
+    { a: [4, 0], b: [8, 2], c: "var(--color-verd)" },
+    { a: [5, 4], b: [7, 1], c: "var(--color-lampred)" },
+    { a: [3, 3], b: [6, 0], c: "var(--color-verd)" },
+  ];
+  const x = (i: number) => 90 + i * 58;
+  const y = (j: number) => 60 + j * 62;
+  return (
+    <svg className="absolute inset-y-0 right-0 h-full w-[78%]" viewBox="0 0 600 380" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" style={{ opacity: 0.6 }}>
+      <rect width="600" height="380" fill="var(--color-panel)" />
+      {Array.from({ length: rows }).map((_, j) =>
+        Array.from({ length: cols }).map((__, i) => (
+          <g key={`${i}-${j}`}>
+            <circle cx={x(i)} cy={y(j)} r="13" fill="var(--color-well)" stroke="var(--color-hair-strong)" strokeWidth="1.5" />
+            <circle cx={x(i)} cy={y(j)} r="5" fill="var(--color-void)" />
+            <circle cx={x(i) + 20} cy={y(j) - 14} r="3.2" fill={(i * 7 + j * 3) % 5 === 0 ? "var(--color-amber)" : "var(--color-stub)"} />
+          </g>
+        )),
+      )}
+      {cords.map(({ a, b, c }, k) => (
+        <path
+          key={k}
+          d={`M${x(a[0])},${y(a[1])} C${x(a[0])},${y(a[1]) + 150} ${x(b[0])},${y(b[1]) + 150} ${x(b[0])},${y(b[1])}`}
+          fill="none"
+          stroke={c}
+          strokeWidth="5"
+          strokeLinecap="round"
+          opacity="0.85"
+        />
+      ))}
+    </svg>
+  );
+}
+
 function IdleState({ onAnswer, busy }: { onAnswer: () => void; busy: boolean }) {
   return (
     <div className="relative -mx-4 -my-4 h-full min-h-[340px] overflow-hidden">
-      <img
-        src="images/switchboard.jpg"
-        alt=""
-        className="absolute inset-0 h-full w-full object-cover object-right"
-        style={{ opacity: 0.55 }}
-      />
+      <JackField />
       <div
         className="absolute inset-0"
         style={{
           background:
-            "linear-gradient(90deg, #141210 12%, rgba(20,18,16,.86) 46%, rgba(20,18,16,.35) 100%)",
+            "linear-gradient(90deg, var(--color-bake) 12%, color-mix(in srgb, var(--color-bake) 86%, transparent) 46%, color-mix(in srgb, var(--color-bake) 35%, transparent) 100%)",
         }}
       />
       <div className="relative flex h-full flex-col justify-center px-6 py-10">

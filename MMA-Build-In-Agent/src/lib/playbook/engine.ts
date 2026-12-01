@@ -29,7 +29,9 @@ import {
   type Feeling,
 } from "@/lib/conversation/empathy";
 import { keywordIntent, type IntentResult } from "@/lib/intent";
-import { matchUtterance, type Match } from "./match";
+import { displayText } from "@/lib/conversation/compose";
+import type { BrainFailure, BrainReply } from "@/lib/llm/brain";
+import { matchUtterance, rankEntries, type Match } from "./match";
 import { availabilitySpoken, daySpoken, fillSlot, moneySpoken, parseYesNo, timeSpoken, type Parsed } from "./slots";
 import type { Playbook, SessionState, Step } from "./types";
 
@@ -63,11 +65,14 @@ export interface TurnResult {
       | "hold"
       | "callback"
       | "silence"
-      | "closed";
+      | "closed"
+      | "llm";
     step: string;
     slot?: { step: string; value: string };
     match?: Match;
     intent?: string;
+    /** LLM used this turn (model, latency) or why it was skipped/blocked. */
+    llm?: { model?: string; latencyMs?: number; error?: string };
   };
 }
 
@@ -81,9 +86,16 @@ const ACKISH =
 
 /* ---------------------------------------------------------------- placeholders */
 
+/** Optional LLM hooks (src/lib/llm/brain.ts). The engine works the same without them. */
+export interface Brain {
+  side?(said: string, st: SessionState, ranked: Match[], currentQuestion?: string): Promise<BrainReply | BrainFailure>;
+  drive?(said: string, st: SessionState, ranked: Match[]): Promise<BrainReply | BrainFailure>;
+}
+
 export interface Ctx {
   customer: Customer;
   now?: Date;
+  brain?: Brain;
 }
 
 function lookup(pb: Playbook, st: SessionState, ctx: Ctx, path: string): string | undefined {
@@ -175,6 +187,21 @@ function runFrom(pb: Playbook, st: SessionState, ctx: Ctx, id: string | undefine
       continue;
     }
     if (step.type === "ask") {
+      const early = st.prefilled?.[step.id];
+      if (early !== undefined && st.slots[step.id] === undefined) {
+        // answered earlier in the conversation (drive mode): don't ask again; read it back if the step says so
+        delete st.prefilled![step.id];
+        if (step.confirm) {
+          st.pendingConfirm = { step: step.id, value: early };
+          const q = fill(pb, st, ctx, step.confirm);
+          parts.push({ role: "body", text: q });
+          st.lastAsk = q;
+          return { compliance };
+        }
+        st.slots[step.id] = early;
+        cur = nextAfter(pb, st, ctx, step, early);
+        continue;
+      }
       const q = fill(pb, st, ctx, step.ask);
       parts.push({ role: "body", text: q });
       st.lastAsk = q;
@@ -240,9 +267,13 @@ export function startCall(pb: Playbook, ctx: Ctx): TurnResult {
 
 function finish(pb: Playbook, st: SessionState, parts: Part[], compliance: boolean, trace: TurnResult["trace"]): TurnResult {
   parts = parts.filter((p) => p.text.trim());
+  st.interrupted = false;
+  st.llmFloor = false;
   // One acknowledgement per turn: if the playbook's own line already acknowledges ("I'm really
   // sorry to hear that"), the built-in empathy line before it is dropped.
   if (parts[0]?.role === "empathy" && parts[1] && ACKISH.test(parts[1].text)) parts = parts.slice(1);
+  const said = displayText(parts);
+  if (said) st.history = [...(st.history ?? []), { role: "agent" as const, text: said }].slice(-16);
   const mood = currentMood(st.mem);
   const speed = (pb.persona.speed ?? 1) * (compliance ? Math.min(0.95, toneFor(mood).speed) : toneFor(mood).speed);
   return {
@@ -280,6 +311,7 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
     return finish(pb, st, [{ role: "body", text: `${m.notHeard} ${st.lastAsk ?? ""}`.trim() }], false, { action: "silence", step: st.step });
   }
   st.silences = 0;
+  st.history = [...(st.history ?? []), { role: "caller" as const, text: said }].slice(-16);
 
   const it = intent.intent;
   const kw = keywordIntent(said);
@@ -296,7 +328,8 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
   const empathy = empathyFor(pb, feeling, st);
   st.mem = remember(st.mem, feeling, it, { failedAttempt: false, ack: empathy });
   const lead: Part[] = empathy ? [{ role: "empathy", text: empathy }] : [];
-  const trace = (action: TurnResult["trace"]["action"], extra: Partial<TurnResult["trace"]> = {}) => ({ action, step: st.step, intent: it, ...extra });
+  let llmNote: TurnResult["trace"]["llm"];
+  const trace = (action: TurnResult["trace"]["action"], extra: Partial<TurnResult["trace"]> = {}) => ({ action, step: st.step, intent: it, ...(llmNote ? { llm: llmNote } : {}), ...extra });
 
   // ---- 1. safety and call control (always on)
   if (EMERGENCY.test(said)) {
@@ -356,9 +389,21 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
   // ---- 3/4. answer vs side question
   const structured = step.slot && step.slot !== "free" && step.slot !== "name";
   let parsed: Parsed | null = null;
-  if (!st.pendingConfirm && structured) {
+  // After the model asked its own question, a bare "yes"/"no" answers THAT question, not the step's:
+  // let the model interpret it (it sees the conversation) instead of the yes/no parser.
+  const modelHasFloor = !!prev.llmFloor && pb.llm?.mode === "drive" && !!ctx.brain?.drive && step.slot === "yesno";
+  if (!st.pendingConfirm && structured && !modelHasFloor) {
     parsed = fillSlot(step, said, { currency: pb.currency, now: ctx.now });
     if (!parsed && step.slot === "yesno" && strong && (it === "affirm" || it === "deny")) parsed = { value: it === "affirm" ? "yes" : "no", say: it === "affirm" ? "yes" : "no" };
+    // Answered the follow-up instead ("I could do three hundred" to "can you pay in full?"):
+    // take the branch whose next question that answers, and keep the answer for it.
+    if (!parsed && step.slot === "yesno") {
+      const implied = impliedBranch(pb, st, ctx, step, said);
+      if (implied) {
+        (st.prefilled ??= {})[implied.target] = implied.value;
+        parsed = { value: implied.branch, say: implied.branch };
+      }
+    }
   }
   // ---- call control (only when the words were not an answer to the question)
   if (!parsed) {
@@ -390,6 +435,37 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
   if (!parsed && !match && !st.pendingConfirm && !structured) {
     // free/name: anything is an answer, unless it was clearly a control word
     if (!(it === "unsure" && strong)) parsed = fillSlot(step, said, { currency: pb.currency, now: ctx.now });
+  }
+
+  // ---- LLM drives (llm.mode "drive"): only when nothing deterministic understood the turn. It may
+  // pull the answer out of free-form speech (then the normal read-back / commit runs, so compliance
+  // lines and read-backs stay verbatim), answer and steer back, or hand off / end the call.
+  if (!parsed && !match && pb.llm?.mode === "drive" && ctx.brain?.drive && !st.pendingConfirm) {
+    const r = await ctx.brain.drive(said, st, await rankEntries(pb, said));
+    if ("error" in r) llmNote = { error: r.error };
+    else {
+      llmNote = { model: r.meta.model, latencyMs: r.meta.latencyMs };
+      prefill(pb, st, ctx, r.slots, step.id);
+      const v = r.slots[step.id];
+      if (v !== undefined) parsed = step.slot && step.slot !== "free" && step.slot !== "name" ? fillSlot(step, v, { currency: pb.currency, now: ctx.now }) : { value: v, say: v };
+      if (!parsed) {
+        if (r.action === "handoff" || r.action === "end") {
+          st.done = true;
+          st.outcome = r.outcome ?? (r.action === "end" ? "LLM-END" : "XFER");
+          if (r.action === "handoff") st.transferTo = r.to ?? "agent";
+          return finish(pb, st, [...(lead.length && !ACKISH.test(r.say) ? lead : []), { role: "body", text: r.say }], false, trace("llm"));
+        }
+        const out: Part[] = [...(lead.length && !ACKISH.test(r.say) ? lead : []), { role: "body", text: r.say }];
+        if (r.say.trim().endsWith("?")) {
+          st.lastAsk = r.say; // the model asked something: it interprets the answer
+        } else {
+          out.push(...reaskParts(pb, st, ctx, true)); // steer back with the step's own question
+        }
+        const res = finish(pb, st, out, false, trace("llm"));
+        res.state.llmFloor = r.say.trim().endsWith("?");
+        return res;
+      }
+    }
   }
 
   if (parsed) {
@@ -439,6 +515,16 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
     return finish(pb, st, [...lead, say, ...reaskParts(pb, st, ctx, true)], false, trace("objection", { match }));
   }
 
+  // ---- 5b. ask the LLM (fallback/drive) before treating it as not understood
+  if (pb.llm && pb.llm.mode !== "off" && ctx.brain?.side && !(it === "unsure" && strong)) {
+    const ranked = await rankEntries(pb, said);
+    const r = await ctx.brain.side(said, st, ranked, fill(pb, st, ctx, step.reask ?? step.ask));
+    if ("error" in r) llmNote = { ...(llmNote ?? {}), error: r.error };
+    else {
+      return finish(pb, st, [...lead, { role: "body", text: r.say }, ...reaskParts(pb, st, ctx, true)], false, trace("llm", { llm: { model: r.meta.model, latencyMs: r.meta.latencyMs } }));
+    }
+  }
+
   // ---- 5. not understood
   const n = (st.attempts[step.id] ?? 0) + 1;
   st.attempts[step.id] = n;
@@ -463,8 +549,13 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
     return finish(pb, st, [{ role: "body", text: m.handoff }], false, trace("fail"));
   }
   const miss = pb.phrases?.notUnderstood ?? ["Sorry, I didn't quite get that.", "No problem, let's try it this way."];
-  const soft: Part[] = lead.length ? lead : [{ role: "ack", text: miss[Math.min(n - 1, miss.length - 1)] }];
-  let q = fill(pb, st, ctx, step.reask ?? step.ask);
+  // Cut off mid-question (barge-in) and the words weren't an answer: the caller never heard the
+  // whole question, so say it again in full instead of "I didn't get that" (it was us, not them).
+  const cutOff = !!prev.interrupted && n === 1;
+  if (cutOff) st.attempts[step.id] = 0;
+  const cutOffLine = pb.phrases?.cutOff ?? (isEnglish(pb) ? "Sorry, let me ask that again." : "");
+  const soft: Part[] = lead.length ? lead : [{ role: "ack", text: cutOff ? cutOffLine : miss[Math.min(n - 1, miss.length - 1)] }];
+  let q = fill(pb, st, ctx, cutOff ? step.ask : (step.reask ?? step.ask));
   if (step.slot === "choice" && step.options?.length && n >= 2) {
     const or = ` ${pb.phrases?.orWord ?? "or"} `;
     q = `${q} ${pb.phrases?.youCanSay ?? "You can say"} ${step.options.map((o) => o.say ?? o.value).slice(0, 3).join(`,${or}`)}.`;
@@ -473,7 +564,7 @@ export async function callerTurn(pb: Playbook, prev: SessionState, text: string,
     q = (pb.phrases?.offerSlots ?? "I have {list}. Which works best?").replace("{list}", availabilitySpoken(step.availability, ctx.now));
   }
   st.lastAsk = q;
-  return finish(pb, st, [...soft, { role: "body", text: q }], false, trace("reask"));
+  return finish(pb, st, [...soft, { role: "body", text: q }], false, trace("reask", llmNote ? { llm: llmNote } : {}));
 }
 
 function reaskParts(pb: Playbook, st: SessionState, ctx: Ctx, bridge = false): Part[] {
@@ -528,4 +619,43 @@ function empathyFor(pb: Playbook, feeling: Feeling, st: SessionState): string | 
   const own = pb.phrases?.empathy?.[feeling];
   if (own?.length) return pickFresh(own, st.mem.acksUsed);
   return isEnglish(pb) ? empathyLine(feeling, st.mem) : null;
+}
+
+/** Keep answers the caller gave early (in drive mode) for later questions, if they parse as their type. */
+function prefill(pb: Playbook, st: SessionState, ctx: Ctx, slots: Record<string, string>, current: string) {
+  for (const [id, raw] of Object.entries(slots)) {
+    if (id === current || st.slots[id] !== undefined) continue;
+    const step = pb.steps.find((s) => s.id === id && s.type === "ask");
+    if (!step || step.branches?.some((b) => b.eq)) continue; // identity checks always happen live
+    const p = step.slot && step.slot !== "free" && step.slot !== "name" ? fillSlot(step, raw, { currency: pb.currency, now: ctx.now }) : { value: raw, say: raw };
+    if (p) (st.prefilled ??= {})[id] = p.value;
+  }
+}
+
+/** For a yes/no step: if what was said answers the question that only one branch leads to
+ *  (following "say" steps), return that branch and the parsed answer for its question. */
+function impliedBranch(pb: Playbook, st: SessionState, ctx: Ctx, step: Step, said: string): { branch: "yes" | "no"; target: string; value: string } | null {
+  const firstAsk = (id: string | undefined): Step | undefined => {
+    for (let i = 0, cur = id; cur && i < 10; i++) {
+      const s = pb.steps.find((x) => x.id === cur);
+      if (!s || s.type === "end" || s.type === "handoff") return undefined;
+      if (s.type === "ask") return s;
+      cur = s.next;
+    }
+    return undefined;
+  };
+  const hits: Array<{ branch: "yes" | "no"; target: string; value: string; constrained: boolean }> = [];
+  for (const branch of ["yes", "no"] as const) {
+    const target = firstAsk(nextAfter(pb, st, ctx, step, branch));
+    // only concrete values count (amounts, numbers, dates, times, digits): a choice, free text or a
+    // yes/no would match "I'm not interested" and similar far too easily
+    if (!target || !target.slot || !["money", "number", "date", "datetime", "digits"].includes(target.slot) || target.branches?.some((b) => b.eq)) continue;
+    const p = fillSlot(target, said, { currency: pb.currency, now: ctx.now });
+    if (p) hits.push({ branch, target: target.id, value: p.value, constrained: !!target.availability?.length });
+  }
+  if (hits.length === 1) return hits[0];
+  // Both fit (e.g. "book a time" vs "call me back at a time"): a time that matches a real open slot
+  // means the booking.
+  const specific = hits.filter((h) => h.constrained);
+  return specific.length === 1 ? specific[0] : null;
 }

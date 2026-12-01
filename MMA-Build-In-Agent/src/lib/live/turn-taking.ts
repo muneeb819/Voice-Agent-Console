@@ -28,6 +28,8 @@ export interface TurnConfig {
   continueExtraMs: number; // after the server says "unfinished"
   maxUtteranceMs: number;
   noSpeechMs: number;
+  /** Neural VAD: a frame counts as speech only when its probability is at least this (when given). */
+  vadThreshold: number;
   backchannel: { minTalkMs: number; minPauseMs: number; cooldownMs: number; maxPerTurn: number; enabledKinds: string[] };
 }
 
@@ -37,6 +39,7 @@ export const DEFAULT_CONFIG: TurnConfig = {
   noiseMultiplier: 3,
   agentSpeakingMultiplier: 2.2,
   onsetMs: 120,
+  vadThreshold: 0.5,
   echoLearnMs: 250,
   echoMargin: 2.0,
   bargeInMs: 180,
@@ -126,15 +129,16 @@ export class TurnTaker {
     return this.state !== "idle";
   }
 
-  /** Feed one frame; returns the events it triggers (usually none). */
-  feed(rms: number, now: number): TurnEvent[] {
+  /** Feed one frame; returns the events it triggers (usually none). `speechProb` comes from the
+   *  neural VAD when it is loaded: then loud non-speech (doors, typing, line noise) is not speech. */
+  feed(rms: number, now: number, speechProb?: number): TurnEvent[] {
     this.now = now;
     const out: TurnEvent[] = [];
     const f = this.cfg.frameMs;
     if (now < this.bcPlayingUntil) return out; // our own "mm-hmm" in the mic
 
     const bar = Math.max(this.cfg.minRms, this.noiseFloor * this.cfg.noiseMultiplier) * (this.agentSpeaking ? this.cfg.agentSpeakingMultiplier : 1);
-    const voiced = rms > bar;
+    const voiced = rms > bar && (speechProb === undefined || speechProb >= this.cfg.vadThreshold);
     if (!voiced && this.state !== "speaking") {
       // learn the room: slow EMA on silence only
       this.noiseFloor = this.noiseFloor * 0.97 + Math.min(rms, this.cfg.minRms * 2) * 0.03;

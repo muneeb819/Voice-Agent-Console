@@ -33,7 +33,7 @@ export default function Ledger({
         {calls.map((c, i) => {
           const dest = destinations.find((d) => d.id === c.destinationId) ?? null;
           const verified = c.verdict === "verified";
-          const tone = verified ? "#3f7f74" : "#b83a24";
+          const tone = verified ? "var(--color-stamp-ok)" : "var(--color-stamp-bad)";
           const active = c.id === activeId;
           return (
             <button
@@ -45,11 +45,11 @@ export default function Ledger({
               }`}
               style={{
                 animationDelay: `${Math.min(i, 8) * 45}ms`,
-                borderColor: active ? "#f0a93b" : tone,
-                backgroundColor: "#e9e0ce",
-                backgroundImage: "url(images/ticket.jpg)",
+                borderColor: active ? "var(--color-amber)" : tone,
+                backgroundColor: "var(--color-paper)",
+                backgroundImage: "var(--texture-paper)",
                 backgroundSize: "cover",
-                color: "#241f1a",
+                color: "var(--color-paperink)",
                 boxShadow: active
                   ? "0 6px 18px rgba(0,0,0,.5)"
                   : "0 3px 10px rgba(0,0,0,.38)",
@@ -59,7 +59,7 @@ export default function Ledger({
                 className="pointer-events-none absolute top-0 right-0 h-full w-[7px]"
                 style={{
                   backgroundImage:
-                    "radial-gradient(circle at 100% 50%, #141210 3px, transparent 3.5px)",
+                    "radial-gradient(circle at 100% 50%, var(--color-bake) 3px, transparent 3.5px)",
                   backgroundSize: "7px 10px",
                 }}
               />
@@ -77,7 +77,7 @@ export default function Ledger({
               </p>
               <div
                 className="mt-2 border-y border-dashed py-1"
-                style={{ borderColor: "rgba(36,31,26,.35)" }}
+                style={{ borderColor: "color-mix(in srgb, var(--color-paperink) 35%, transparent)" }}
               >
                 <p
                   className="truncate text-[13px] font-extrabold uppercase tracking-[0.1em]"
@@ -96,7 +96,7 @@ export default function Ledger({
               {active ? (
                 <span
                   className="absolute top-1.5 right-6 h-1.5 w-1.5 rounded-full lamp-pulse"
-                  style={{ background: "#f0a93b" }}
+                  style={{ background: "var(--color-amber)" }}
                 />
               ) : null}
             </button>

@@ -15,7 +15,7 @@ import { fill, newState } from "./engine";
 import type { Playbook } from "./types";
 
 const DYNAMIC = /\{(customer|slots|value|availability)\b/;
-const ENGINE_LINES = ["Sorry, I didn't quite get that.", "No problem, let's try it this way.", "Okay, my mistake.", "No problem at all, I understand.", "Sure."];
+const ENGINE_LINES = ["Sorry, let me ask that again.", "Sorry, I didn't quite get that.", "No problem, let's try it this way.", "Okay, my mistake.", "No problem at all, I understand.", "Sure."];
 const DEFAULT_BRIDGES = ["Now,", "Coming back to it,", "So,", "Okay,"];
 
 export function fixedSentences(pb: Playbook): { sentences: string[]; dynamicLines: number } {
@@ -46,7 +46,7 @@ export function fixedSentences(pb: Playbook): { sentences: string[]; dynamicLine
   Object.values(pb.messages).forEach((v) => (typeof v === "string" ? add(v) : undefined));
   const ph = pb.phrases;
   if (ph) {
-    [...(ph.acks ?? []), ...(ph.notUnderstood ?? []), ph.mistake, ph.respectNo, ...Object.values(ph.empathy ?? {}).flat()].forEach((t) => add(t ?? undefined));
+    [...(ph.acks ?? []), ...(ph.notUnderstood ?? []), ph.mistake, ph.cutOff, ph.respectNo, ...Object.values(ph.empathy ?? {}).flat()].forEach((t) => add(t ?? undefined));
   }
   if (english) {
     [...builtinLines(), ...ENGINE_LINES, BOUNDARY_LINE].forEach(add);

@@ -134,6 +134,7 @@ export interface Phrases {
   acks?: string[]; // after a good answer: "Got it." "Thanks."
   notUnderstood?: string[]; // first and second miss
   mistake?: string; // read-back was wrong: "Okay, my mistake."
+  cutOff?: string; // the caller interrupted the question and didn't answer it: "Sorry, let me ask that again."
   respectNo?: string; // second time an objection comes up: "No problem at all, I understand."
   youCanSay?: string; // "You can say"  (+ options)
   orWord?: string; // "or"
@@ -162,6 +163,22 @@ export interface Playbook {
   matchThreshold?: number;
   /** Whether a person can take the call (request_human). Default true. */
   humanAvailable?: boolean;
+  /** Optional LLM (any provider, see src/lib/llm). Default: off, the playbook runs on its data alone. */
+  llm?: PlaybookLlm;
+}
+
+export interface PlaybookLlm {
+  /** off: no LLM. fallback: the LLM answers only what the playbook's data can't, then the flow
+   *  continues. drive: the LLM leads the conversation from `instructions`, with the steps as the
+   *  information to collect; the safety rules, call control and read-backs stay deterministic. */
+  mode: "off" | "fallback" | "drive";
+  /** Profile name from LLM_PROFILES (default: "default"). */
+  profile?: string;
+  /** Override the profile's model for this playbook. */
+  model?: string;
+  /** Your prompt: role, goals, do's and don'ts ("You are a credit recovery agent... Never..."). */
+  instructions?: string;
+  temperature?: number;
 }
 
 export interface Turn {
@@ -185,4 +202,12 @@ export interface SessionState {
   mem: ConvMemory;
   turns: number;
   silences: number;
+  /** Recent conversation (both sides), for the LLM. Bounded. */
+  history?: Array<{ role: "agent" | "caller"; text: string }>;
+  /** The model asked its own question last turn (drive mode): it interprets the next yes/no. */
+  llmFloor?: boolean;
+  /** Answers the caller gave before they were asked (drive mode); used when the flow gets there. */
+  prefilled?: Record<string, string>;
+  /** The caller cut the agent off on its last turn (barge-in); cleared after the next turn. */
+  interrupted?: boolean;
 }

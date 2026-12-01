@@ -72,13 +72,15 @@ export function parseNumber(text: string): number | null {
   let cur = 0;
   let seen = false;
   const groups: number[] = []; // for "two fifty" (= 250) style
-  for (const w of words) {
-    if (w in UNITS && !(w === "a" || w === "an" || w === "o" || w === "do" || w === "na") ) {
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w in UNITS && !(w === "a" || w === "an" || w === "o" || w === "do" || w === "na")) {
       cur += UNITS[w];
       seen = true;
       groups.push(UNITS[w]);
-    } else if ((w === "a" || w === "an") && seen === false) {
-      cur += 1; // "a hundred"
+    } else if ((w === "a" || w === "an") && !seen && words[i + 1] in SCALES) {
+      cur = 1; // "a hundred", "a thousand" (and only then: "a bit ... three hundred" is 300)
+      seen = true;
     } else if (w in TENS) {
       cur += TENS[w];
       seen = true;
@@ -381,13 +383,15 @@ export function parseChoice(text: string, options: ChoiceOption[]): Parsed | nul
       if (c && s.includes(` ${c} `) && (!best || c.length > best.len)) best = { o, len: c.length };
     }
   }
-  // ordinal picks: "the first one", "the second", "option two"
+  // ordinal picks: "the first one", "the second", "option two", "number 3", "the last one".
+  // A bare "one" never counts ("I'll take one", "the black one" are not "option one").
   if (!best) {
-    const ord = s.match(/\b(first|1st|one|second|2nd|two|third|3rd|three|last)\b/);
-    if (ord && /\b(first|second|third|last|one|option|number)\b/.test(s)) {
-      const i = { first: 0, "1st": 0, one: 0, second: 1, "2nd": 1, two: 1, third: 2, "3rd": 2, three: 2, last: options.length - 1 }[ord[1]] ?? -1;
-      if (options[i]) best = { o: options[i], len: 1 };
-    }
+    const ORD: Record<string, number> = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2, fourth: 3, "4th": 3 };
+    const NUM: Record<string, number> = { one: 0, "1": 0, two: 1, "2": 1, three: 2, "3": 2, four: 3, "4": 3 };
+    const ord = s.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|last)\b/);
+    const num = s.match(/\b(?:option|number|choice)\s+(one|two|three|four|[1-4])\b/);
+    const i = ord ? (ord[1] === "last" ? options.length - 1 : ORD[ord[1]]) : num ? NUM[num[1]] : -1;
+    if (i >= 0 && options[i]) best = { o: options[i], len: 1 };
   }
   return best ? { value: best.o.value, say: best.o.say ?? best.o.value } : null;
 }

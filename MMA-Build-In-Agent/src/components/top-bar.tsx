@@ -5,6 +5,25 @@ import { Settings2, PhoneIncoming } from "lucide-react";
 import type { Phase, SpeechStatus } from "@/lib/types";
 import { Lamp, Logo, Screw } from "./ui";
 import AgentName from "./agent-name";
+import ThemeSwitcher from "./theme-switcher";
+
+/** LLM status: which provider/model is configured (provider-independent; optional per playbook). */
+function LlmLamp() {
+  const [llm, setLlm] = useState<{ enabled: boolean; profiles: Array<{ name: string; model: string }> } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/llm", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => alive && setLlm(d))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const on = !!llm?.enabled;
+  const model = llm?.profiles?.[0]?.model ?? "";
+  return <Lamp on={on} tone={on ? "verd" : "off"} label={on ? "LLM" : "LLM off"} title={on ? `LLM provider: ${llm!.profiles.map((p) => `${p.name} (${p.model})`).join(", ")}` : "No LLM configured: playbooks run on their own data"} pulse={false} key={model} />;
+}
 
 export default function TopBar({
   speech,
@@ -31,7 +50,7 @@ export default function TopBar({
     <header className="relative z-20 shrink-0 border-b border-hair bg-panel">
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.2]"
-        style={{ backgroundImage: "url(images/steel.jpg)", backgroundSize: "520px" }}
+        style={{ backgroundImage: "var(--texture-steel)", backgroundSize: "520px" }}
         aria-hidden="true"
       />
       <div className="relative flex flex-wrap items-center gap-x-5 gap-y-2 px-3 py-2.5">
@@ -39,7 +58,7 @@ export default function TopBar({
           <Logo size={30} />
           <div className="leading-none">
             <AgentName />
-            <p className="label mt-1">Inbound verification switchboard</p>
+            <p className="label mt-1">MMA Voice Agent Console</p>
           </div>
         </div>
 
@@ -47,8 +66,9 @@ export default function TopBar({
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <Lamp on tone="verd" label="SIP trunk" />
-          <Lamp on={speech.sttConfigured} tone={speech.sttConfigured ? "amber" : "off"} label={`STT ${speech.mode === "speech-service" ? "whisper" : speech.sttConfigured ? "custom" : "mock"}`} />
-          <Lamp on={speech.ttsConfigured} tone={speech.ttsConfigured ? "amber" : "off"} label={`TTS ${speech.mode === "speech-service" ? "kokoro" : speech.ttsConfigured ? "custom" : "mock"}`} />
+          <Lamp on={speech.sttConfigured} tone={speech.sttConfigured ? "amber" : "off"} label={`STT ${speech.mode === "speech-service" ? "MMA" : speech.sttConfigured ? "custom" : "mock"}`} title="MMA Speech Recognition Engine (in-house)" />
+          <Lamp on={speech.ttsConfigured} tone={speech.ttsConfigured ? "amber" : "off"} label={`TTS ${speech.mode === "speech-service" ? "MMA" : speech.ttsConfigured ? "custom" : "mock"}`} title="MMA Voice Synthesis Engine (in-house)" />
+          <LlmLamp />
           <Lamp on tone="verd" label="DB" />
           <Lamp on={live} tone={live ? "amber" : "off"} label={live ? "line busy" : "line idle"} pulse={live} />
         </div>
@@ -60,6 +80,7 @@ export default function TopBar({
           <span className="hidden font-mono text-[11px] text-muted md:inline">
             {now.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" }).toUpperCase()}
           </span>
+          <ThemeSwitcher />
           <button
             type="button"
             onClick={onOpenSettings}

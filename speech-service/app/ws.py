@@ -131,6 +131,13 @@ async def stream_stt(ws: WebSocket):
             cfg = build_stt_config(s, None, default_rate=SR)
             pending = first
         stt = LiveSTT(rt, cfg, ws.send_json)
+        if cfg["speech_events"]:
+            live = stt
+
+            async def speech_start() -> None:
+                await ws.send_json({"type": "speech_start", "at": round(live.seconds, 2)})
+
+            stt.on_speech_start = speech_start
         await ws.send_json({"type": "ready", "sample_rate": cfg["sample_rate"], "encoding": cfg["encoding"]})
         msg = pending
         while True:

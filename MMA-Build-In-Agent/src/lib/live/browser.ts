@@ -4,6 +4,7 @@
  * encoded as 16 kHz mono WAV for the speech service.
  */
 import { TurnTaker, type Kind, type TurnEvent } from "@/lib/live/turn-taking";
+import { NeuralVad } from "@/lib/live/vad";
 
 const WORKLET = `
 class Tap extends AudioWorkletProcessor {
@@ -34,8 +35,14 @@ export class LiveMic {
   private utterance: Float32Array[] = [];
   private collecting = false;
   private t0 = 0;
+  private vad: NeuralVad | null = null;
 
   constructor(private h: LiveHandlers) {}
+
+  /** "neural" once the in-browser VAD is running, "energy" until then (or if it can't load). */
+  get detector(): "neural" | "energy" {
+    return this.vad ? "neural" : "energy";
+  }
 
   async start(): Promise<void> {
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -52,6 +59,10 @@ export class LiveMic {
     this.node.port.onmessage = (ev: MessageEvent<Float32Array>) => this.push(ev.data);
     src.connect(this.node);
     this.t0 = performance.now();
+    // load the neural VAD in the background; energy detection works meanwhile
+    void NeuralVad.load().then((v) => {
+      this.vad = v;
+    });
   }
 
   stop(): void {
@@ -109,7 +120,8 @@ export class LiveMic {
       this.preroll.push(f);
       if (this.preroll.length > 20) this.preroll.shift(); // 400 ms
     }
-    for (const e of this.engine.feed(rms, this.now())) {
+    this.vad?.push(f, this.sampleRate);
+    for (const e of this.engine.feed(rms, this.now(), this.vad?.prob)) {
       if (e.type === "speech-start" && !this.collecting) {
         this.utterance = [...this.preroll];
         this.collecting = true;

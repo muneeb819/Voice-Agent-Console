@@ -125,21 +125,20 @@ export async function warm(pb: Playbook): Promise<boolean> {
 }
 
 /** Best FAQ/objection for what the caller said, or null when nothing is close enough. */
-export async function matchUtterance(pb: Playbook, text: string): Promise<Match | null> {
-  const threshold = pb.matchThreshold ?? 0.6;
+/** Best score per FAQ/objection entry for what the caller said, highest first. */
+export async function rankEntries(pb: Playbook, text: string): Promise<Match[]> {
   const ex = examples(pb);
-  if (!ex.length || !text.trim()) return null;
-
-  let best: Match | null = null;
+  if (!ex.length || !text.trim()) return [];
+  const best = new Map<string, Match>();
   const consider = (m: Match) => {
-    if (!best || m.score > best.score) best = m;
+    const k = `${m.kind}:${m.id}`;
+    const cur = best.get(k);
+    if (!cur || m.score > cur.score) best.set(k, m);
   };
-
   for (const e of ex) {
     consider({ kind: e.kind, id: e.id, score: wordScore(text, e.text) * 0.95, via: "words" });
     consider({ kind: e.kind, id: e.id, score: charScore(text, e.text) * 0.9, via: "words" });
   }
-
   const key = `${pb.id}@${pb.version ?? 0}`;
   if (!CACHE.has(key)) await warm(pb);
   const cached = CACHE.get(key);
@@ -147,8 +146,13 @@ export async function matchUtterance(pb: Playbook, text: string): Promise<Match 
     const q = await embed([text]);
     if (q?.[0]) cached.vecs.forEach((v, i) => consider({ kind: cached.ex[i].kind, id: cached.ex[i].id, score: dot(q[0], v), via: "embedding" }));
   }
-  const b = best as Match | null;
-  return b && b.score >= threshold ? { ...b, score: Math.round(b.score * 1000) / 1000 } : null;
+  return [...best.values()].map((m) => ({ ...m, score: Math.round(m.score * 1000) / 1000 })).sort((a, b) => b.score - a.score);
+}
+
+/** Best FAQ/objection for what the caller said, or null when nothing is close enough. */
+export async function matchUtterance(pb: Playbook, text: string): Promise<Match | null> {
+  const top = (await rankEntries(pb, text))[0];
+  return top && top.score >= (pb.matchThreshold ?? 0.6) ? top : null;
 }
 
 export function clearMatchCache(id?: string) {
