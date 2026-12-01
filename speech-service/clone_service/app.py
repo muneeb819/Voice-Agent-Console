@@ -70,6 +70,15 @@ def load() -> None:
     _device = pick_device()
     if _device == "cpu":
         torch.set_num_threads(int(os.environ.get("CLONE_CPU_THREADS", os.cpu_count() or 2)))
+        # The multilingual loader calls torch.load without map_location on some files, and the
+        # checkpoints were saved on a GPU: on a CPU-only host that fails unless we map to CPU.
+        _orig_load = torch.load
+
+        def _cpu_load(*a, **kw):
+            kw.setdefault("map_location", "cpu")
+            return _orig_load(*a, **kw)
+
+        torch.load = _cpu_load
     model_dir = os.environ.get("CLONE_MODEL_DIR")
     if MODEL == "multilingual":
         from chatterbox.mtl_tts import ChatterboxMultilingualTTS as Model
