@@ -375,5 +375,12 @@
   "src/cto-assistant.ts",
   "tests/cto-assistant-verify.ts",
   "dist/cto-playbooks.js",
-  "src/cto-playbooks.ts"
+  "src/cto-playbooks.ts",
+  "deploy/aws/.gitignore",
+  "deploy/aws/README.md",
+  "deploy/aws/compose.gpu.yaml",
+  "deploy/aws/compose.yaml",
+  "deploy/aws/install.sh",
+  "deploy/aws/launch-ec2.sh",
+  "deploy/aws/register-voice.sh"
 ]

@@ -1,0 +1,134 @@
+# MMA Voice Agent platform on one host. Started by deploy/aws/install.sh; values come from ./.env.
+#
+#   Internet ──443──▶ caddy ─┬─▶ console:3000     (MMA Voice Agent Console)
+#                            └─▶ gateway:8090     (/media: Twilio-style Media Streams, WebSocket)
+#   Dialer  ──9092──▶ gateway (Asterisk AudioSocket; open only to your dialer's IP)
+#   console, gateway ──▶ speech:8000 (MMA Speech Recognition + Voice Synthesis) ──▶ clone:8100
+#   console ──▶ postgres
+# Speech, clone and postgres are never published to the internet.
+name: mma
+
+x-restart: &restart
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+services:
+  postgres:
+    <<: *restart
+    image: public.ecr.aws/docker/library/postgres:16-alpine
+    environment:
+      POSTGRES_USER: mma
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run install.sh}
+      POSTGRES_DB: mma
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mma -d mma"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  speech:
+    <<: *restart
+    build:
+      context: ../../speech-service
+      target: api
+      args:
+        PYTHON_IMAGE: public.ecr.aws/docker/library/python:3.11-slim
+        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+    image: mma/speech:local
+    environment:
+      SPEECH_DATA_DIR: /data
+      SPEECH_API_KEYS: console:${SPEECH_CONSOLE_KEY:?run install.sh}
+      SPEECH_ADMIN_KEYS: admin:${SPEECH_ADMIN_KEY:?run install.sh}
+      SPEECH_STT_DEVICE: ${COMPUTE_DEVICE:-cpu}
+      SPEECH_TTS_DEVICE: ${COMPUTE_DEVICE:-cpu}
+      SPEECH_STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-int8}
+      SPEECH_STT_MODEL: ${SPEECH_STT_MODEL:-small}
+      SPEECH_STT_CPU_THREADS: ${SPEECH_STT_CPU_THREADS:-4}
+      SPEECH_CLONE_URL: ${SPEECH_CLONE_URL:-}
+      SPEECH_CLONE_TOKEN: ${CLONE_TOKEN:-}
+    volumes: [speech-data:/data, model-cache:/models]
+    expose: ["8000"]
+
+  clone:
+    <<: *restart
+    profiles: ["clone"]
+    build:
+      context: ../../speech-service
+      target: clone
+      args:
+        PYTHON_IMAGE: public.ecr.aws/docker/library/python:3.11-slim
+        CLONE_TORCH_INDEX: ${CLONE_TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+    image: mma/clone:local
+    environment:
+      CLONE_TOKEN: ${CLONE_TOKEN:?run install.sh}
+      CLONE_DATA_DIR: /data
+      CLONE_MODEL: ${CLONE_MODEL:-multilingual}
+      CLONE_DEVICE: ${COMPUTE_DEVICE:-cpu}
+      CLONE_CPU_THREADS: ${CLONE_CPU_THREADS:-4}
+      HF_HOME: /models
+    volumes: [speech-data:/data:ro, model-cache:/models]
+    expose: ["8100"]
+
+  migrate:
+    build: { context: ../../MMA-Build-In-Agent }
+    image: mma/console:local
+    command: ["npx", "drizzle-kit", "push", "--force"]
+    environment:
+      DATABASE_URL: postgresql://mma:${POSTGRES_PASSWORD}@postgres:5432/mma
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: "no"
+
+  console:
+    <<: *restart
+    image: mma/console:local
+    env_file: [console.env]
+    environment:
+      DATABASE_URL: postgresql://mma:${POSTGRES_PASSWORD}@postgres:5432/mma
+      SPEECH_SERVICE_URL: http://speech:8000
+      SPEECH_API_KEY: ${SPEECH_CONSOLE_KEY}
+      CONSOLE_PASSWORD: ${CONSOLE_PASSWORD:?run install.sh}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?run install.sh}
+      PATCHBAY_WEBHOOK_SECRET: ${PATCHBAY_WEBHOOK_SECRET:?run install.sh}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      speech: { condition: service_started }
+    expose: ["3000"]
+
+  gateway:
+    <<: *restart
+    image: mma/console:local
+    command: ["npm", "run", "gateway"]
+    env_file: [console.env]
+    environment:
+      CONSOLE_URL: http://console:3000
+      SPEECH_SERVICE_URL: http://speech:8000
+      SPEECH_API_KEY: ${SPEECH_CONSOLE_KEY}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN}
+      GATEWAY_PORT: "8090"
+      AUDIOSOCKET_PORT: "9092"
+    depends_on: [console]
+    expose: ["8090"]
+    ports: ["${AUDIOSOCKET_BIND:-0.0.0.0}:9092:9092"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    <<: *restart
+    image: public.ecr.aws/docker/library/caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [console, gateway]
+
+volumes:
+  pg-data:
+  speech-data:
+  model-cache:
+  caddy-data:
+  caddy-config:
