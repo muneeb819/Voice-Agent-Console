@@ -16,4 +16,12 @@ services:
       SPEECH_STT_CPU_THREADS: ${SPEECH_STT_CPU_THREADS:-4}
     deploy: !reset {}
   clone:
+    build:
+      args:
+        CLONE_TORCH_INDEX: https://download.pytorch.org/whl/cpu
+    environment:
+      CLONE_DEVICE: cpu
+      CLONE_CPU_THREADS: ${CLONE_CPU_THREADS:-4}
+    # CPU cloning is ~8-12x slower than real time on 2 cores: pre-render fixed lines
+    # (POST /v1/voices/{id}/prerender) and only names/amounts are generated live. See docs/CPU_DEPLOY.md.
     deploy: !reset {}

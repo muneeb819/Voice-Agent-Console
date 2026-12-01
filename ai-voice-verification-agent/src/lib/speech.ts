@@ -24,6 +24,7 @@
 
 import { toSpokenText } from "@/lib/voice/spoken";
 import { displayText, toSSML, type Part } from "@/lib/conversation/compose";
+import type { Feeling } from "@/lib/conversation/empathy";
 
 export type SpeechMode = "speech-service" | "custom" | "mock";
 
@@ -53,6 +54,8 @@ export interface TtsResult {
   text: string;
   audio?: string;
   mime?: string;
+  /** Streaming playback URL (WAV, or ?format=ulaw for phones; starts in ~1 s); set instead of `audio`. */
+  streamUrl?: string;
   latencyMs: number;
   detail: string;
 }
@@ -198,7 +201,7 @@ function withDisplay(r: TtsResult, display: string): TtsResult {
   return { ...r, text: display };
 }
 
-async function synthesizeService(text: string, factor = 1, voiceOverride?: string): Promise<TtsResult> {
+async function synthesizeService(text: string, factor = 1, voiceOverride?: string, language?: string): Promise<TtsResult> {
   const started = Date.now();
   const format = ttsFormat();
   const voice = voiceOverride || process.env.SPEECH_VOICE_ID || "af_heart";
@@ -208,8 +211,10 @@ async function synthesizeService(text: string, factor = 1, voiceOverride?: strin
     const res = await fetch(`${serviceUrl()}/v1/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({ model: "kokoro", input: text, voice, response_format: format, speed }),
-      signal: AbortSignal.timeout(timeout("SPEECH_TTS_TIMEOUT_MS", 12000)),
+      // A cloned voice speaks the playbook's language (multilingual clone worker).
+      body: JSON.stringify({ model: "kokoro", input: text, voice, response_format: format, speed, ...(voice.startsWith("clone:") && language ? { language: language.slice(0, 2) } : {}) }),
+      // whole-file synthesis grows with the text (about 2.5x real time on 2 CPU cores)
+      signal: AbortSignal.timeout(Math.max(timeout("SPEECH_TTS_TIMEOUT_MS", 12000), text.length * 90)),
       cache: "no-store",
     });
     if (!res.ok) {
@@ -302,13 +307,32 @@ export async function serviceFeatures(): Promise<string[]> {
  * Speak a turn built from parts (empathy, ack, heard-back, question). Uses SSML with exact
  * pauses and per-part pacing when the service supports it; plain text otherwise.
  */
-export async function synthesizeTurn(parts: Part[], opts: SynthOptions = {}): Promise<TtsResult> {
+export async function synthesizeTurn(
+  parts: Part[],
+  opts: SynthOptions & { mood?: Feeling; language?: string; stream?: boolean } = {},
+): Promise<TtsResult> {
   const display = displayText(parts);
-  if (speechMode() === "speech-service" && process.env.SPEECH_SSML !== "off" && (await serviceFeatures()).includes("ssml")) {
-    const r = await synthesizeService(toSSML(parts), opts.speed ?? 1, opts.voice);
-    return { ...r, text: display, detail: r.provider === "custom" ? `${r.detail} · ssml` : r.detail };
+  const features = speechMode() === "speech-service" ? await serviceFeatures() : [];
+  if (process.env.SPEECH_SSML !== "off" && features.includes("ssml")) {
+    const ssml = toSSML(parts, { mood: opts.mood, language: opts.language, pitch: features.includes("pitch") && process.env.SPEECH_PITCH !== "off" });
+    const key = `ssml|${opts.voice ?? ""}|${opts.speed ?? 1}|${ssml}`;
+    const hit = TTS_CACHE.get(key);
+    if (hit) return { ...hit, text: display, latencyMs: 0, detail: "cached" };
+    if (opts.stream) {
+      const base = Number(process.env.SPEECH_TTS_SPEED ?? "1") || 1;
+      const speed = Math.min(4, Math.max(0.25, Math.round(base * (opts.speed ?? 1) * 100) / 100));
+      const token = putStream({ input: ssml, voice: opts.voice || process.env.SPEECH_VOICE_ID || "af_heart", speed, language: opts.language });
+      return { provider: "custom", text: display, streamUrl: `/api/tts/stream/${token}`, mime: "audio/wav", latencyMs: 0, detail: "streaming · ssml (add ?format=ulaw for 8 kHz phone audio)" };
+    }
+    const r = await synthesizeService(ssml, opts.speed ?? 1, opts.voice, opts.language);
+    const res = { ...r, text: display, detail: r.provider === "custom" ? `${r.detail} · ssml` : r.detail };
+    if (res.audio) {
+      if (TTS_CACHE.size >= TTS_CACHE_MAX) TTS_CACHE.delete(TTS_CACHE.keys().next().value as string);
+      TTS_CACHE.set(key, res);
+    }
+    return res;
   }
-  return synthesize(display, opts);
+  return synthesize(display, { ...opts, raw: opts.raw ?? (!!opts.language && !opts.language.toLowerCase().startsWith("en")) });
 }
 
 /* ------------------------------------------------------------------ STT */
@@ -330,9 +354,14 @@ const EXT: Record<string, string> = {
  * Transcribe one spoken answer. `kind` is the verification question type (dob, last4, …) and only
  * selects a generic vocabulary hint — the member's real data is never sent to the STT.
  */
-export async function transcribe(audioBase64: string, mime: string, kind?: string): Promise<SttResult> {
+export async function transcribe(
+  audioBase64: string,
+  mime: string,
+  kind?: string,
+  opts: { language?: string; hint?: string } = {},
+): Promise<SttResult> {
   const mode = speechMode();
-  if (mode === "speech-service") return transcribeService(audioBase64, mime, kind);
+  if (mode === "speech-service") return transcribeService(audioBase64, mime, kind, opts);
   if (mode === "custom" && process.env.SPEECH_STT_URL) return transcribeGeneric(audioBase64, mime);
   return { provider: "mock", text: null, latencyMs: 0, detail: "no speech service configured — typed input used as the utterance" };
 }
@@ -342,7 +371,12 @@ function decodeAudio(audioBase64: string): Buffer {
   return Buffer.from(raw, "base64");
 }
 
-async function transcribeService(audioBase64: string, mime: string, kind?: string): Promise<SttResult> {
+async function transcribeService(
+  audioBase64: string,
+  mime: string,
+  kind?: string,
+  opts: { language?: string; hint?: string } = {},
+): Promise<SttResult> {
   const started = Date.now();
   const audio = decodeAudio(audioBase64);
   if (audio.length < 200) {
@@ -354,9 +388,10 @@ async function transcribeService(audioBase64: string, mime: string, kind?: strin
   form.append("model", "whisper-1");
   form.append("response_format", "verbose_json"); // includes the detected language
   // SPEECH_LANGUAGE=auto lets Whisper detect code-switching callers; otherwise it is pinned.
-  const lang = whisperLanguage();
+  // A playbook's language wins over the deployment default.
+  const lang = opts.language ?? whisperLanguage();
   if (lang !== "auto") form.append("language", lang);
-  const prompt = [KIND_HINTS[kind ?? ""], process.env.SPEECH_STT_PROMPT].filter(Boolean).join(" ");
+  const prompt = [KIND_HINTS[kind ?? ""], opts.hint, process.env.SPEECH_STT_PROMPT].filter(Boolean).join(" ");
   if (prompt) form.append("prompt", prompt.slice(0, 1900));
   try {
     const res = await fetch(`${serviceUrl()}/v1/audio/transcriptions`, {
@@ -520,4 +555,94 @@ export async function checkSpeechService(): Promise<SpeechCheck> {
   }
   out.latencyMs = Date.now() - started;
   return out;
+}
+
+
+/* ------------------------------------------------------------------ streaming playback */
+
+interface PendingStream {
+  input: string;
+  voice: string;
+  speed: number;
+  language?: string;
+  at: number;
+}
+// On globalThis: Next.js bundles each route separately, and the turn route that creates a token and
+// the stream route that plays it must see the same map.
+const g = globalThis as typeof globalThis & { __ttsStreams?: Map<string, PendingStream> };
+const STREAMS: Map<string, PendingStream> = (g.__ttsStreams ??= new Map<string, PendingStream>());
+
+function putStream(p: Omit<PendingStream, "at">): string {
+  const now = Date.now();
+  for (const [k, v] of STREAMS) if (now - v.at > 10 * 60_000) STREAMS.delete(k);
+  while (STREAMS.size > 2000) STREAMS.delete(STREAMS.keys().next().value as string);
+  const token = crypto.randomUUID();
+  STREAMS.set(token, { ...p, at: now });
+  return token;
+}
+
+/** Streaming header for 16-bit mono PCM of unknown length (browsers play it as it arrives). */
+function wavStreamHeader(sampleRate: number): Uint8Array {
+  const b = new ArrayBuffer(44);
+  const v = new DataView(b);
+  const str = (o: number, t: string) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF");
+  v.setUint32(4, 0xffffffff, true);
+  str(8, "WAVE");
+  str(12, "fmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  str(36, "data");
+  v.setUint32(40, 0xffffffff, true);
+  return new Uint8Array(b);
+}
+
+/**
+ * Open the live audio for a token from synthesizeTurn({ stream: true }).
+ *   "wav"  : 24 kHz 16-bit WAV, streamed (browsers start playing on the first chunk)
+ *   "ulaw" : raw G.711 mu-law 8 kHz, for a phone/SIP media bridge
+ */
+export async function openStream(token: string, format: "wav" | "ulaw" = "wav"): Promise<{ body: ReadableStream<Uint8Array>; mime: string } | null> {
+  const p = STREAMS.get(token);
+  if (!p) return null;
+  const rate = format === "ulaw" ? 8000 : 24000;
+  const res = await fetch(`${serviceUrl()}/v1/audio/speech`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({
+      model: "kokoro",
+      input: p.input,
+      voice: p.voice,
+      speed: p.speed,
+      response_format: format === "ulaw" ? "ulaw" : "pcm",
+      sample_rate: rate,
+      stream: true,
+      ssml: true,
+      ...(p.voice.startsWith("clone:") && p.language ? { language: p.language.slice(0, 2) } : {}),
+    }),
+    signal: AbortSignal.timeout(120_000),
+    cache: "no-store",
+  });
+  if (!res.ok || !res.body) return null;
+  if (format === "ulaw") return { body: res.body, mime: "audio/basic" };
+  const upstream = res.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(wavStreamHeader(rate));
+    },
+    async pull(c) {
+      const { done, value } = await upstream.read();
+      if (done) c.close();
+      else c.enqueue(value);
+    },
+    cancel(reason) {
+      return upstream.cancel(reason);
+    },
+  });
+  return { body, mime: "audio/wav" };
 }

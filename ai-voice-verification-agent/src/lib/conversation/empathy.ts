@@ -32,7 +32,7 @@ export function emptyMemory(): ConvMemory {
 
 const GRIEF = /\b(passed (away|on)|died|death|funeral|late (husband|wife|mother|father|mom|dad|son|daughter|partner)|widow|bereave|lost my (husband|wife|mother|father|mom|dad|son|daughter|partner))\b/i;
 const WORRY = /\b(worried|worry|scared|afraid|terrified|anxious|panick|nervous|stressed|frightened|shaking)\b/i;
-const UPSET = /\b(crying|upset|awful|terrible week|overwhelmed|wits' end|can't cope|hard time)\b/i;
+const UPSET = /\b(crying|upset|awful|terrible week|overwhelmed|wits' end|can't cope|hard time|lost my job|laid off|no money|can'?t afford (anything|it)|broke|naukri chali gayi|paise nahi)\b/i;
 const RUSH = /\b(quick(ly)?|hurry|in a rush|busy|short on time|make it fast|on my break)\b/i;
 
 /** Read how the caller feels on this turn, from their words and what they are doing. */
@@ -155,4 +155,9 @@ export function shouldHandOff(mem: ConvMemory): "transfer" | "offer" | null {
   if (mem.frustration >= 2 || mem.struggle >= 5) return "transfer";
   if (mem.struggle >= 3 && !mem.offeredPerson) return "offer";
   return null;
+}
+
+/** Every built-in line this file can say (for pre-rendering them in a cloned voice). */
+export function builtinLines(): string[] {
+  return [...Object.values(ACK).flat(), ...PASS_ACK.calm, ...PASS_ACK.soft, ...PASS_ACK.brisk];
 }

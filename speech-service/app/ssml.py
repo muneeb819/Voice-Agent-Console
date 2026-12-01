@@ -7,6 +7,9 @@ Supported:
   <speak>                          optional wrapper
   <break time="250ms|0.4s"/>       or strength="none|x-weak|weak|medium|strong|x-strong"
   <prosody rate="slow|90%|0.9">    x-slow .75, slow .88, medium 1, fast 1.12, x-fast 1.25; nests (multiplies)
+  <prosody pitch="+2st|-1.5st|+8%|high|low">   pitch shift of the segment (PSOLA, formants kept);
+                                   x-low -3st, low -1.5st, medium 0, high +1.5st, x-high +3st; nests (adds);
+                                   clamped to +/-4 semitones so the voice stays natural
   <emphasis level="strong|moderate|reduced">   a touch slower, with a micro-pause before it
   <say-as interpret-as="digits|characters|telephone|cardinal|ordinal|date" format="ymd|mdy|dmy">
   <sub alias="spoken">written</sub>
@@ -26,6 +29,8 @@ MAX_SEGMENTS = 200
 STRENGTH_MS = {"none": 0, "x-weak": 100, "weak": 200, "medium": 400, "strong": 700, "x-strong": 1000}
 RATE_WORDS = {"x-slow": 0.75, "slow": 0.88, "medium": 1.0, "default": 1.0, "fast": 1.12, "x-fast": 1.25}
 EMPHASIS_RATE = {"strong": 0.88, "moderate": 0.93, "none": 1.0, "reduced": 1.05}
+PITCH_WORDS = {"x-low": -3.0, "low": -1.5, "medium": 0.0, "default": 0.0, "high": 1.5, "x-high": 3.0}
+MAX_PITCH_ST = 4.0
 
 ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
         "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
@@ -44,6 +49,7 @@ class Segment:
     text: str = ""
     rate: float = 1.0
     pause_ms: int = 0  # silence segment when text == ""
+    pitch: float = 0.0  # semitones
 
 
 def looks_like_ssml(text: str) -> bool:
@@ -122,6 +128,25 @@ def _rate(value: str | None) -> float:
     return min(2.0, max(0.5, r))
 
 
+def _pitch(value: str | None) -> float:
+    """'+2st', '-1.5st', '+8%', 'high' -> semitones."""
+    if not value:
+        return 0.0
+    v = value.strip().lower()
+    if v in PITCH_WORDS:
+        return PITCH_WORDS[v]
+    m = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*(st|%|hz)?", v)
+    if not m:
+        return 0.0
+    n, unit = float(m.group(1)), m.group(2)
+    if unit == "%":
+        import math
+        return 12 * math.log2(max(0.5, 1 + n / 100))
+    if unit == "hz":
+        return 0.0  # absolute Hz shifts depend on the voice; not supported
+    return n
+
+
 def _ms(value: str | None) -> int:
     if not value:
         return 0
@@ -147,7 +172,7 @@ def parse(ssml: str) -> list[Segment]:
     segs: list[Segment] = []
     total_break = 0
 
-    def add_text(text: str | None, rate: float) -> None:
+    def add_text(text: str | None, rate: float, pitch: float = 0.0) -> None:
         if text and text.strip():
             t = re.sub(r"\s+", " ", text)
             lead = re.match(r"\s*([.,;:!?]+)", t)
@@ -156,10 +181,10 @@ def parse(ssml: str) -> list[Segment]:
                 t = t[lead.end():]
                 if not t.strip():
                     return
-            if segs and segs[-1].text and abs(segs[-1].rate - rate) < 1e-6:
+            if segs and segs[-1].text and abs(segs[-1].rate - rate) < 1e-6 and abs(segs[-1].pitch - pitch) < 1e-6:
                 segs[-1].text += t
             else:
-                segs.append(Segment(text=t, rate=rate))
+                segs.append(Segment(text=t, rate=rate, pitch=pitch))
 
     def add_pause(ms: int) -> None:
         nonlocal total_break
@@ -173,37 +198,39 @@ def parse(ssml: str) -> list[Segment]:
         else:
             segs.append(Segment(pause_ms=ms))
 
-    def walk(el: ET.Element, rate: float) -> None:
+    def walk(el: ET.Element, rate: float, pitch: float = 0.0) -> None:
         tag = el.tag.split("}")[-1].lower()
         inner = rate
+        ipitch = pitch
         if tag == "break":
             add_pause(_ms(el.get("time")) if el.get("time") else STRENGTH_MS.get((el.get("strength") or "medium").lower(), 400))
-            add_text(el.tail, rate)
+            add_text(el.tail, rate, pitch)
             return
         if tag == "prosody":
             inner = rate * _rate(el.get("rate"))
+            ipitch = max(-MAX_PITCH_ST, min(MAX_PITCH_ST, pitch + _pitch(el.get("pitch"))))
         elif tag == "emphasis":
             lvl = (el.get("level") or "moderate").lower()
             inner = rate * EMPHASIS_RATE.get(lvl, 0.93)
             if lvl in ("strong", "moderate"):
                 add_pause(120)
         elif tag == "sub":
-            add_text(el.get("alias") or el.text, rate)
-            add_text(el.tail, rate)
+            add_text(el.get("alias") or el.text, rate, pitch)
+            add_text(el.tail, rate, pitch)
             return
         elif tag == "say-as":
-            add_text(say_as("".join(el.itertext()), el.get("interpret-as") or "", el.get("format")), rate)
-            add_text(el.tail, rate)
+            add_text(say_as("".join(el.itertext()), el.get("interpret-as") or "", el.get("format")), rate, pitch)
+            add_text(el.tail, rate, pitch)
             return
-        add_text(el.text, inner)
+        add_text(el.text, inner, ipitch)
         for child in el:
-            walk(child, inner)
+            walk(child, inner, ipitch)
         if tag == "p":
             add_pause(350)
         elif tag == "s":
             add_pause(150)
         if el is not root:
-            add_text(el.tail, rate)
+            add_text(el.tail, rate, pitch)
 
     walk(root, 1.0)
     if len(segs) > MAX_SEGMENTS:

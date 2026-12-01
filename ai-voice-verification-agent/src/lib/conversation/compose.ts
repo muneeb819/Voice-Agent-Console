@@ -10,6 +10,8 @@
  * punctuation carries the rhythm. The display text never contains markup.
  */
 import { toSpokenText } from "@/lib/voice/spoken";
+import { planSentence, sentences, type SentenceKind } from "@/lib/voice/delivery";
+import type { Feeling } from "@/lib/conversation/empathy";
 
 export interface Part {
   text: string;
@@ -43,18 +45,45 @@ export function displayText(parts: Part[]): string {
     .join(" ");
 }
 
-export function toSSML(parts: Part[]): string {
-  const body = parts
-    .filter((p) => p.text.trim())
-    .map((p, i, all) => {
-      const rate = p.rate ?? DEFAULT_RATE[p.role];
-      const spoken = esc(toSpokenText(p.text));
-      const seg = Math.abs(rate - 1) > 0.001 ? `<prosody rate="${Math.round(rate * 100)}%">${spoken}</prosody>` : spoken;
-      const pause = i < all.length - 1 ? (p.pauseAfterMs ?? DEFAULT_PAUSE[p.role]) : 0;
-      return pause ? `${seg}<break time="${pause}ms"/>` : seg;
-    })
-    .join(" ");
-  return `<speak>${body}</speak>`;
+const ROLE_KIND: Partial<Record<Part["role"], SentenceKind>> = {
+  empathy: "empathy",
+  boundary: "disclosure",
+  ack: "ack",
+};
+
+export interface SsmlOptions {
+  /** How the caller sounds now; shapes pitch, pace and pauses (see voice/delivery.ts). */
+  mood?: Feeling;
+  /** Emit pitch="..st" (only when the speech service advertises the "pitch" feature). */
+  pitch?: boolean;
+  /** Language of the text. English text gets spoken formatting (numbers, dates, respellings);
+   *  other languages are passed as written (the playbook writes them the way they are said). */
+  language?: string;
+}
+
+export function toSSML(parts: Part[], opts: SsmlOptions = {}): string {
+  const mood = opts.mood ?? "calm";
+  const out: string[] = [];
+  const live = parts.filter((p) => p.text.trim());
+  live.forEach((p, pi) => {
+    const ss = sentences(p.text);
+    ss.forEach((sentence, si) => {
+      const forced = ROLE_KIND[p.role] ?? (p.role === "heard" && /\d/.test(sentence) ? "numbers" : undefined);
+      const d = planSentence(sentence, mood, forced);
+      const rate = p.rate ?? d.rate; // the planner already knows empathy is slower, numbers slowest, ...
+      const attrs = [`rate="${Math.round(rate * 100)}%"`];
+      if (opts.pitch && Math.abs(d.pitch) >= 0.1) attrs.push(`pitch="${d.pitch > 0 ? "+" : ""}${d.pitch}st"`);
+      const english = !opts.language || opts.language.toLowerCase().startsWith("en");
+      out.push(`<prosody ${attrs.join(" ")}>${esc(english ? toSpokenText(sentence) : sentence)}</prosody>`);
+      const lastOfPart = si === ss.length - 1;
+      const lastOfTurn = lastOfPart && pi === live.length - 1;
+      if (!lastOfTurn) {
+        const pause = lastOfPart ? Math.max(p.pauseAfterMs ?? DEFAULT_PAUSE[p.role], d.pauseAfterMs) : d.pauseAfterMs;
+        if (pause > 0) out.push(`<break time="${pause}ms"/>`);
+      }
+    });
+  });
+  return `<speak>${out.join(" ")}</speak>`;
 }
 
 /** Words in the turn: used to keep turns short (the QA lint flags long ones). */

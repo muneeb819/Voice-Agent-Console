@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 
@@ -30,9 +31,12 @@ class Runtime:
         self.stt_gate = Gate(s.stt_concurrency, s.gate_timeout_seconds)
         self.tts_gate = Gate(s.tts_concurrency, s.gate_timeout_seconds)
         self.voices = VoiceStore(s.data_dir / "voices")
-        self.clone = CloneClient(s.clone_url, s.clone_token)
+        self.clone = CloneClient(s.clone_url, s.clone_token, s.clone_timeout_seconds)
         self.jobs = JobManager(self)
         self.intents = None
+        self.embedder = None
+        self.prerender_status: dict[str, dict[str, int]] = {}
+        self.background: set = set()
 
     async def startup(self) -> None:
         s = self.settings
@@ -50,6 +54,9 @@ class Runtime:
         from app.intents import build_classifier
 
         self.intents = await asyncio.to_thread(build_classifier, s.intent_model, s.backend)
+        from app.embeddings import build_embedder
+
+        self.embedder = build_embedder(s.embed_model, s.backend)  # loads lazily on first use
         self.vad = build_vad("energy" if s.backend == "fake" else s.vad, s.vad_energy_threshold)
         await self._warmup()
         await self.jobs.start()
@@ -131,6 +138,39 @@ class Runtime:
         metrics.STT_PROC_SECONDS.labels(mode).observe(time.perf_counter() - t0)
         return result
 
+    # ---- clone sentence cache ----
+    # Cloned voices are slow to generate on CPU (several seconds per sentence), but most of what a
+    # voice agent says is fixed text. Each synthesized sentence is kept on disk per voice + language
+    # + delivery settings, so a line is generated once and replayed instantly afterwards (see
+    # POST /v1/voices/{id}/prerender). Deleting the voice deletes its cache.
+    def _clone_cache_path(self, vid: str, text: str, style: dict):
+        import hashlib
+
+        key = json.dumps({"t": " ".join(text.split()), "l": style.get("language") or "en", "e": style.get("exaggeration"), "temp": style.get("temperature")}, sort_keys=True)
+        return self.settings.data_dir / "voices" / vid / "cache" / (hashlib.sha256(key.encode()).hexdigest()[:40] + ".npz")
+
+    def _clone_cache_get(self, vid: str, text: str, style: dict):
+        p = self._clone_cache_path(vid, text, style)
+        if not p.is_file():
+            return None
+        try:
+            with np.load(p) as z:
+                return z["audio"].astype(np.float32), int(z["sr"])
+        except Exception:
+            return None
+
+    def _clone_cache_put(self, vid: str, text: str, style: dict, audio, sr: int) -> None:
+        p = self._clone_cache_path(vid, text, style)
+        if not p.parent.parent.is_dir():  # voice was deleted meanwhile
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp.npz")
+            np.savez_compressed(tmp, audio=np.asarray(audio, dtype=np.float32), sr=np.array(sr))
+            tmp.replace(p)
+        except OSError:
+            pass
+
     # ---- TTS ----
     async def tts_chunks(
         self, text: str, voice: str, speed: float, owner: str, style: dict | None = None, ssml: bool | None = None
@@ -139,6 +179,7 @@ class Runtime:
 
         SSML (app/ssml.py) is used when ssml=True, or auto-detected when the text starts with <speak>:
         each segment is synthesized at its own rate and exact silences are inserted for breaks."""
+        from app.prosody import shift_pitch
         from app.ssml import looks_like_ssml, parse, plain_text
 
         is_ssml = looks_like_ssml(text) if ssml is None else ssml
@@ -164,14 +205,31 @@ class Runtime:
             self.voices.audit_generation(owner, vid, len(text))
             metrics.TTS_CHARS.labels("clone").inc(len(text))
             t0 = time.perf_counter()
+            plan = segments or [None]
+            first = True
             try:
                 async with self.tts_gate:
-                    audio, sr = await self.clone.synthesize(vid, text, style or {})
+                    for seg in plan:
+                        if seg is not None and not seg.text.strip():
+                            if seg.pause_ms and not first:
+                                yield np.zeros(int(csr * seg.pause_ms / 1000), dtype=np.float32), csr
+                            continue
+                        seg_text = text if seg is None else seg.text
+                        cached = self._clone_cache_get(vid, seg_text, style or {})
+                        if cached is not None:
+                            audio, csr = cached
+                        else:
+                            audio, csr = await self.clone.synthesize(vid, seg_text, style or {})
+                            self._clone_cache_put(vid, seg_text, style or {}, audio, csr)
+                        if seg is not None and seg.pitch:
+                            audio = await asyncio.to_thread(shift_pitch, audio, csr, seg.pitch)
+                        if first:
+                            metrics.TTS_FIRST_CHUNK.observe(time.perf_counter() - t0)
+                            first = False
+                        yield audio, csr
             except Busy:
                 metrics.BUSY_REJECTIONS.labels("tts").inc()
                 raise
-            metrics.TTS_FIRST_CHUNK.observe(time.perf_counter() - t0)
-            yield audio, sr
             return
         if voice not in self.tts.voices():
             raise ValueError(f"Unknown voice '{voice}'")
@@ -196,6 +254,8 @@ class Runtime:
                         continue
                     rate = max(0.25, min(4.0, speed * seg.rate))
                     async for chunk in aiter_blocking(lambda t=seg.text, r=rate: self.tts.stream(t, voice, r)):
+                        if seg.pitch:
+                            chunk = await asyncio.to_thread(shift_pitch, chunk, sr, seg.pitch)
                         if first:
                             metrics.TTS_FIRST_CHUNK.observe(time.perf_counter() - t0)
                             first = False

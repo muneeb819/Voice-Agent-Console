@@ -198,12 +198,12 @@ async def realtime(ws: WebSocket):
     except Exception:  # noqa: BLE001
         log.exception("realtime session crashed")
     finally:
-        await speaker.close()
         total = billed_before + stt.seconds
         try:
-            await meter.flush(total)
+            await meter.final(total)  # first, and cancellation-safe: the caller may have hung up
         except Exception:  # noqa: BLE001
             log.exception("realtime metering failed")
+        await speaker.close()
         metrics.WS_ACTIVE.labels("realtime").dec()
         rt.auth.ws_release(p)
         try:

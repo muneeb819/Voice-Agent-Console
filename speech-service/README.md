@@ -131,6 +131,21 @@ cp -r models/caller-intent-minilm/final ../../models/caller-intent
 
 `logs/experiments.md` keeps the run history.
 
+## v1.5.0: pitch, embeddings, multilingual cloning, CPU
+
+- **SSML pitch.** `<prosody pitch="+1.5st|-1st|high|low|+8%">` shifts a sentence's pitch with PSOLA, which keeps the voice's character. It is clamped to ±4 semitones so the voice stays natural. `GET /` lists `pitch` in `features` when `praat-parselmouth` is installed. Agents use it to brighten greetings, lower empathy lines and keep numbers level.
+- **`POST /v1/embeddings`** (OpenAI-compatible) returns multilingual sentence embeddings (`SPEECH_EMBED_MODEL`, default `paraphrase-multilingual-MiniLM-L12-v2`). A voice agent uses them to match caller questions to its own FAQ and objection data without an LLM. An English FAQ matches a Spanish or Hindi question. Romanized Urdu/Hindi works when the data includes a few such phrasings.
+- **Cloned voice in many languages.**
+  - Run the clone worker with `CLONE_MODEL=multilingual` and pass `"language": "es"` (or `hi`, `ar`, `fr`, `de`, ... 23 languages) with a `clone:<id>` voice. The same voice then speaks that language.
+  - Measured speaker similarity to the reference: 0.90–0.92 in English, Spanish and Hindi. The same speaker scores 0.95; other speakers score 0.52–0.67.
+  - Urdu is not in the model; use Hindi.
+- **Cloning on CPU.**
+  - `CLONE_DEVICE=auto|cuda|cpu`; `docker-compose.cpu.yml` builds the worker with CPU torch.
+  - CPU generation is slow: about 8–12× real time on 2 cores. So cloned sentences are cached on disk per voice and language.
+  - `POST /v1/voices/{id}/prerender {"texts": [...], "language": "es"}` generates fixed lines ahead of time. Afterwards they stream in about 0.1 s. Progress: `GET /v1/voices/{id}/prerender`.
+  - SSML pauses and pitch now apply to cloned voices too.
+- **Metering fix.** The last seconds of a streaming STT or realtime session are billed even when the client hangs up mid-session. Before, a cancelled handler could skip the final usage write; this showed up as an intermittent CI failure.
+
 ## Network security defaults
 
 The API container is published on **127.0.0.1:8000 only** so it is reachable by the local Voice Agent Console host but is not directly exposed on the public network. The optional Caddy profile reaches the API over the private Compose network and publishes HTTPS on ports 80/443. Keep the API port loopback-bound; do not change it to `0.0.0.0` for production. The default `SPEECH_CORS_ORIGINS` is empty (CORS disabled). If a browser must call the speech API directly, set it to an explicit comma-separated allowlist of trusted HTTPS origins—never use `*` in production. Server-to-server Console requests do not require browser CORS. Keep `SPEECH_API_KEYS` configured and unique per deployment.

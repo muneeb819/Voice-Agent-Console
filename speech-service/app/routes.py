@@ -101,7 +101,10 @@ async def root_status(request: Request):
         "tts": r.tts.name,
         "clone": r.clone.enabled,
         "stock_voices_count": len(stock),
-        "features": ["ssml", "realtime", "mcp", "managed-keys"] + (["intents"] if r.intents is not None else []),
+        "features": ["ssml", "realtime", "mcp", "managed-keys"]
+        + (["intents"] if r.intents is not None else [])
+        + (["pitch"] if _pitch_available() else [])
+        + (["embeddings"] if r.embedder is not None and r.embedder.enabled else []),
         "endpoints": [
             "GET /healthz",
             "GET /readyz",
@@ -114,6 +117,7 @@ async def root_status(request: Request):
             "WS /v1/stream/tts",
             "WS /v1/realtime",
             "POST /v1/intents/classify",
+            "POST /v1/embeddings",
             "POST /v1/realtime/sessions",
             "GET /v1/me",
             "/v1/admin/keys (admin)",
@@ -335,6 +339,8 @@ class SpeechRequest(BaseModel):
     # settings through Deepgram's OpenAI-compatible speak provider.
     exaggeration: float | None = Field(None, ge=0.25, le=2.0)
     temperature: float | None = Field(None, ge=0.3, le=1.5)
+    # Language for cloned voices on a multilingual clone worker ("en", "es", "hi", ...).
+    language: str | None = Field(None, pattern=r"^[a-z]{2}(-[A-Za-z]{2})?$")
     # SSML subset (app/ssml.py). None = auto-detect input starting with <speak>.
     ssml: bool | None = None
 
@@ -378,6 +384,9 @@ def _style_from(request: Request, body: "SpeechRequest") -> dict:
         style["exaggeration"] = exaggeration
     if temperature is not None:
         style["temperature"] = temperature
+    language = getattr(body, "language", None) or request.query_params.get("language")
+    if language and re.fullmatch(r"[a-z]{2}(-[A-Za-z]{2})?", language):
+        style["language"] = language
     return style
 
 
@@ -490,6 +499,36 @@ async def classify_intents(request: Request, body: IntentRequest, p: Principal =
     return payload
 
 
+class EmbeddingRequest(BaseModel):
+    input: str | list[str]
+    model: str | None = None  # accepted for OpenAI compatibility; the deployment's model is used
+
+
+@router.post("/v1/embeddings")
+async def embeddings(request: Request, body: EmbeddingRequest, p: Principal = Depends(require_scope("stt"))):
+    """OpenAI-compatible sentence embeddings (normalized), for matching caller questions to an
+    agent's own FAQ / objection data without an LLM. Up to 256 inputs of 2000 chars per call."""
+    r = rt(request)
+    if r.embedder is None or not r.embedder.enabled:
+        raise HTTPException(503, "Embeddings are disabled on this deployment (SPEECH_EMBED_MODEL=off)")
+    texts = [body.input] if isinstance(body.input, str) else list(body.input)
+    if not texts or len(texts) > 256 or any(not isinstance(t, str) or not t.strip() for t in texts):
+        raise HTTPException(400, "input must be 1-256 non-empty strings")
+    texts = [t[:2000] for t in texts]
+    try:
+        vecs = await asyncio.to_thread(r.embedder.embed, texts)
+    except Exception as exc:  # model download / load failure
+        log.warning("embedding failed: %s", exc)
+        raise HTTPException(503, "Embedding model unavailable") from None
+    await r.auth.meter(p, requests=1)
+    return {
+        "object": "list",
+        "model": r.embedder.model_name,
+        "data": [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vecs)],
+        "usage": {"prompt_tokens": sum(len(t.split()) for t in texts), "total_tokens": sum(len(t.split()) for t in texts)},
+    }
+
+
 # ------------------------------------------------------------------ voice cloning registry
 @router.post("/v1/voices", status_code=201)
 async def create_voice(
@@ -529,6 +568,63 @@ async def create_voice(
     return {"id": meta["id"], "voice": f"clone:{meta['id']}", "name": name, "duration": meta["duration"]}
 
 
+class PrerenderRequest(BaseModel):
+    texts: list[str] = Field(..., min_length=1, max_length=2000)
+    language: str | None = Field(None, pattern=r"^[a-z]{2}(-[A-Za-z]{2})?$")
+    exaggeration: float | None = Field(None, ge=0.25, le=2.0)
+    temperature: float | None = Field(None, ge=0.3, le=1.5)
+
+
+@router.post("/v1/voices/{voice_id}/prerender", status_code=202)
+async def prerender_voice(request: Request, voice_id: str, body: PrerenderRequest, p: Principal = Depends(require_scope("clone"))):
+    """Generate fixed lines in a cloned voice ahead of time (one sentence per entry, written exactly
+    as it will be sent at call time). Later requests for these sentences are served from the cache
+    instantly, so a cloned voice is usable live even on CPU for everything except dynamic text."""
+    r = rt(request)
+    if not r.clone.enabled:
+        raise HTTPException(501, "Voice cloning is not enabled on this deployment")
+    vid = voice_id.removeprefix("clone:")
+    try:
+        r.voices.get(vid, p.key_id)
+    except KeyError:
+        raise HTTPException(404, "voice not found")
+    style = {k: v for k, v in {"language": body.language, "exaggeration": body.exaggeration, "temperature": body.temperature}.items() if v is not None}
+    texts = list(dict.fromkeys(" ".join(t.split())[:2000] for t in body.texts if t.strip()))
+    todo = [t for t in texts if r._clone_cache_get(vid, t, style) is None]
+    await enforce_quota(r, p, "tts")
+    await r.auth.meter(p, tts_chars=sum(len(t) for t in todo), requests=1)
+    status = r.prerender_status.setdefault(vid, {"queued": 0, "done": 0, "failed": 0})
+    status["queued"] += len(todo)
+
+    async def work():
+        for t in todo:
+            try:
+                async with r.tts_gate:
+                    audio, sr = await r.clone.synthesize(vid, t, style)
+                r._clone_cache_put(vid, t, style, audio, sr)
+                status["done"] += 1
+            except Exception as exc:  # keep going; report the count
+                status["failed"] += 1
+                log.warning("prerender failed: %s", exc)
+
+    task = asyncio.create_task(work())
+    r.background.add(task)
+    task.add_done_callback(r.background.discard)
+    return {"voice": f"clone:{vid}", "sentences": len(texts), "already_cached": len(texts) - len(todo), "queued": len(todo)}
+
+
+@router.get("/v1/voices/{voice_id}/prerender")
+async def prerender_status(request: Request, voice_id: str, p: Principal = Depends(require_scope("clone"))):
+    r = rt(request)
+    vid = voice_id.removeprefix("clone:")
+    try:
+        r.voices.get(vid, p.key_id)
+    except KeyError:
+        raise HTTPException(404, "voice not found")
+    cache = r.settings.data_dir / "voices" / vid / "cache"
+    return {"voice": f"clone:{vid}", "cached_sentences": len(list(cache.glob("*.npz"))) if cache.is_dir() else 0, **r.prerender_status.get(vid, {"queued": 0, "done": 0, "failed": 0})}
+
+
 @router.get("/v1/voices")
 async def list_voices(request: Request, p: Principal = Depends(require_scope("tts"))):
     return {"voices": rt(request).voices.list(p.key_id)}
@@ -540,3 +636,9 @@ async def delete_voice(request: Request, vid: str, p: Principal = Depends(requir
         rt(request).voices.delete(vid, p.key_id)
     except KeyError:
         raise HTTPException(404, "Voice not found")
+
+
+def _pitch_available() -> bool:
+    from app.prosody import AVAILABLE
+
+    return AVAILABLE

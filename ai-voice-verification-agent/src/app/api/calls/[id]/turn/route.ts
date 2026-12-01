@@ -88,7 +88,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (heard.provider === "mock") return Response.json({ error: heard.detail, stt, retry: true }, { status: 502 });
     if (!heard.text) {
       const parts: Part[] = [{ role: "ack", text: LINES.no_speech }, { role: "body", text: reaskForm(question.prompt) }];
-      const again = await synthesizeTurn(parts, { speed: toneFor(currentMood(mem)).speed });
+      const again = await synthesizeTurn(parts, { speed: toneFor(currentMood(mem)).speed, mood: currentMood(mem) });
       return Response.json({ error: "no speech heard — please answer again", stt, retry: true, prompt: again }, { status: 422 });
     }
     utterance = heard.text;
@@ -349,7 +349,7 @@ type Base = {
 async function speak(parts: Part[], mood: Feeling, opts: { compliance?: boolean; voice?: string; prefix?: Part[] } = {}): Promise<TtsResult> {
   if (opts.prefix?.length && !opts.voice) parts = [...opts.prefix, ...parts];
   const speed = opts.compliance ? Math.min(0.92, toneFor(mood).speed) : toneFor(mood).speed;
-  return synthesizeTurn(parts, { speed, voice: opts.voice });
+  return synthesizeTurn(parts, { speed, voice: opts.voice, mood });
 }
 
 /** Non-terminal reply: re-ask / hold / next question / retry. No attempt is used for re-ask & hold. */

@@ -107,11 +107,11 @@ class VoiceStore:
 
 
 class CloneClient:
-    def __init__(self, url: str, token: str):
+    def __init__(self, url: str, token: str, timeout: float = 300):
         self.enabled = bool(url)
         self._c = httpx.AsyncClient(
             base_url=url or "http://disabled",
-            timeout=httpx.Timeout(120, connect=5),
+            timeout=httpx.Timeout(timeout, connect=5),
             headers={"X-Clone-Token": token},
         )
 
@@ -122,7 +122,11 @@ class CloneClient:
         for key in ("exaggeration", "temperature"):
             if style and style.get(key) is not None:
                 payload[key] = float(style[key])
+        if style and style.get("language"):
+            payload["language"] = str(style["language"])
         r = await self._c.post("/synthesize", json=payload)
+        if r.status_code == 422:
+            raise ValueError(r.json().get("detail", "clone worker rejected the request"))
         if r.status_code != 200:
             raise RuntimeError(f"clone service error {r.status_code}")
         audio, sr = sf.read(io.BytesIO(r.content), dtype="float32")

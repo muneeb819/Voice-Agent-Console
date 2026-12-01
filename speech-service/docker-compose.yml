@@ -22,6 +22,10 @@ services:
     environment:
       CLONE_TOKEN: ${SPEECH_CLONE_TOKEN:-}
       CLONE_DATA_DIR: /data
+      # turbo = English only, fastest. multilingual = the same cloned voice in 23 languages
+      # (en es hi ar fr de ...; pick per request with "language"). Needs ~5 GB RAM / VRAM.
+      CLONE_MODEL: ${CLONE_MODEL:-turbo}
+      CLONE_DEVICE: ${CLONE_DEVICE:-auto}
     volumes:
       - speech-data:/data:ro
       - model-cache:/models

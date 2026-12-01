@@ -481,3 +481,35 @@ def test_ssml_over_realtime_socket(svc):
         events, audio = drain_until(ws, "audio.done")
         # pcm16 @ 24 kHz: two 0.2 s fake sentences + 1 s silence = 1.4 s
         assert audio == pytest.approx(int(1.4 * 24000) * 2, rel=0.02)
+
+
+def test_ssml_pitch_parsing_and_shift():
+    import numpy as np
+
+    from app import prosody
+    from app.ssml import parse
+
+    segs = [s for s in parse('<speak>Hi <prosody pitch="+2st" rate="95%">there</prosody> <prosody pitch="high"><prosody pitch="x-high">max</prosody></prosody></speak>') if s.text.strip()]
+    assert segs[0].pitch == 0 and abs(segs[1].pitch - 2) < 1e-9 and abs(segs[1].rate - 0.95) < 1e-9
+    assert segs[2].pitch == 4.0  # 1.5 + 3 clamped to 4
+    sr = 24000
+    t = np.arange(sr) / sr
+    tone = (0.3 * np.sign(np.sin(2 * np.pi * 150 * t))).astype(np.float32)  # pitched, voice-like buzz
+    out = prosody.shift_pitch(tone, sr, 2.0)
+    assert out.shape == tone.shape and np.isfinite(out).all()
+    if prosody.AVAILABLE:
+        f = np.abs(np.fft.rfft(out[2400:-2400]))
+        peak = np.argmax(f[50:400]) + 50  # bin = Hz for a 1 s window minus edges (19200 samples -> 1.25 Hz/bin)
+        hz = peak * sr / (out.size - 4800)
+        assert 160 < hz < 180, hz  # 150 Hz * 2^(2/12) = 168 Hz
+
+
+def test_embeddings_endpoint(svc):
+    client = svc
+    _, h = new_key(svc, name="emb", scopes=["stt"])
+    r = client.post("/v1/embeddings", json={"input": ["how much does it cost", "what is the price", "book me for tuesday"]}, headers=h)
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert len(d) == 3 and abs(sum(x * x for x in d[0]["embedding"]) - 1) < 1e-3
+    assert client.post("/v1/embeddings", json={"input": []}, headers=h).status_code == 400
+    assert "embeddings" in client.get("/").json()["features"]

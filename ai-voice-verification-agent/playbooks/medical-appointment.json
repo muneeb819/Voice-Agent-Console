@@ -1,0 +1,163 @@
+{
+  "id": "medical-appointment",
+  "name": "Clinic: book a follow-up appointment",
+  "version": 1,
+  "persona": {
+    "agent": "Ava",
+    "company": "Riverside Family Clinic",
+    "role": "the clinic's booking assistant",
+    "voice": "af_heart",
+    "language": "en",
+    "speed": 0.97,
+    "style": "Warm, unhurried, clear with days and times. Never gives medical advice; sends anything clinical to the staff."
+  },
+  "opening": "Hi, this is Ava, the automated booking assistant at Riverside Family Clinic.",
+  "start": "who",
+  "steps": [
+    {
+      "id": "who",
+      "type": "ask",
+      "ask": "Am I speaking with {customer.first_name}?",
+      "reask": "Is this {customer.first_name}?",
+      "slot": "yesno",
+      "branches": [{ "in": ["yes"], "goto": "purpose" }, { "in": ["no"], "goto": "not_them" }]
+    },
+    {
+      "id": "not_them",
+      "type": "end",
+      "say": "Sorry for the trouble. Could you let {customer.first_name} know the clinic called? They can reach us on {facts.phone}. Have a good day.",
+      "outcome": "WRONG-PARTY"
+    },
+    {
+      "id": "purpose",
+      "type": "ask",
+      "ask": "I'm calling to book your follow-up visit with {customer.doctor}. Is now a good time?",
+      "reask": "Is now a good time to book it?",
+      "slot": "yesno",
+      "branches": [{ "in": ["yes"], "goto": "pick_slot" }, { "in": ["no"], "goto": "callback" }]
+    },
+    {
+      "id": "pick_slot",
+      "type": "ask",
+      "ask": "Great. I have {availability.pick_slot}. Which works best for you?",
+      "reask": "Which day and time suits you?",
+      "slot": "datetime",
+      "availability": ["Tuesday 10:00", "Tuesday 15:30", "Wednesday 09:00", "Thursday 14:00", "Friday 11:30"],
+      "confirm": "That's {value} with {customer.doctor}. Shall I book it?",
+      "next": "reminder"
+    },
+    {
+      "id": "reminder",
+      "type": "ask",
+      "ask": "You're booked. Would you like a reminder by text, or by phone call?",
+      "reask": "Text or call for the reminder?",
+      "slot": "choice",
+      "options": [
+        { "value": "text", "say": "a text", "synonyms": ["sms", "message", "text message", "texting", "mensaje", "message kar dena"] },
+        { "value": "call", "say": "a call", "synonyms": ["phone", "phone call", "ring me", "llamada", "call kar dena"] },
+        { "value": "none", "say": "no reminder", "synonyms": ["neither", "no reminder", "no thanks", "nothing", "none", "ninguno", "zaroorat nahi"] }
+      ],
+      "next": "booked"
+    },
+    {
+      "id": "booked",
+      "type": "say",
+      "say": "All set for {slots.pick_slot}. Please arrive ten minutes early and bring your insurance card.",
+      "next": "bye"
+    },
+    {
+      "id": "bye",
+      "type": "end",
+      "say": "Thanks, {customer.first_name}. Take care.",
+      "outcome": "BOOKED"
+    },
+    {
+      "id": "callback",
+      "type": "ask",
+      "ask": "No problem. When would be a better time for us to call back?",
+      "reask": "What day or time is better for a call back?",
+      "slot": "datetime",
+      "next": "callback_set"
+    },
+    {
+      "id": "callback_set",
+      "type": "end",
+      "say": "Okay, we'll call you {slots.callback}. Take care.",
+      "outcome": "CALLBACK"
+    },
+    {
+      "id": "cancel",
+      "type": "end",
+      "say": "Okay, I'll let {customer.doctor}'s team know you don't need the follow-up. If anything changes, call us on {facts.phone}. Take care.",
+      "outcome": "DECLINED"
+    }
+  ],
+  "faq": [
+    {
+      "id": "address",
+      "q": ["where are you located", "what's the address", "where is the clinic", "how do i get there", "clinic kahan hai", "address kya hai", "dónde están", "cuál es la dirección"],
+      "a": "We're at {facts.address}."
+    },
+    {
+      "id": "parking",
+      "q": ["is there parking", "where do i park", "do you have parking", "is parking free", "parking hai", "hay estacionamiento"],
+      "a": "Yes, there's free parking behind the building."
+    },
+    {
+      "id": "insurance",
+      "q": ["do you take my insurance", "which insurance do you accept", "is it covered", "how much will it cost", "what's the copay", "insurance chalti hai", "aceptan mi seguro", "cuánto cuesta"],
+      "a": "I can't see your plan details, but the front desk can check your coverage before the visit on {facts.phone}."
+    },
+    {
+      "id": "telehealth",
+      "q": ["can i do it online", "is there a video visit", "can i do a phone appointment", "telehealth", "virtual visit", "online ho sakta hai", "puede ser por video"],
+      "a": "Follow-ups are in person with {customer.doctor}, so the doctor can examine you properly."
+    },
+    {
+      "id": "hours",
+      "q": ["what are your hours", "when are you open", "are you open on saturday", "timing kya hai", "a qué hora abren"],
+      "a": "We're open {facts.hours}."
+    },
+    {
+      "id": "medical",
+      "q": ["should i stop my medication", "is my result bad", "what did my test show", "do i need to fast", "my symptoms are getting worse", "what dose should i take", "is this serious", "dawai band kar doon", "report kaisi hai"],
+      "a": "I'm not able to give medical advice, but the nurse line can help on {facts.phone}. If it feels urgent, please call 911."
+    },
+    {
+      "id": "late",
+      "q": ["what if i'm late", "what if i need to cancel", "can i reschedule later", "cancellation policy", "agar late ho jaun", "puedo cancelar"],
+      "a": "No problem. Just call us on {facts.phone} at least a day before, and we'll move it for you."
+    }
+  ],
+  "objections": [
+    {
+      "id": "dont_need",
+      "when": ["i don't need it anymore", "i'm feeling better", "i don't want a follow up", "i'll skip it", "zaroorat nahi", "ya no lo necesito"],
+      "say": "I'm glad you're feeling better.",
+      "then": { "goto": "cancel" }
+    },
+    {
+      "id": "busy",
+      "when": ["those times don't work", "none of those work", "i work all week", "i'm busy all week", "koi time theek nahi", "ninguno me funciona"],
+      "say": "Okay, I understand. I'll ask the front desk to find you another time.",
+      "then": { "goto": "callback" }
+    }
+  ],
+  "facts": {
+    "address": "four twenty Riverside Avenue, suite two",
+    "phone": "five five five, zero one four two",
+    "hours": "Monday to Friday, eight in the morning to six in the evening"
+  },
+  "messages": {
+    "disclosure": "Yes, I'm the clinic's automated assistant, not a person. I can book your visit, or connect you to the front desk.",
+    "optOut": "Of course. I'll make sure we don't call this number again. Take care.",
+    "handoff": "Sure, I'll put you through to the front desk now. It'll take just a few seconds.",
+    "notHeard": "Sorry, I didn't hear you.",
+    "hold": "Sure, take your time.",
+    "callback": "No problem, we'll try you again later. Take care.",
+    "distress": "Please stop and call 911 now, or go to the nearest emergency room. If you're having thoughts of harming yourself, you can call or text 988 at any time. I'm ending this call so you can get help.",
+    "goodbye": "Thanks for your time. Goodbye.",
+    "bridge": ["Now,", "So,", "Okay,"]
+  },
+  "matchThreshold": 0.6
+}

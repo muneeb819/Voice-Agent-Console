@@ -2,7 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { callEvents, calls, destinations, flows, members, questions } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { synthesize } from "@/lib/speech";
+import { synthesize, synthesizeTurn } from "@/lib/speech";
 
 export const dynamic = "force-dynamic";
 
@@ -68,8 +68,8 @@ export async function POST(req: Request) {
     .orderBy(questions.sortOrder);
   const first = ladder[0] ?? null;
 
-  const opening = await synthesize(flow.openingPrompt);
-  const followUp = first ? await synthesize(first.prompt) : null;
+  const opening = await synthesizeTurn([{ text: flow.openingPrompt, role: "body" }]);
+  const followUp = first ? await synthesizeTurn([{ text: first.prompt, role: "body" }]) : null;
 
   const rows: (typeof callEvents.$inferInsert)[] = [
     {

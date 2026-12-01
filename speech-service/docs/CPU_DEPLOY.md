@@ -61,3 +61,17 @@ Intent classification (caller-intent model): about 30 ms.
 - **Many simultaneous calls or `large-v3-turbo`**: add a GPU; the same image works (`docker-compose.yml` alone).
 - Stream the reply (`/v1/stream/tts` or `/v1/realtime`) on live calls so the caller hears the first sentence
   in about 1 s instead of waiting for the full line.
+
+## Voice cloning on CPU (Chatterbox Multilingual, measured on the same 2 vCPU / 8 GB box)
+
+| | |
+|---|---|
+| Memory | about 5 GB for the clone worker alone. With Whisper + Kokoro + the app on the same machine, plan **16 GB** (8 GB ran out of memory). |
+| Generation speed | 40–55 s for one 4–7 s sentence (8–12× slower than real time). |
+| After pre-rendering | 0.1 s to first audio for any pre-rendered sentence. |
+| Quality | Speaker similarity 0.90–0.92 (English, Spanish, Hindi). English and Spanish transcribe correctly. |
+
+So on CPU:
+1. Pre-render every fixed line of the playbook (`POST /v1/voices/{id}/prerender`, or the agent's `POST /api/playbooks/:id/prerender`). A 100-sentence playbook takes about an hour on 2 cores and minutes on a GPU.
+2. Keep names, amounts and dates in short sentences of their own. Only those are generated live.
+3. For fully live cloned speech, use a GPU (about real time or faster) or many more cores.

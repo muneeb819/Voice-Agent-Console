@@ -81,6 +81,17 @@ class SttMeter:
         if delta > 0:
             await self.rt.auth.meter(self.p, stt_seconds=delta)
 
+    async def final(self, seconds: float) -> None:
+        """Last flush when the socket ends. Runs in `finally`, often while the handler task is being
+        cancelled because the client hung up; an await there would be cancelled and the last
+        seconds never billed. The write runs as its own task and is shielded, so it completes."""
+        task = asyncio.ensure_future(self.flush(seconds))
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await asyncio.wait({task})  # finish billing, then let the cancellation through
+            raise
+
 
 def tts_quota_hook(rt, p: Principal):
     async def on_text(text: str) -> None:
@@ -165,7 +176,7 @@ async def stream_stt(ws: WebSocket):
         rt.auth.ws_release(p)
         if stt is not None:
             try:
-                await meter.flush(stt.seconds)
+                await meter.final(stt.seconds)
             except Exception:  # noqa: BLE001
                 log.exception("stt metering failed")
         await _safe_close(ws, close_code, close_reason)

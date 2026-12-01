@@ -376,3 +376,48 @@ def test_clone_delivery_settings_reach_the_worker(client, tmp_path):
     assert client.post("/v1/audio/speech?temperature=abc", json={"input": "hello", "voice": voice}, headers=H).status_code == 400
     fast = client.post("/v1/audio/speech?speed=1.2", json={"input": "Hello there.", "voice": "af_heart"}, headers=H)
     assert fast.status_code == 200
+
+
+def test_clone_language_cache_and_prerender(client, tmp_path):
+    """A cloned voice speaks the requested language, SSML sentences are cached per voice, and
+    prerendered sentences are never generated twice."""
+    import os
+    import time
+
+    os.environ["CLONE_MODEL"] = "multilingual"
+    try:
+        _enable_clone(client, tmp_path)
+    finally:
+        os.environ.pop("CLONE_MODEL", None)
+    ref = {"file": ("ref.wav", wav_bytes(8, sr=24000), "audio/wav")}
+    form = {"name": "demo", "speaker_name": "Jane Doe", "consent_statement": "I, Jane Doe, authorise this use.", "consent_confirmed": "true"}
+    voice = client.post("/v1/voices", files=ref, data=form, headers=H).json()["voice"]
+    assert client.post("/v1/audio/speech", json={"input": "Hola.", "voice": voice, "language": "ur"}, headers=H).status_code == 400  # Urdu: not in the model
+    rt = client.app.state.rt
+    calls = []
+    original = rt.clone.synthesize
+
+    async def spy(vid, text, style=None):
+        calls.append((text, dict(style or {})))
+        return await original(vid, text, style)
+
+    rt.clone.synthesize = spy
+    ssml = '<speak><prosody rate="95%" pitch="+1st">Hola, le habla Leo.</prosody> <break time="200ms"/> <prosody rate="98%">¿Tiene treinta segundos?</prosody></speak>'
+    a = client.post("/v1/audio/speech", json={"input": ssml, "voice": voice, "language": "es", "ssml": True}, headers=H)
+    assert a.status_code == 200 and len(calls) == 2 and all(c[1].get("language") == "es" for c in calls)
+    b = client.post("/v1/audio/speech", json={"input": ssml, "voice": voice, "language": "es", "ssml": True}, headers=H)
+    assert b.status_code == 200 and len(calls) == 2  # both sentences came from the cache
+    client.post("/v1/audio/speech", json={"input": ssml, "voice": voice, "language": "en", "ssml": True}, headers=H)
+    assert len(calls) == 4  # another language is another recording
+
+    r = client.post(f"/v1/voices/{voice}/prerender", json={"texts": ["Hola, le habla Leo.", "Gracias por su tiempo."], "language": "es"}, headers=H)
+    assert r.status_code == 202 and r.json()["already_cached"] == 1 and r.json()["queued"] == 1
+    for _ in range(50):
+        if client.get(f"/v1/voices/{voice}/prerender", headers=H).json()["done"] == 1:
+            break
+        time.sleep(0.05)
+    st = client.get(f"/v1/voices/{voice}/prerender", headers=H).json()
+    assert st["done"] == 1 and st["cached_sentences"] == 5
+    assert client.post(f"/v1/voices/clone:{'b' * 32}/prerender", json={"texts": ["x"]}, headers=H).status_code == 404
+    assert client.delete(f"/v1/voices/{voice[6:]}", headers=H).status_code == 204
+    assert not (tmp_path / "voices" / voice[6:]).exists()

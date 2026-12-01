@@ -8,7 +8,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:turns": "node --experimental-strip-types tests/turn-taking.test.mts",
-    "test:live-browser": "node tests/live-browser.test.mjs"
+    "test:live-browser": "node tests/live-browser.test.mjs",
+    "test:playbooks": "tsx tests/playbook.test.mts"
   },
   "dependencies": {
     "dotenv": "17.3.1",
@@ -31,6 +32,7 @@
     "eslint-config-next": "16.4.6",
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "tsx": "^4.23.15"
   }
 }

@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     # --- voice cloning (separate Chatterbox container) ---
     clone_url: str = ""  # e.g. http://clone:8100 ; empty = cloning disabled
     clone_token: str = ""
+    clone_timeout_seconds: float = 300  # one sentence; CPU cloning can take tens of seconds
 
     # --- MCP (Model Context Protocol) endpoint at /mcp ---
     mcp_enabled: bool = True
@@ -68,6 +69,8 @@ class Settings(BaseSettings):
     # Directory of a fine-tuned sentence-transformers model with intent_exemplars.json,
     # "keywords" for the dependency-free rules, or empty to disable.
     intent_model: str = "/srv/models/caller-intent"
+    # POST /v1/embeddings (FAQ / objection retrieval for agents without an LLM). "off" disables.
+    embed_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
     # --- jobs ---
     job_workers: int = 1

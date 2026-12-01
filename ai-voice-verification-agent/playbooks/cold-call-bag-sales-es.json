@@ -1,0 +1,360 @@
+{
+  "id": "cold-call-bag-sales-es",
+  "name": "Llamada en frío: bolso de cuero (español)",
+  "version": 1,
+  "persona": {
+    "agent": "Leo",
+    "company": "Carry and Co.",
+    "role": "asistente de ventas",
+    "voice": "em_alex",
+    "language": "es",
+    "speed": 1.0,
+    "style": "Amable y claro, sin presión. Pide permiso y acepta el primer no firme."
+  },
+  "opening": "Hola {customer.first_name}, le habla Leo, un asistente automatizado de Carry and Co.",
+  "start": "permission",
+  "steps": [
+    {
+      "id": "permission",
+      "type": "ask",
+      "ask": "Le llamo por nuestros bolsos de trabajo de cuero hechos a mano. ¿Tiene treinta segundos?",
+      "reask": "¿Tiene treinta segundos?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "pitch"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "no_time"
+        }
+      ]
+    },
+    {
+      "id": "no_time",
+      "type": "end",
+      "say": "No hay problema. Le envío un enlace por mensaje para que lo vea cuando quiera. Que tenga buen día.",
+      "outcome": "NO-TIME"
+    },
+    {
+      "id": "pitch",
+      "type": "say",
+      "say": "Gracias. Es un bolso de cuero de plena flor, para portátiles de hasta dieciséis pulgadas, y las costuras tienen garantía de por vida. Cuesta {facts.price}, con envío gratis.",
+      "next": "interest"
+    },
+    {
+      "id": "interest",
+      "type": "ask",
+      "ask": "¿Le gustaría pedir uno, o prefiere que le envíe los detalles por mensaje?",
+      "reask": "¿Quiere pedirlo, o le envío los detalles?",
+      "slot": "choice",
+      "options": [
+        {
+          "value": "order",
+          "say": "pedir uno",
+          "synonyms": [
+            "pedir",
+            "pedirlo",
+            "comprar",
+            "lo quiero",
+            "sí lo quiero",
+            "quiero uno",
+            "me lo llevo"
+          ]
+        },
+        {
+          "value": "details",
+          "say": "recibir los detalles",
+          "synonyms": [
+            "detalles",
+            "los detalles",
+            "mándeme los detalles",
+            "envíe los detalles",
+            "por mensaje",
+            "información"
+          ]
+        },
+        {
+          "value": "no",
+          "say": "no, gracias",
+          "synonyms": [
+            "no gracias",
+            "ninguno",
+            "no me interesa",
+            "no quiero"
+          ]
+        }
+      ],
+      "branches": [
+        {
+          "in": [
+            "order"
+          ],
+          "goto": "colour"
+        },
+        {
+          "in": [
+            "details"
+          ],
+          "goto": "details_sent"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "polite_close"
+        }
+      ]
+    },
+    {
+      "id": "colour",
+      "type": "ask",
+      "ask": "Muy buena elección. Viene en marrón, negro o camel. ¿Cuál prefiere?",
+      "reask": "¿Marrón, negro o camel?",
+      "slot": "choice",
+      "options": [
+        {
+          "value": "brown",
+          "say": "marrón",
+          "synonyms": [
+            "marrón",
+            "marron",
+            "café",
+            "cafe"
+          ]
+        },
+        {
+          "value": "black",
+          "say": "negro",
+          "synonyms": [
+            "negro"
+          ]
+        },
+        {
+          "value": "tan",
+          "say": "camel",
+          "synonyms": [
+            "camel",
+            "beige",
+            "claro",
+            "marrón claro"
+          ]
+        }
+      ],
+      "next": "confirm_order"
+    },
+    {
+      "id": "confirm_order",
+      "type": "ask",
+      "ask": "Entonces es un bolso {slots.colour} por {facts.price}, con envío gratis. ¿Hago el pedido?",
+      "reask": "¿Hago el pedido?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "checkout"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "details_sent"
+        }
+      ]
+    },
+    {
+      "id": "checkout",
+      "type": "handoff",
+      "say": "Perfecto. Le paso con nuestra línea de pago segura para el pago y la dirección de envío. Tarda unos segundos.",
+      "to": "checkout",
+      "outcome": "SALE"
+    },
+    {
+      "id": "details_sent",
+      "type": "end",
+      "say": "De acuerdo. Le envío ahora los detalles y un enlace, para que decida con calma. Gracias, {customer.first_name}, que tenga buen día.",
+      "outcome": "INFO-SENT"
+    },
+    {
+      "id": "offer_text",
+      "type": "ask",
+      "ask": "¿Le sería útil un mensaje con los detalles para más adelante?",
+      "reask": "¿Le envío los detalles por mensaje?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "details_sent"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "polite_close"
+        }
+      ]
+    },
+    {
+      "id": "polite_close",
+      "type": "end",
+      "say": "Perfectamente. Gracias por su tiempo, {customer.first_name}. Que tenga buen día.",
+      "outcome": "NOT-INTERESTED"
+    }
+  ],
+  "faq": [
+    {
+      "id": "price",
+      "q": [
+        "cuánto cuesta",
+        "qué precio tiene",
+        "cuál es el precio",
+        "cuánto vale",
+        "how much is it",
+        "kitne ka hai"
+      ],
+      "a": "Cuesta {facts.price}, y el envío es gratis."
+    },
+    {
+      "id": "material",
+      "q": [
+        "de qué está hecho",
+        "es de piel",
+        "es cuero de verdad",
+        "qué tipo de cuero es"
+      ],
+      "a": "Es cuero de plena flor, el más resistente, con herrajes de latón."
+    },
+    {
+      "id": "delivery",
+      "q": [
+        "cuánto tarda el envío",
+        "cuándo llega",
+        "hacen envíos a mi zona",
+        "cuántos días tarda"
+      ],
+      "a": "El envío es gratis y tarda de tres a cinco días hábiles."
+    },
+    {
+      "id": "returns",
+      "q": [
+        "puedo devolverlo",
+        "y si no me gusta",
+        "tienen devoluciones",
+        "me devuelven el dinero"
+      ],
+      "a": "Sí. Tiene treinta días para devolverlo, con reembolso completo y devolución gratis."
+    },
+    {
+      "id": "number",
+      "q": [
+        "de dónde sacó mi número",
+        "quién le dio mi número",
+        "cómo consiguió mis datos"
+      ],
+      "a": "Usted se registró en nuestra web o en una de nuestras tiendas. Si prefiere que no le llamemos, dígamelo y le doy de baja ahora mismo."
+    }
+  ],
+  "objections": [
+    {
+      "id": "too_expensive",
+      "when": [
+        "es muy caro",
+        "es demasiado",
+        "no me alcanza",
+        "está caro"
+      ],
+      "say": "Le entiendo. Está hecho para durar años, y si no le convence puede devolverlo gratis en treinta días.",
+      "then": "continue",
+      "max": 1,
+      "outcome": "PRICE"
+    },
+    {
+      "id": "not_interested",
+      "when": [
+        "no me interesa",
+        "no estoy interesado",
+        "no estoy interesada",
+        "no lo necesito"
+      ],
+      "say": "No hay problema.",
+      "then": {
+        "goto": "offer_text"
+      }
+    },
+    {
+      "id": "think",
+      "when": [
+        "lo voy a pensar",
+        "déjeme pensarlo",
+        "quizás más tarde"
+      ],
+      "say": "Claro. Le envío los detalles para cuando decida.",
+      "then": {
+        "goto": "details_sent"
+      }
+    }
+  ],
+  "facts": {
+    "price": "ciento cuarenta y nueve dólares"
+  },
+  "messages": {
+    "disclosure": "Sí, soy un asistente automatizado, no una persona. Puedo responder sus preguntas o pasarle con una persona.",
+    "optOut": "Entendido. Le doy de baja ahora mismo y no volveremos a llamarle. Que tenga buen día.",
+    "handoff": "Claro, le paso con una persona del equipo. Tarda unos segundos.",
+    "notHeard": "Perdón, no le escuché.",
+    "hold": "Claro, sin prisa.",
+    "callback": "No hay problema, le llamamos en otro momento. Que tenga buen día.",
+    "distress": "Voy a detenerme aquí. Si está en peligro, llame al 911 ahora mismo, o al 988 si tiene pensamientos de hacerse daño. Cuídese.",
+    "goodbye": "Gracias por su tiempo. Que tenga buen día.",
+    "repeatPrefix": "Claro.",
+    "bridge": [
+      "Entonces,",
+      "Volviendo a lo anterior,",
+      "Bien,"
+    ]
+  },
+  "phrases": {
+    "acks": [
+      "Perfecto.",
+      "Muy bien.",
+      "Gracias."
+    ],
+    "notUnderstood": [
+      "Perdón, no le entendí bien.",
+      "No se preocupe, probemos así."
+    ],
+    "mistake": "De acuerdo, me equivoqué.",
+    "respectNo": "No hay ningún problema, le entiendo.",
+    "youCanSay": "Puede decir",
+    "orWord": "o",
+    "offerSlots": "Tengo {list}. ¿Cuál le viene mejor?",
+    "empathy": {
+      "frustrated": [
+        "Tiene razón, disculpe las molestias."
+      ],
+      "confused": [
+        "No se preocupe, se lo explico más fácil."
+      ],
+      "rushed": [
+        "Seré breve."
+      ],
+      "worried": [
+        "Entiendo que le preocupe."
+      ],
+      "upset": [
+        "Siento mucho que esté pasando por esto."
+      ]
+    }
+  },
+  "currency": "USD",
+  "matchThreshold": 0.6
+}

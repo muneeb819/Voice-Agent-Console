@@ -110,6 +110,30 @@ export const callEvents = pgTable("call_events", {
   meta: jsonb("meta").$type<Record<string, unknown>>(),
 });
 
+/* Playbooks: one bot job each (debt recovery, booking, sales, ...), see src/lib/playbook/types.ts. */
+export const playbooks = pgTable("playbooks", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  version: integer("version").notNull().default(1),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const playbookSessions = pgTable("playbook_sessions", {
+  id: serial("id").primaryKey(),
+  playbookId: text("playbook_id")
+    .notNull()
+    .references(() => playbooks.id, { onDelete: "cascade" }),
+  playbookVersion: integer("playbook_version").notNull(),
+  customer: jsonb("customer").$type<Record<string, unknown>>().notNull(),
+  state: jsonb("state").$type<Record<string, unknown>>().notNull(),
+  transcript: jsonb("transcript").$type<Array<Record<string, unknown>>>().notNull(),
+  outcome: text("outcome"),
+  transferTo: text("transfer_to"),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  endedAt: timestamp("ended_at"),
+});
+
 export type Flow = typeof flows.$inferSelect;
 export type Question = typeof questions.$inferSelect;
 export type Destination = typeof destinations.$inferSelect;
