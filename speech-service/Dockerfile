@@ -9,10 +9,18 @@ WORKDIR /srv
 
 # ---- Main STT + TTS API target ----
 FROM base AS api
+# torch >= 2.6 is required by sentence-transformers/transformers 5 (caller-intent model).
+# GPU (default): CUDA 12.6 wheels.  CPU-only host:  --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cu126
+ARG TORCH_VERSION=2.7.1
 COPY requirements.txt .
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu124 torch==2.5.1 \
+RUN pip install --no-cache-dir --index-url ${TORCH_INDEX} torch==${TORCH_VERSION} \
     && pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+COPY speech_client ./speech_client
+COPY speech_mcp ./speech_mcp
+# Fine-tuned caller-intent model (training/caller_intent). CPU inference, ~90 MB.
+COPY models/caller-intent /srv/models/caller-intent
 COPY deploy/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /data /models && chown -R speech:speech /data /models /srv
 USER speech
@@ -22,11 +30,15 @@ HEALTHCHECK --interval=20s --timeout=5s --start-period=120s --retries=3 \
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["uvicorn", "--factory", "app.main:app_factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--ws-max-size", "1048576", "--limit-concurrency", "100"]
 
-# ---- Isolated Chatterbox Turbo voice-cloning worker target ----
+# ---- Isolated Chatterbox voice-cloning worker target (Turbo English, or Multilingual) ----
+# GPU by default; for CPU build with --build-arg CLONE_TORCH_INDEX=https://download.pytorch.org/whl/cpu
+# (docker-compose.cpu.yml does this). torch 2.6 is what chatterbox-tts pins; setuptools<81 keeps
+# pkg_resources, which the Perth watermarker still imports.
 FROM base AS clone
 ARG CHATTERBOX_SPEC="chatterbox-tts"
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu124 torch==2.5.1 torchaudio==2.5.1 \
-    && pip install --no-cache-dir fastapi==0.162.0 starlette==1.10.0 "uvicorn[standard]==0.34.0" numpy soundfile "${CHATTERBOX_SPEC}"
+ARG CLONE_TORCH_INDEX=https://download.pytorch.org/whl/cu124
+RUN pip install --no-cache-dir --index-url ${CLONE_TORCH_INDEX} torch==2.6.0 torchaudio==2.6.0 \
+    && pip install --no-cache-dir "setuptools<81" fastapi==0.162.0 starlette==1.10.0 "uvicorn[standard]==0.34.0" numpy soundfile "${CHATTERBOX_SPEC}"
 COPY clone_service ./clone_service
 RUN mkdir -p /data /models && chown -R speech:speech /data /models /srv
 USER speech

@@ -12,7 +12,23 @@ KOKORO_VOICES = [
     "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
     "am_michael", "am_onyx", "am_puck", "am_santa",
     "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis",
+    # Non-English Kokoro voices (G2P via espeak-ng, installed in the image). Write the text in
+    # that language; the first letter of the voice picks the pipeline.
+    "ef_dora", "em_alex", "em_santa",          # Spanish
+    "hf_alpha", "hf_beta", "hm_omega", "hm_psi",  # Hindi (Devanagari text; Urdu speakers understand Hindustani)
+    "ff_siwis",                                # French
+    "if_sara", "im_nicola",                    # Italian
+    "pf_dora", "pm_alex", "pm_santa",          # Brazilian Portuguese
 ]
+
+LANG_BY_PREFIX = {"a": "en-US", "b": "en-GB", "e": "es", "h": "hi", "f": "fr", "i": "it", "p": "pt-BR", "j": "ja", "z": "zh"}
+
+
+def voice_language(voice: str) -> str:
+    return LANG_BY_PREFIX.get(voice[:1], "en-US") if not voice.startswith("clone:") else "clone"
+
+
+SENTENCE_SPLIT = r"(?<=[.!?।])\s+|\n+"
 
 
 class KokoroTTS:
@@ -49,7 +65,10 @@ class KokoroTTS:
         import torch
 
         with self._lock, torch.inference_mode():
-            for _, _, audio in self._pipe(voice)(text, voice=voice, speed=speed):
+            # Split at sentence ends (and the Devanagari danda) so the first sentence is sent
+            # while the rest is still being generated. Kokoro's default splits only on newlines,
+            # which made time-to-first-audio equal the whole line (5.5 s for the greeting on CPU).
+            for _, _, audio in self._pipe(voice)(text, voice=voice, speed=speed, split_pattern=SENTENCE_SPLIT):
                 if audio is None:
                     continue
                 if hasattr(audio, "detach"):

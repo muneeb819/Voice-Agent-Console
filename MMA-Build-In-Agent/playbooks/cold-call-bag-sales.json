@@ -1,0 +1,421 @@
+{
+  "id": "cold-call-bag-sales",
+  "name": "Cold call: leather work bag",
+  "version": 1,
+  "persona": {
+    "agent": "Leo",
+    "company": "Carry and Co.",
+    "role": "a sales assistant",
+    "voice": "am_michael",
+    "language": "en",
+    "speed": 1.0,
+    "style": "Friendly and upbeat, specific not hypey. Asks permission, accepts the first firm no, never invents deals."
+  },
+  "opening": "Hi {customer.first_name}, this is Leo, an automated assistant from Carry and Co.",
+  "start": "permission",
+  "steps": [
+    {
+      "id": "permission",
+      "type": "ask",
+      "ask": "I'm calling about our handmade leather work bags. Have you got thirty seconds?",
+      "reask": "Have you got thirty seconds?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "pitch"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "no_time"
+        }
+      ]
+    },
+    {
+      "id": "no_time",
+      "type": "end",
+      "say": "No problem at all. I'll text you a short link instead, so you can look when it suits you. Have a good day.",
+      "outcome": "NO-TIME"
+    },
+    {
+      "id": "pitch",
+      "type": "say",
+      "say": "Thanks. It's a full-grain leather bag that fits a sixteen-inch laptop, and the stitching is guaranteed for life. It's {facts.price}, and delivery is free.",
+      "next": "interest"
+    },
+    {
+      "id": "interest",
+      "type": "ask",
+      "ask": "Would you like to order one, or should I just text you the details?",
+      "reask": "Would you like to order, or get the details by text?",
+      "slot": "choice",
+      "options": [
+        {
+          "value": "order",
+          "say": "order one",
+          "synonyms": [
+            "buy",
+            "buy one",
+            "i'll take it",
+            "i'll take one",
+            "let's do it",
+            "order it",
+            "yes order",
+            "purchase",
+            "le lunga",
+            "order kar do",
+            "lo quiero",
+            "comprar"
+          ]
+        },
+        {
+          "value": "details",
+          "say": "get the details",
+          "synonyms": [
+            "details",
+            "text me",
+            "send me the details",
+            "send the link",
+            "just the details",
+            "send it",
+            "info",
+            "details bhej do",
+            "mándame los detalles"
+          ]
+        },
+        {
+          "value": "no",
+          "say": "no thanks",
+          "synonyms": [
+            "neither",
+            "no thanks",
+            "not interested",
+            "no thank you",
+            "nahi chahiye",
+            "no gracias"
+          ]
+        }
+      ],
+      "branches": [
+        {
+          "in": [
+            "order"
+          ],
+          "goto": "colour"
+        },
+        {
+          "in": [
+            "details"
+          ],
+          "goto": "details_sent"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "polite_close"
+        }
+      ]
+    },
+    {
+      "id": "colour",
+      "type": "ask",
+      "ask": "Great choice. It comes in brown, black, or tan. Which would you like?",
+      "reask": "Brown, black, or tan?",
+      "slot": "choice",
+      "options": [
+        {
+          "value": "brown",
+          "synonyms": [
+            "chocolate",
+            "dark brown",
+            "bhoora",
+            "marrón",
+            "cafe"
+          ]
+        },
+        {
+          "value": "black",
+          "synonyms": [
+            "kaala",
+            "kala",
+            "negro"
+          ]
+        },
+        {
+          "value": "tan",
+          "synonyms": [
+            "light brown",
+            "camel",
+            "beige",
+            "caramel"
+          ]
+        }
+      ],
+      "next": "confirm_order"
+    },
+    {
+      "id": "confirm_order",
+      "type": "ask",
+      "ask": "So that's one {slots.colour} bag for {facts.price}, with free delivery. Shall I go ahead?",
+      "reask": "Shall I place the order?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "checkout"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "details_sent"
+        }
+      ]
+    },
+    {
+      "id": "checkout",
+      "type": "handoff",
+      "say": "Lovely. I'll connect you to our secure checkout line to take payment and your delivery address. It'll take a few seconds.",
+      "to": "checkout",
+      "outcome": "SALE"
+    },
+    {
+      "id": "details_sent",
+      "type": "end",
+      "say": "No problem. I'll text you the details and a link now, so you can decide in your own time. Thanks, {customer.first_name}, have a good day.",
+      "outcome": "INFO-SENT"
+    },
+    {
+      "id": "polite_close",
+      "type": "end",
+      "say": "That's completely fine. Thanks for your time, {customer.first_name}. Have a good day.",
+      "outcome": "NOT-INTERESTED"
+    },
+    {
+      "id": "offer_text",
+      "type": "ask",
+      "ask": "Would a text with the details be useful for later?",
+      "reask": "Shall I text you the details?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "details_sent"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "polite_close"
+        }
+      ]
+    }
+  ],
+  "faq": [
+    {
+      "id": "price",
+      "q": [
+        "how much is it",
+        "what's the price",
+        "how much does it cost",
+        "what does it cost",
+        "kitne ka hai",
+        "price kya hai",
+        "kitne paise",
+        "cuánto cuesta",
+        "qué precio tiene"
+      ],
+      "a": "It's {facts.price}, and delivery is free."
+    },
+    {
+      "id": "material",
+      "q": [
+        "what is it made of",
+        "is it real leather",
+        "what kind of leather",
+        "is it genuine leather",
+        "asli leather hai",
+        "es de piel",
+        "es cuero real"
+      ],
+      "a": "It's full-grain leather, the strongest cut, with brass hardware."
+    },
+    {
+      "id": "size",
+      "q": [
+        "will my laptop fit",
+        "how big is it",
+        "what size is it",
+        "does it fit a fifteen inch laptop",
+        "kitna bada hai",
+        "laptop aa jayega",
+        "qué tamaño tiene"
+      ],
+      "a": "It fits laptops up to sixteen inches, plus a charger and a few files. It's about forty centimetres wide."
+    },
+    {
+      "id": "delivery",
+      "q": [
+        "how long is delivery",
+        "when will it arrive",
+        "how fast is shipping",
+        "do you deliver to my area",
+        "kitne din mein aayega",
+        "delivery kab hogi",
+        "cuánto tarda el envío"
+      ],
+      "a": "Delivery is free and takes {facts.delivery_days}."
+    },
+    {
+      "id": "returns",
+      "q": [
+        "can i return it",
+        "what if i don't like it",
+        "is there a refund",
+        "what's your return policy",
+        "wapas kar sakte hain",
+        "puedo devolverlo"
+      ],
+      "a": "Yes. You have thirty days to return it for a full refund, and the return is free."
+    },
+    {
+      "id": "warranty",
+      "q": [
+        "is there a warranty",
+        "what's the guarantee",
+        "what if it breaks",
+        "guarantee hai",
+        "tiene garantía"
+      ],
+      "a": "The stitching is guaranteed for life, and the hardware for five years."
+    },
+    {
+      "id": "discount",
+      "q": [
+        "is there a discount",
+        "can you do a better price",
+        "any deals",
+        "do you have a coupon",
+        "discount milega",
+        "hay descuento"
+      ],
+      "a": "I don't have any discount codes, but delivery and returns are both free."
+    },
+    {
+      "id": "number",
+      "q": [
+        "how did you get my number",
+        "who gave you my number",
+        "where did you get my details",
+        "mera number kahan se liya",
+        "de dónde sacó mi número"
+      ],
+      "a": "{facts.data_source} If you'd rather not hear from us, just say so and I'll remove you right away."
+    },
+    {
+      "id": "who",
+      "q": [
+        "who are you",
+        "what company is this",
+        "who is calling",
+        "aap kaun",
+        "quién habla"
+      ],
+      "a": "I'm Leo, an automated assistant from Carry and Co. We make leather work bags."
+    }
+  ],
+  "objections": [
+    {
+      "id": "too_expensive",
+      "when": [
+        "that's too expensive",
+        "it's too much",
+        "i can't afford it",
+        "that's a lot of money",
+        "too pricey",
+        "bohat mehenga hai",
+        "es muy caro"
+      ],
+      "say": "I hear you. It's built to last for years, and if it's not right you can return it free within thirty days.",
+      "then": "continue",
+      "max": 1,
+      "outcome": "PRICE"
+    },
+    {
+      "id": "have_one",
+      "when": [
+        "i already have a bag",
+        "i already have one",
+        "i don't need a bag",
+        "mere paas already hai",
+        "ya tengo uno"
+      ],
+      "say": "Fair enough. Plenty of our customers keep one as a travel bag or a gift.",
+      "then": "continue",
+      "max": 1,
+      "outcome": "HAS-ONE"
+    },
+    {
+      "id": "not_interested",
+      "when": [
+        "i'm not interested",
+        "not interested",
+        "no thanks i'm good",
+        "i don't want it",
+        "mujhe nahi chahiye",
+        "interest nahi hai",
+        "no me interesa"
+      ],
+      "say": "No problem.",
+      "then": {
+        "goto": "offer_text"
+      }
+    },
+    {
+      "id": "think",
+      "when": [
+        "let me think about it",
+        "i need to think",
+        "maybe later",
+        "i'll think about it",
+        "soch ke batata hoon",
+        "lo voy a pensar"
+      ],
+      "say": "Of course. I can text you the details, so you have them when you decide.",
+      "then": {
+        "goto": "details_sent"
+      }
+    }
+  ],
+  "facts": {
+    "price": "one hundred and forty nine dollars",
+    "delivery_days": "three to five working days",
+    "data_source": "You signed up on our website or at one of our pop-up stores."
+  },
+  "messages": {
+    "disclosure": "Yes, I'm an automated assistant, not a person. I can answer questions about the bag, or connect you to a person.",
+    "optOut": "Understood. I'll remove your number right now, and you won't hear from us again. Have a good day.",
+    "handoff": "Sure, I'll connect you to someone on the team now. It'll take a few seconds.",
+    "notHeard": "Sorry, I didn't catch that.",
+    "hold": "Sure, no rush.",
+    "callback": "No problem. I'll try you another time. Have a good day.",
+    "distress": "I'm going to stop here. If you're in danger, please call 911 right now, or 988 if you're having thoughts of harming yourself. Take care.",
+    "goodbye": "Thanks for your time. Have a good day.",
+    "bridge": [
+      "So,",
+      "Anyway,",
+      "Coming back to it,"
+    ]
+  },
+  "currency": "USD",
+  "matchThreshold": 0.6
+}

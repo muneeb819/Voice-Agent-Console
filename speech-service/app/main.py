@@ -11,11 +11,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__, metrics
+from app.admin import admin_router
 from app.audio import AudioError
 from app.config import Settings, get_settings
 from app.engines.base import Busy
+from app.keystore import KeyStore
 from app.logging_setup import setup_logging
 from app.routes import router
+from app.realtime import realtime_router
 from app.runtime import Runtime
 from app.ws import ws_router
 
@@ -25,15 +28,21 @@ log = logging.getLogger("api")
 def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or get_settings()
     setup_logging(s.log_level)
-    s.validate_for_start()
     for d in ("tmp", "uploads", "results", "voices"):
         (s.data_dir / d).mkdir(parents=True, exist_ok=True)
+    keys = KeyStore(s.data_dir / "keys.db")
+    s.validate_for_start(managed_keys=keys.count_active())
+    mcp_endpoint = mcp_manager = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.rt = rt = Runtime(s)
+        app.state.rt = rt = Runtime(s, keys)
         await rt.startup()
-        yield
+        if mcp_manager is not None:
+            async with mcp_manager.run():
+                yield
+        else:
+            yield
         await rt.shutdown()
 
     app = FastAPI(
@@ -93,7 +102,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(router)
+    app.include_router(admin_router)
     app.include_router(ws_router)
+    app.include_router(realtime_router)
+    if s.mcp_enabled:
+        from app.mcp_mount import build_mcp
+
+        mcp_endpoint, mcp_manager = build_mcp(app, s)
+        app.router.add_route("/mcp", mcp_endpoint, include_in_schema=False)
     return app
 
 
