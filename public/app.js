@@ -899,6 +899,7 @@
       'CARTESIA_API_KEY',
       'OPENAI_API_KEY',
       'GROQ_API_KEY',
+      'GEMINI_API_KEY',
       'VICI_API_PASS',
       'VICI_SIP_PASSWORD',
       'AMI_SECRET',
@@ -8637,6 +8638,7 @@
       ['SPEECH_SERVICE_API_KEY', 'Local Speech Service API Key (Bearer / X-API-Key secret from speech-service.env)'],
       ['ELEVENLABS_API_KEY', 'ElevenLabs API Key (optional — for BYO ElevenLabs TTS)'],
       ['CARTESIA_API_KEY', 'Cartesia API Key (optional — for BYO Cartesia TTS)'],
+      ['GEMINI_API_KEY', 'Google Gemini API Key (for the own voice engine: set the thinking model provider to Google)'],
       ['VICI_API_PASS', 'VICIdial API Password (User 6666 pass on ViciBox)'],
       ['AMI_SECRET', 'Asterisk AMI Secret (cron pass in /etc/asterisk/manager.conf)'],
       ['CUSTOM_WEBHOOK_SECRET', 'Custom CRM / Webhook Secret (usable as {{CUSTOM_WEBHOOK_SECRET}} in Function headers)'],
@@ -8904,6 +8906,7 @@
       ELEVENLABS_API_KEY: '',
       CARTESIA_API_KEY: '',
       GROQ_API_KEY: '',
+      GEMINI_API_KEY: '',
       VICI_API_PASS: '',
       AMI_SECRET: '',
     };
