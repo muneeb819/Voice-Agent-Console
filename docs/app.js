@@ -10592,8 +10592,9 @@
     if (document.getElementById('cto-fab')) return;
     const style = document.createElement('style');
     style.textContent = `
-      #cto-fab{position:fixed;right:18px;bottom:18px;z-index:9000;border:0;border-radius:999px;padding:11px 16px;font:600 13px system-ui,sans-serif;cursor:pointer;background:var(--ac,#3f6b4a);color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)}
-      #cto-panel{position:fixed;right:18px;bottom:68px;z-index:9000;width:min(400px,calc(100vw - 24px));height:min(560px,calc(100vh - 100px));display:none;flex-direction:column;background:var(--sf-solid,#fbf8f1);color:var(--tx,#222);border:1px solid var(--bd-strong,rgba(0,0,0,.15));border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.3);overflow:hidden;font:14px system-ui,sans-serif}
+      #cto-fab{border:0;border-radius:999px;padding:8px 15px;font:600 13px system-ui,sans-serif;white-space:nowrap;cursor:pointer;background:var(--ac,#3f6b4a);color:#fff;flex:none}
+      #cto-fab.cto-floating{position:fixed;right:18px;bottom:18px;z-index:9000;padding:11px 16px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+      #cto-panel{position:fixed;right:18px;top:calc(var(--console-header-height,86px) + 8px);z-index:9000;width:min(400px,calc(100vw - 24px));height:min(560px,calc(100vh - var(--console-header-height,86px) - 24px));display:none;flex-direction:column;background:var(--sf-solid,#fbf8f1);color:var(--tx,#222);border:1px solid var(--bd-strong,rgba(0,0,0,.15));border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.3);overflow:hidden;font:14px system-ui,sans-serif}
       #cto-panel.open{display:flex}
       #cto-panel header{padding:10px 12px;font-weight:600;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(0,0,0,.1)}
       #cto-panel header small{font-weight:400;opacity:.7}
@@ -10614,7 +10615,13 @@
     const panel = document.createElement('div');
     panel.id = 'cto-panel';
     panel.innerHTML = '<header><span>CTO Assistant <small>read-only advisor</small></span><label style="font-weight:400;font-size:12px"><input type="checkbox" id="cto-speak"> read answers aloud</label></header><div id="cto-log"></div><form id="cto-form"><textarea id="cto-input" placeholder="Ask about calls, transfers, alerts, settings…" rows="1"></textarea><button type="button" class="cto-b" id="cto-vitals" title="Run the day-start vital checks">Vitals</button><button type="button" class="cto-b" id="cto-mic" title="Hold to talk: click to start, click again to send">Mic</button><button type="submit" class="cto-b">Send</button></form>';
-    document.body.appendChild(fab);
+    // The button lives in the top header, right side. Without a header (a bare page) it floats bottom-right.
+    const hdrRight = document.querySelector('header.console-header .hdr-zone-right');
+    if (hdrRight) hdrRight.appendChild(fab);
+    else {
+      fab.classList.add('cto-floating');
+      document.body.appendChild(fab);
+    }
     document.body.appendChild(panel);
     const log = panel.querySelector('#cto-log');
     const input = panel.querySelector('#cto-input');

@@ -1,0 +1,3 @@
+module.exports=[9604,(a,b,c)=>{let{createClientModuleProxy:d}=a.r(97510);a.n(d("[project]/MMA-Build-In-Agent/node_modules/next/dist/client/components/builtin/global-error.js"))},61246,a=>{"use strict";var b=a.i(9604);a.n(b)},78295,function(a){a.n(a.i(61246))},97510,(a,b,c)=>{"use strict";b.exports=a.r(54019).vendored["react-rsc"].ReactServerDOMTurbopackServer}];
+
+//# sourceMappingURL=0yqt_next_dist_1-rov6br0tgp7._.js.map

@@ -1,0 +1,222 @@
+{
+  "version": 3,
+  "pages404": true,
+  "appType": "app",
+  "caseSensitive": false,
+  "basePath": "",
+  "redirects": [
+    {
+      "source": "/:path+/",
+      "destination": "/:path+",
+      "internal": true,
+      "priority": true,
+      "statusCode": 308,
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))/$"
+    }
+  ],
+  "headers": [],
+  "onMatchHeaders": [],
+  "rewrites": {
+    "beforeFiles": [],
+    "afterFiles": [],
+    "fallback": []
+  },
+  "dynamicRoutes": [
+    {
+      "page": "/api/calls/[id]",
+      "regex": "^/api/calls/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/calls/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/calls/[id]/hangup",
+      "regex": "^/api/calls/([^/]+?)/hangup(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/calls/(?<nxtPid>[^/]+?)/hangup(?:/)?$"
+    },
+    {
+      "page": "/api/calls/[id]/turn",
+      "regex": "^/api/calls/([^/]+?)/turn(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/calls/(?<nxtPid>[^/]+?)/turn(?:/)?$"
+    },
+    {
+      "page": "/api/playbook-sessions/[sid]",
+      "regex": "^/api/playbook\\-sessions/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsid": "nxtPsid"
+      },
+      "namedRegex": "^/api/playbook\\-sessions/(?<nxtPsid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/playbook-sessions/[sid]/control",
+      "regex": "^/api/playbook\\-sessions/([^/]+?)/control(?:/)?$",
+      "routeKeys": {
+        "nxtPsid": "nxtPsid"
+      },
+      "namedRegex": "^/api/playbook\\-sessions/(?<nxtPsid>[^/]+?)/control(?:/)?$"
+    },
+    {
+      "page": "/api/playbook-sessions/[sid]/turn",
+      "regex": "^/api/playbook\\-sessions/([^/]+?)/turn(?:/)?$",
+      "routeKeys": {
+        "nxtPsid": "nxtPsid"
+      },
+      "namedRegex": "^/api/playbook\\-sessions/(?<nxtPsid>[^/]+?)/turn(?:/)?$"
+    },
+    {
+      "page": "/api/playbooks/[id]",
+      "regex": "^/api/playbooks/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/playbooks/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/playbooks/[id]/prerender",
+      "regex": "^/api/playbooks/([^/]+?)/prerender(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/playbooks/(?<nxtPid>[^/]+?)/prerender(?:/)?$"
+    },
+    {
+      "page": "/api/playbooks/[id]/sessions",
+      "regex": "^/api/playbooks/([^/]+?)/sessions(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/playbooks/(?<nxtPid>[^/]+?)/sessions(?:/)?$"
+    },
+    {
+      "page": "/api/tts/stream/[token]",
+      "regex": "^/api/tts/stream/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPtoken": "nxtPtoken"
+      },
+      "namedRegex": "^/api/tts/stream/(?<nxtPtoken>[^/]+?)(?:/)?$"
+    }
+  ],
+  "staticRoutes": [
+    {
+      "page": "/",
+      "regex": "^/(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/(?:/)?$"
+    },
+    {
+      "page": "/_global-error",
+      "regex": "^/_global\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_global\\-error(?:/)?$"
+    },
+    {
+      "page": "/_not-found",
+      "regex": "^/_not\\-found(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_not\\-found(?:/)?$"
+    },
+    {
+      "page": "/api/board",
+      "regex": "^/api/board(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/board(?:/)?$"
+    },
+    {
+      "page": "/api/calls",
+      "regex": "^/api/calls(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/calls(?:/)?$"
+    },
+    {
+      "page": "/api/health",
+      "regex": "^/api/health(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/health(?:/)?$"
+    },
+    {
+      "page": "/api/llm",
+      "regex": "^/api/llm(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/llm(?:/)?$"
+    },
+    {
+      "page": "/api/playbook-sessions",
+      "regex": "^/api/playbook\\-sessions(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/playbook\\-sessions(?:/)?$"
+    },
+    {
+      "page": "/api/playbooks",
+      "regex": "^/api/playbooks(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/playbooks(?:/)?$"
+    },
+    {
+      "page": "/api/questions",
+      "regex": "^/api/questions(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/questions(?:/)?$"
+    },
+    {
+      "page": "/api/settings",
+      "regex": "^/api/settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/settings(?:/)?$"
+    },
+    {
+      "page": "/api/speech/status",
+      "regex": "^/api/speech/status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/speech/status(?:/)?$"
+    },
+    {
+      "page": "/api/speech/stt",
+      "regex": "^/api/speech/stt(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/speech/stt(?:/)?$"
+    },
+    {
+      "page": "/api/speech/tts",
+      "regex": "^/api/speech/tts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/speech/tts(?:/)?$"
+    },
+    {
+      "page": "/api/voice/eval",
+      "regex": "^/api/voice/eval(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/voice/eval(?:/)?$"
+    },
+    {
+      "page": "/api/webhooks/inbound",
+      "regex": "^/api/webhooks/inbound(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/webhooks/inbound(?:/)?$"
+    }
+  ],
+  "dataRoutes": [],
+  "rsc": {
+    "header": "rsc",
+    "varyHeader": "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "prefetchHeader": "next-router-prefetch",
+    "didPostponeHeader": "x-nextjs-postponed",
+    "contentTypeHeader": "text/x-component",
+    "suffix": ".rsc",
+    "prefetchSegmentHeader": "next-router-segment-prefetch",
+    "prefetchSegmentSuffix": ".segment.rsc",
+    "prefetchSegmentDirSuffix": ".segments",
+    "clientParamParsing": false,
+    "dynamicRSCPrerender": false
+  },
+  "rewriteHeaders": {
+    "pathHeader": "x-nextjs-rewritten-path",
+    "queryHeader": "x-nextjs-rewritten-query"
+  }
+}

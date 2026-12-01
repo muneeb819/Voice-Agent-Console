@@ -1,0 +1,10 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/settings/route.js")
+R.c("server/chunks/[externals]__0ccopzste8dav._.js")
+R.c("server/chunks/MMA-Build-In-Agent_src_lib_0myqn-10eciz_._.js")
+R.c("server/chunks/MMA-Build-In-Agent_src_db_schema_ts_1-8h9lfp6if-_._.js")
+R.c("server/chunks/[root-of-the-server]__0_8rj64wig619._.js")
+R.c("server/chunks/MMA-Build-In-Agent_1js1rot1b51v-._.js")
+R.c("server/chunks/MMA-Build-In-Agent_04z0ve_mce183._.js")
+R.c("server/chunks/1nac__next-internal_server_app_api_settings_route_actions_1st9l--tnwv4f.js")
+R.m(25044)
+module.exports=R.m(25044).exports

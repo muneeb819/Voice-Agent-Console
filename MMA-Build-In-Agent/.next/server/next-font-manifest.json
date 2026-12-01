@@ -1,0 +1,9 @@
+{
+  "app": {
+    "[project]/MMA-Build-In-Agent/src/app/_not-found/page": [],
+    "[project]/MMA-Build-In-Agent/src/app/page": []
+  },
+  "appUsingSizeAdjust": false,
+  "pages": {},
+  "pagesUsingSizeAdjust": false
+}
