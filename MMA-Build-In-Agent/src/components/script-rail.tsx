@@ -85,7 +85,7 @@ export default function ScriptRail({
           const done = state === "verifying" && i < step;
           const active = state === "verifying" && i === step;
           const dead = failed && i === step;
-          const tone = dead ? "#d6472f" : active ? "#f0a93b" : done ? "#57a79b" : "#3a332b";
+          const tone = dead ? "var(--color-lampred)" : active ? "var(--color-amber)" : done ? "var(--color-verd)" : "var(--color-hair)";
           return (
             <li key={q.id} className="relative border-b border-hair/70">
               <div
@@ -111,12 +111,12 @@ export default function ScriptRail({
                   <span className="flex items-center gap-1.5">
                     <span
                       className="label truncate"
-                      style={{ color: dead ? "#d6472f" : active ? "#f0a93b" : "#ede4d6" }}
+                      style={{ color: dead ? "var(--color-lampred)" : active ? "var(--color-amber)" : "var(--color-ink)" }}
                     >
                       {q.label}
                     </span>
                     {active ? (
-                      <span className="label lamp-pulse" style={{ color: "#f0a93b" }}>
+                      <span className="label lamp-pulse" style={{ color: "var(--color-amber)" }}>
                         ●
                       </span>
                     ) : null}
@@ -179,7 +179,7 @@ export default function ScriptRail({
                             type="checkbox"
                             checked={draft.required ?? true}
                             onChange={(e) => setDraft({ ...draft, required: e.target.checked })}
-                            className="h-3.5 w-3.5 accent-[#f0a93b]"
+                            className="h-3.5 w-3.5 accent-amber"
                           />
                           <span className="label">required</span>
                         </label>

@@ -1,4 +1,4 @@
-# Playbooks: one bot, any job, no LLM
+# Playbooks: one bot, any job, LLM optional
 
 A **playbook** is a JSON file that tells the bot everything about one job:
 
@@ -78,6 +78,26 @@ They load automatically the first time the console lists playbooks. Edits are sa
 - `phrases` holds the engine's own short lines (acknowledgements, "didn't catch that") in the playbook's language.
 
 `POST /api/playbooks` validates everything: missing steps, dead ends, more than one question per turn, turns that are too long, a disclosure that doesn't admit being automated. Errors block saving, and warnings explain the issue.
+
+## Optional LLM (any provider, per playbook)
+
+```jsonc
+"llm": { "mode": "fallback" | "drive" | "off", "profile": "default", "model": "optional override",
+         "instructions": "You are a calm credit recovery agent. Never threaten...", "temperature": 0.3 }
+```
+
+- **fallback**: the model answers only questions the playbook's data doesn't cover, from the facts you give it, then the flow continues.
+- **drive**: the model also understands free-form answers, handles off-topic talk, and may hand off or end the call. The engine still owns the flow: answers go through the same parsers and read-backs, and compliance lines are spoken verbatim.
+- **Never sent to the model:** emergencies, opt-outs, requests for a person, "are you a robot", and anything redacted.
+- **Every reply is checked before it is spoken:**
+  - no figures that aren't in the playbook, the customer record or the caller's words;
+  - never claims to be human;
+  - never asks for card numbers;
+  - plain speech, two sentences at most.
+- **When the model is slow, down or blocked**, the turn falls back to the deterministic engine. The caller never hears silence.
+- **Configuration:** providers live in `.env` (`LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_PROFILES`). Check with `GET /api/llm` and `POST /api/llm {"prompt": "..."}`.
+
+Without any LLM, the engine still understands an answer to the next question: "I could do three hundred" to "can you pay in full?" means **no**, and $300 is read back. A time that matches an open slot to "is now a good time?" means **yes**, and that slot is offered for confirmation.
 
 ## Rules no playbook can turn off
 

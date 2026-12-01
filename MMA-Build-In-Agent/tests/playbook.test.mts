@@ -6,6 +6,8 @@ import { keywordIntent } from "../src/lib/intent.ts";
 import { displayText } from "../src/lib/conversation/compose.ts";
 import { validatePlaybook } from "../src/lib/playbook/validate.ts";
 import type { Playbook } from "../src/lib/playbook/types.ts";
+import { guard, spoken } from "../src/lib/llm/brain.ts";
+import { parseJsonObject } from "../src/lib/llm/provider.ts";
 
 const load = (id: string) => JSON.parse(readFileSync(new URL(`../playbooks/${id}.json`, import.meta.url), "utf8")) as Playbook;
 const NOW = new Date(2026, 11, 1, 10, 0); // Tue 1 Dec 2026, 10:00
@@ -136,6 +138,149 @@ await convo("cold-call-bag-sales-es", { customer: { first_name: "Lucía" } }, [
     if (!ok) failures++;
     console.log(`  ${ok ? "ok" : "FAIL"} ${what}`);
   }
+}
+
+// ---- number parsing regressions (money!)
+{
+  const { parseNumber } = await import("../src/lib/playbook/slots.ts");
+  const cases: Array<[string, number | null]> = [
+    ["I'm struggling a bit this month, I could probably do around three hundred", 300],
+    ["a hundred", 100],
+    ["a thousand two hundred", 1200],
+    ["two fifty", 250],
+    ["two hundred and fifty", 250],
+    ["1,250", 1250],
+    ["maybe 300 dollars", 300],
+    ["I can do an extra fifty", 50],
+    ["nothing right now", null],
+  ];
+  for (const [t, want] of cases) {
+    const got = parseNumber(t);
+    const ok = got === want;
+    if (!ok) failures++;
+    console.log(`  ${ok ? "ok" : "FAIL"} parseNumber(${JSON.stringify(t)}) = ${got}${ok ? "" : ` (want ${want})`}`);
+  }
+}
+
+// ---- choice parsing regressions
+{
+  const { parseChoice } = await import("../src/lib/playbook/slots.ts");
+  const colours = [{ value: "brown" }, { value: "black", synonyms: ["kaala"] }, { value: "tan" }];
+  const intent = [{ value: "order", synonyms: ["i'll take one", "buy"] }, { value: "details" }, { value: "no" }];
+  const cases: Array<[string, typeof colours, string | null]> = [
+    ["The black one.", colours, "black"],
+    ["I'll take one.", colours, null],
+    ["the first one", colours, "brown"],
+    ["option two", colours, "black"],
+    ["the last one", colours, "tan"],
+    ["The black one.", intent, null],
+    ["I'll take one", intent, "order"],
+  ];
+  for (const [t, opts, want] of cases) {
+    const got = parseChoice(t, opts)?.value ?? null;
+    const ok = got === want;
+    if (!ok) failures++;
+    console.log(`  ${ok ? "ok" : "FAIL"} parseChoice(${JSON.stringify(t)}) = ${got}${ok ? "" : ` (want ${want})`}`);
+  }
+}
+
+// ---- implied answers (no LLM)
+{
+  const check = (ok: boolean, what: string) => {
+    if (!ok) failures++;
+    console.log(`  ${ok ? "ok" : "FAIL"} ${what}`);
+  };
+  console.log("\n=== Implied answers, no LLM");
+  const debt = load("credit-recovery");
+  const dctx = { customer: debtor.customer, now: NOW };
+  let d = startCall(debt, dctx);
+  d = await callerTurn(debt, d.state, "yes", keywordIntent("yes"), dctx);
+  d = await callerTurn(debt, d.state, "1984-07-02", keywordIntent("x"), dctx);
+  d = await callerTurn(debt, d.state, "Honestly I'm struggling a bit this month, I could probably do around three hundred", keywordIntent("x"), dctx);
+  check(d.state.slots.pay_full === "no" && /three hundred dollars, is that right/.test(displayText(d.parts)), "'I could do three hundred' -> not in full, $300 read back");
+  const clinic = load("medical-appointment");
+  const cctx = { customer: patient.customer, now: NOW };
+  let c = startCall(clinic, cctx);
+  c = await callerTurn(clinic, c.state, "yes", keywordIntent("yes"), cctx);
+  c = await callerTurn(clinic, c.state, "Thursday afternoon works for me", keywordIntent("x"), cctx);
+  check(c.state.slots.purpose === "yes" && /book it/.test(displayText(c.parts)), "'Thursday afternoon works' to 'is now a good time?' -> yes, and books Thursday");
+}
+
+// ---- LLM layer (fake brains; the real provider is exercised in tests/llm-live.test.mts)
+{
+  const check = (ok: boolean, what: string) => {
+    if (!ok) failures++;
+    console.log(`  ${ok ? "ok" : "FAIL"} ${what}`);
+  };
+  console.log("\n=== LLM: fallback, drive, guardrails");
+  const pb = { ...load("medical-appointment"), llm: { mode: "fallback" as const } };
+  const ctx = { customer: patient.customer, now: NOW };
+  let r = startCall(pb, ctx);
+  r = await callerTurn(pb, r.state, "yes", keywordIntent("yes"), ctx);
+  r = await callerTurn(pb, r.state, "sure", keywordIntent("sure"), ctx);
+  const meta = { provider: "fake", model: "fake-1", latencyMs: 5 };
+  const brain = { side: async () => ({ say: "Yes, the building has step-free access and a lift.", action: "continue" as const, slots: {}, meta }) };
+  const r2 = await callerTurn(pb, r.state, "is the building wheelchair accessible", keywordIntent("x"), { ...ctx, brain });
+  check(r2.trace.action === "llm" && /step-free/.test(displayText(r2.parts)) && /(day and time|Which|works best)/i.test(displayText(r2.parts)), "fallback: LLM answers an uncovered question, then the flow re-asks");
+  const down = { side: async () => ({ error: "timed out after 8000 ms" }) };
+  const r3 = await callerTurn(pb, r.state, "is the building wheelchair accessible", keywordIntent("x"), { ...ctx, brain: down });
+  check(r3.trace.action === "reask" && r3.trace.llm?.error?.includes("timed out") === true, "fallback: provider down -> deterministic re-ask, never silence");
+  const r4 = await callerTurn(pb, r.state, "is there parking", keywordIntent("x"), { ...ctx, brain });
+  check(r4.trace.action === "faq", "fallback: the playbook's own answer wins over the LLM");
+
+  const debt = { ...load("credit-recovery"), llm: { mode: "drive" as const, instructions: "You are a respectful recovery agent." } };
+  const dctx = { customer: debtor.customer, now: NOW };
+  let d = startCall(debt, dctx);
+  let llmCalls = 0;
+  const drive = {
+    drive: async (said: string) => {
+      llmCalls++;
+      if (/maria speaking/i.test(said)) return { say: "Thanks, Maria.", action: "continue" as const, slots: { right_party: "yes", offer_amount: "300" }, meta };
+      if (/weather/i.test(said)) return { say: "I can't help with the weather, but I'm happy to help with your account.", action: "continue" as const, slots: {}, meta };
+      return { say: "Thank you. I'll pass you to our hardship team.", action: "handoff" as const, to: "hardship", outcome: "HARDSHIP", slots: {}, meta };
+    },
+    side: brain.side,
+  };
+  d = await callerTurn(debt, d.state, "yes it's me", keywordIntent("yes it's me"), { ...dctx, brain: drive });
+  check(d.trace.action === "filled" && llmCalls === 0, "drive: a clear answer is parsed instantly, no LLM call");
+  d = startCall(debt, dctx);
+  d = await callerTurn(debt, d.state, "well, Maria speaking, go on", keywordIntent("x"), { ...dctx, brain: drive });
+  check(d.trace.action === "filled" && d.state.slots.right_party === "yes" && d.state.step === "dob" && !!d.trace.llm?.model, "drive: LLM pulls the answer from free speech, engine keeps the flow");
+  const w = await callerTurn(debt, d.state, "what's the weather like", keywordIntent("x"), { ...dctx, brain: drive });
+  check(w.trace.action === "llm" && w.state.step === "dob" && /account/.test(displayText(w.parts)), "drive: off-topic handled by the LLM, flow position unchanged");
+  const stop = await callerTurn(debt, d.state, "stop calling me", keywordIntent("stop calling me"), { ...dctx, brain: drive });
+  check(stop.outcome === "DNC", "drive: 'stop calling' still handled by the engine, not the model");
+  d = await callerTurn(debt, d.state, "1984-07-02", keywordIntent("x"), { ...dctx, brain: drive });
+  check(/attempt to collect a debt/.test(displayText(d.parts)), "drive: compliance disclosure is spoken verbatim by the engine");
+  d = await callerTurn(debt, d.state, "no", keywordIntent("no"), { ...dctx, brain: drive });
+  check(/two hundred fifty dollars|three hundred dollars, is that right|300/.test(displayText(d.parts)) || d.state.step === "promise_date", "drive: an amount given early is used when the flow gets there");
+  d = await callerTurn(debt, startCall(debt, dctx).state, "I lost everything, I just can't deal with this", keywordIntent("x"), { ...dctx, brain: drive });
+  check(d.done && d.outcome === "HARDSHIP" && d.transferTo === "hardship", "drive: model can hand off to a known team");
+
+  // "I could do three hundred" then "Yes." must not become "yes, I'll pay in full"
+  {
+    let f = startCall(debt, dctx);
+    f = await callerTurn(debt, f.state, "yes", keywordIntent("yes"), dctx);
+    f = await callerTurn(debt, f.state, "1984-07-02", keywordIntent("x"), dctx);
+    const floor = {
+      drive: async (said: string) =>
+        /struggling/.test(said)
+          ? { say: "I understand. Would a smaller payment this month be easier?", action: "continue" as const, slots: {}, meta }
+          : { say: "Okay.", action: "continue" as const, slots: { pay_full: "no" }, meta },
+    };
+    f = await callerTurn(debt, f.state, "Honestly I'm struggling this month", keywordIntent("x"), { ...dctx, brain: floor });
+    const g = await callerTurn(debt, f.state, "Yes.", keywordIntent("yes"), { ...dctx, brain: floor });
+    check(g.outcome !== "PAY-NOW" && g.state.slots.pay_full === "no" && /what amount/i.test(displayText(g.parts)), "drive: after the model's own question, 'yes' is interpreted by the model, not taken as 'pay in full'");
+  }
+
+  const st = startCall(debt, dctx).state;
+  check(guard("Your balance is 980 dollars.", debt, debtor.customer, st, "how much") !== null, "guard: blocks an invented figure");
+  check(guard("Your balance is 1250 dollars.", debt, debtor.customer, st, "how much") === null, "guard: allows a figure from the customer record");
+  check(guard("Don't worry, I'm a real person.", debt, debtor.customer, st, "are you real") !== null, "guard: blocks claiming to be human");
+  check(guard("Okay, a payment of 300 dollars.", debt, debtor.customer, st, "I could do three hundred") === null, "guard: allows a figure the caller said in words");
+  check(guard("Can you read me your card number?", debt, debtor.customer, st, "") !== null, "guard: blocks asking for card numbers");
+  check(spoken("**Sure!** Here's what we offer:\n- parking 🚗\n- lifts") === "Sure! Here's what we offer: parking lifts", "spoken: strips markdown, lists and emoji");
+  check(JSON.stringify(parseJsonObject('Sure:\n```json\n{"say": "hi {there}", "n": 1}\n```')) === '{"say":"hi {there}","n":1}', "parse: JSON inside prose and code fences");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nALL PLAYBOOK CONVERSATIONS PASSED");

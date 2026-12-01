@@ -139,6 +139,13 @@ export const playbookSessions = pgTable("playbook_sessions", {
   transferTo: text("transfer_to"),
   startedAt: timestamp("started_at").defaultNow().notNull(),
   endedAt: timestamp("ended_at"),
+  /* Call management (src/lib/calls/lifecycle.ts): connecting -> active <-> on_hold -> transferring | ended */
+  status: text("status").notNull().default("active"),
+  channel: text("channel").notNull().default("api"), // api | web | phone (media gateway)
+  connectionId: text("connection_id"), // the gateway connection carrying the audio, if any
+  lastActivityAt: timestamp("last_activity_at").defaultNow().notNull(),
+  endedReason: text("ended_reason"),
+  events: jsonb("events").$type<Array<Record<string, unknown>>>().notNull().default([]),
 });
 
 export type Flow = typeof flows.$inferSelect;

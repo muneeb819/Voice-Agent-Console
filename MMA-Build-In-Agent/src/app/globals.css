@@ -15,10 +15,18 @@
   /* toll ticket */
   --color-paper: #e9e0ce;
   --color-paperink: #241f1a;
+  /* extra roles (see src/lib/themes.ts; values for each theme are generated there) */
+  --color-well: #0f0d0b;
+  --color-void: #050504;
+  --color-hair-strong: #4a4239;
+  --color-stub: #2a251f;
+  --color-faint: #7d746b;
+  --color-stamp-ok: #2f6e64;
+  --color-stamp-bad: #a8331f;
 
-  --font-display: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-display: "Archivo Variable", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-voice: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-voice: "Newsreader Variable", Georgia, "Times New Roman", serif;
 }
 
 @layer base {
@@ -34,13 +42,20 @@
   }
   ::selection {
     background: var(--color-amber);
-    color: #141210;
+    color: var(--color-bake);
+  }
+  body,
+  body * {
+    transition:
+      background-color 0.35s ease,
+      border-color 0.35s ease,
+      color 0.25s ease;
   }
 }
 
 @layer utilities {
   .engraved {
-    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.75);
+    text-shadow: var(--engrave, 0 1px 0 rgba(0, 0, 0, 0.75));
   }
   .tabular {
     font-variant-numeric: tabular-nums;
@@ -162,14 +177,14 @@
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3a332b transparent;
+  scrollbar-color: var(--color-hair) transparent;
 }
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 *::-webkit-scrollbar-thumb {
-  background: #3a332b;
+  background: var(--color-hair);
   border-radius: 0;
 }
 *::-webkit-scrollbar-track {

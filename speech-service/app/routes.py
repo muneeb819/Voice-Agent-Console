@@ -96,6 +96,11 @@ async def root_status(request: Request):
     stock = r.tts.voices() if r.ready else []
     payload = {
         "service": "speech-service",
+        "platform": "MMA Digital Labs speech engines",
+        "components": {
+            "stt": {"name": "MMA Speech Recognition Engine", "model": r.stt.name, "ownership": "in-house"},
+            "tts": {"name": "MMA Voice Synthesis Engine", "model": r.tts.name, "ownership": "in-house"},
+        },
         "status": "ready" if is_ready else "starting",
         "stt": r.stt.name,
         "tts": r.tts.name,

@@ -175,6 +175,44 @@ class Runtime:
     async def tts_chunks(
         self, text: str, voice: str, speed: float, owner: str, style: dict | None = None, ssml: bool | None = None
     ):
+        """Async iterator of (float32 chunk, sample_rate), synthesized AHEAD of the consumer.
+
+        Without read-ahead, sentence N+1 only starts once sentence N has been handed over, so a short
+        sentence followed by a long one leaves the line silent while the long one is made (measured:
+        1.3-1.4 s gaps mid-turn on 2 CPU cores). A producer task keeps synthesizing into a buffer while
+        audio is being played; cancelling the consumer (barge-in, hang-up) cancels the producer."""
+        agen = self._tts_chunks(text, voice, speed, owner, style, ssml)
+        q: asyncio.Queue = asyncio.Queue(maxsize=256)
+        end = object()
+
+        async def pump() -> None:
+            try:
+                async for item in agen:
+                    await q.put(item)
+                await q.put(end)
+            except BaseException as exc:  # noqa: BLE001 - forwarded to the consumer
+                await q.put(exc)
+
+        task = asyncio.create_task(pump())
+        try:
+            while True:
+                item = await q.get()
+                if item is end:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
+        finally:
+            task.cancel()
+            try:
+                await task
+            except BaseException:  # noqa: BLE001
+                pass
+            await agen.aclose()
+
+    async def _tts_chunks(
+        self, text: str, voice: str, speed: float, owner: str, style: dict | None = None, ssml: bool | None = None
+    ):
         """Async iterator of (float32 chunk, sample_rate). Handles stock Kokoro voices and clone:<id> voices.
 
         SSML (app/ssml.py) is used when ssml=True, or auto-detected when the text starts with <speak>:

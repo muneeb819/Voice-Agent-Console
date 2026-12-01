@@ -6,7 +6,10 @@ import { displayText } from "@/lib/conversation/compose";
 import { redactSensitive, BOUNDARY_LINE } from "@/lib/conversation/redact";
 import { classifyIntent, keywordIntent, type IntentResult } from "@/lib/intent";
 import { synthesizeTurn, transcribe, type TtsResult } from "@/lib/speech";
-import { callerTurn, startCall, type Customer, type TurnResult } from "./engine";
+import { answerSideQuestion, driveTurn } from "@/lib/llm/brain";
+import { getProfile } from "@/lib/llm/provider";
+import { activeCount, event, limits, recordBargeIn, sweep } from "@/lib/calls/lifecycle";
+import { callerTurn, startCall, type Brain, type Customer, type TurnResult } from "./engine";
 import { getPlaybook } from "./store";
 import type { Playbook, SessionState, Turn } from "./types";
 
@@ -33,9 +36,13 @@ async function speak(pb: Playbook, r: TurnResult, voice?: string): Promise<Spoke
 
 const now = () => new Date().toISOString();
 
-export async function startSession(playbookId: string, customer: Customer, opts: { voice?: string } = {}) {
+export class Busy extends Error {}
+
+export async function startSession(playbookId: string, customer: Customer, opts: { voice?: string; channel?: string; connectionId?: string } = {}) {
   const pb = await getPlaybook(playbookId);
   if (!pb) return null;
+  await sweep();
+  if ((await activeCount()) >= limits().maxActive) throw new Busy(`all ${limits().maxActive} lines are busy`);
   const r = startCall(pb, { customer });
   const spoken = await speak(pb, r, opts.voice);
   const transcript: Turn[] = [{ role: "agent", text: spoken.text, at: now(), meta: { action: "start", step: r.state.step, latencyMs: spoken.tts.latencyMs } }];
@@ -50,26 +57,39 @@ export async function startSession(playbookId: string, customer: Customer, opts:
       outcome: r.done ? r.outcome : null,
       transferTo: r.transferTo ?? null,
       endedAt: r.done ? new Date() : null,
+      status: r.done ? (r.transferTo ? "transferring" : "ended") : "active",
+      channel: opts.channel ?? "api",
+      connectionId: opts.connectionId ?? null,
+      endedReason: r.done ? "completed" : null,
+      events: [event("started", { channel: opts.channel ?? "api", playbook: pb.id, version: pb.version })],
     })
     .returning();
-  return { session: row.id, playbook: { id: pb.id, name: pb.name, version: pb.version, agent: pb.persona.agent }, prompt: spoken, state: r.state, done: r.done };
+  return { session: row.id, playbook: { id: pb.id, name: pb.name, version: pb.version, agent: pb.persona.agent, language: pb.persona.language ?? "en" }, prompt: spoken, state: r.state, done: r.done };
 }
 
 export interface TurnInput {
   utterance?: string;
   audioBase64?: string;
   mime?: string;
+  /** The caller cut the agent's last turn off (barge-in): how much of it played. */
+  interrupted?: { playedMs?: number; totalMs?: number };
 }
 
 export async function sessionTurn(sessionId: number, input: TurnInput) {
   const [row] = await db.select().from(playbookSessions).where(eq(playbookSessions.id, sessionId)).limit(1);
   if (!row) return { status: 404 as const, body: { error: "session not found" } };
-  if (row.endedAt) return { status: 409 as const, body: { error: `session ended (${row.outcome})` } };
+  if (row.endedAt || row.status === "ended") return { status: 409 as const, body: { error: `session ended (${row.outcome})` } };
+  if (row.status === "on_hold") return { status: 409 as const, body: { error: "call is on hold" } };
+  if (row.status === "transferring") return { status: 409 as const, body: { error: `call is being transferred to ${row.transferTo}` } };
   const pb = await getPlaybook(row.playbookId);
   if (!pb) return { status: 410 as const, body: { error: "playbook was deleted" } };
   const customer = row.customer as Customer;
   const voice = typeof customer.__voice === "string" ? (customer.__voice as string) : undefined;
   const state = row.state as unknown as SessionState;
+  if (input.interrupted) {
+    state.interrupted = true;
+    await recordBargeIn(sessionId, { ...input.interrupted, source: row.channel });
+  }
 
   // 1. hear (in the playbook's language)
   let said = input.utterance ?? "";
@@ -96,7 +116,7 @@ export async function sessionTurn(sessionId: number, input: TurnInput) {
 
   // 3. what do they want + what does the playbook say
   const intent: IntentResult = said.trim() ? await classifyIntent(said.replace(/\[[^\]]+ removed\]/g, "").trim() || said) : keywordIntent("");
-  const r = await callerTurn(pb, state, said, intent, { customer });
+  const r = await callerTurn(pb, state, said, intent, { customer, brain: brainFor(pb, customer) });
   if (red.removed.length) r.parts.unshift({ role: "boundary", text: BOUNDARY_LINE });
 
   // 4. speak
@@ -111,7 +131,10 @@ export async function sessionTurn(sessionId: number, input: TurnInput) {
       transcript: transcript as unknown as Array<Record<string, unknown>>,
       outcome: r.done ? r.outcome : null,
       transferTo: r.transferTo ?? null,
-      endedAt: r.done ? new Date() : null,
+      endedAt: r.done && !r.transferTo ? new Date() : null,
+      status: r.done ? (r.transferTo ? "transferring" : "ended") : "active",
+      endedReason: r.done && !r.transferTo ? "completed" : null,
+      lastActivityAt: new Date(),
     })
     .where(eq(playbookSessions.id, sessionId));
 
@@ -134,4 +157,14 @@ export async function sessionTurn(sessionId: number, input: TurnInput) {
 export async function getSession(sessionId: number) {
   const [row] = await db.select().from(playbookSessions).where(eq(playbookSessions.id, sessionId)).limit(1);
   return row ?? null;
+}
+
+/** LLM hooks for this playbook, or none (llm off / no provider configured: the playbook runs on its data). */
+function brainFor(pb: Playbook, customer: Customer): Brain | undefined {
+  if (!pb.llm || pb.llm.mode === "off" || !getProfile(pb.llm.profile)) return undefined;
+  const clean = Object.fromEntries(Object.entries(customer).filter(([k]) => !k.startsWith("__")));
+  return {
+    side: (said, st, ranked, q) => answerSideQuestion(pb, st, said, clean, ranked, q),
+    drive: pb.llm.mode === "drive" ? (said, st, ranked) => driveTurn(pb, st, said, clean, ranked) : undefined,
+  };
 }

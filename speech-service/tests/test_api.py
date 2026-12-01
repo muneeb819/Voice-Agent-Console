@@ -421,3 +421,16 @@ def test_clone_language_cache_and_prerender(client, tmp_path):
     assert client.post(f"/v1/voices/clone:{'b' * 32}/prerender", json={"texts": ["x"]}, headers=H).status_code == 404
     assert client.delete(f"/v1/voices/{voice[6:]}", headers=H).status_code == 204
     assert not (tmp_path / "voices" / voice[6:]).exists()
+
+
+def test_kokoro_phrase_split():
+    from app.engines.tts_kokoro import phrases
+
+    assert phrases("Thanks. Shall I go ahead?") == ["Thanks.", "Shall I go ahead?"]
+    long = "So that's one black bag for one hundred and forty nine dollars, with free delivery."
+    out = phrases(long)
+    assert " ".join(out) == long
+    assert not any(p.endswith("hundred") for p in out), out  # never split inside a number
+    assert phrases("Supercalifragilistic expialidocious words without any natural break in them at all ever.") == [
+        "Supercalifragilistic expialidocious words without any natural break in them at all ever."
+    ]

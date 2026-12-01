@@ -513,3 +513,20 @@ def test_embeddings_endpoint(svc):
     assert len(d) == 3 and abs(sum(x * x for x in d[0]["embedding"]) - 1) < 1e-3
     assert client.post("/v1/embeddings", json={"input": []}, headers=h).status_code == 400
     assert "embeddings" in client.get("/").json()["features"]
+
+
+def test_live_stt_speech_start_event(svc):
+    """speech_events: true announces speech before the transcript (barge-in signal for gateways)."""
+    _, h = new_key(svc)
+    pcm = np.concatenate([np.zeros(4000, "<i2"), tone_pcm(1.0), np.zeros(16000, "<i2")])
+    with svc.websocket_connect("/v1/stream/stt", headers=h) as ws:
+        ws.send_json({"sample_rate": 16000, "partials": False, "speech_events": True})
+        assert ws.receive_json()["type"] == "ready"
+        for chunk in np.split(pcm, 12):
+            ws.send_bytes(chunk.tobytes())
+        events = [ws.receive_json()["type"] for _ in range(2)]
+        ws.send_json({"type": "close"})
+    assert events == ["speech_start", "final"]
+    with svc.websocket_connect("/v1/stream/stt", headers=h) as ws:
+        ws.send_json({"speech_events": "yes"})
+        assert ws.receive_json()["type"] == "error"

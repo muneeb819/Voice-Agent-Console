@@ -85,4 +85,20 @@ const SIL = 0.002, VOICE = 0.08, ECHO = 0.03;
   assert.ok(!r.events.some((e) => e.type === "speech-start"), "steady noise is not speech");
   console.log("ok steady room noise ignored");
 }
+// 7. neural VAD: a loud non-speech sound (door, typing) over the agent is not a barge-in
+{
+  const feedWith = (tt: TurnTaker, ms: number, rms: number, prob: number, t0: number) => {
+    const ev: string[] = [];
+    let t = t0;
+    for (let i = 0; i < ms; i += F) { t += F; for (const e of tt.feed(rms, t, prob)) ev.push(e.type); }
+    return { ev, t };
+  };
+  const tt = new TurnTaker(); tt.listen("confirm", 0); tt.setAgentSpeaking(true, 0);
+  let r = feedWith(tt, 1000, ECHO, 0.05, 0);
+  r = feedWith(tt, 400, 0.2, 0.08, r.t); // loud thump, VAD says "not speech"
+  assert.ok(!r.ev.includes("barge-in"), "loud non-speech is not a barge-in when the VAD disagrees");
+  const r2 = feedWith(tt, 400, 0.2, 0.97, r.t); // the caller actually talks
+  assert.ok(r2.ev.includes("barge-in"), "real speech still barges in");
+  console.log("ok neural VAD: loud noise ignored, real speech barges in");
+}
 console.log("ALL TURN-TAKING TESTS PASSED");

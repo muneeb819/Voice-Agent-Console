@@ -73,7 +73,7 @@ export default function PatchPanel({
                 key={d.id}
                 className="flex items-center gap-2.5 border-b border-hair/70 px-3 py-3"
                 style={{
-                  background: isTarget ? "rgba(87,167,155,.09)" : undefined,
+                  background: isTarget ? "color-mix(in srgb, var(--color-verd) 9%, transparent)" : undefined,
                 }}
               >
                 {/* patch cord: bus line → jack */}
@@ -84,11 +84,11 @@ export default function PatchPanel({
                   className="shrink-0"
                   aria-hidden="true"
                 >
-                  <path d="M5 0 L5 44" stroke="#2f2a24" strokeWidth="2" />
+                  <path d="M5 0 L5 44" stroke="var(--color-stub)" strokeWidth="2" />
                   <motion.path
                     d="M5 6 C 5 26, 26 20, 26 34"
                     fill="none"
-                    stroke={isTarget ? "#57a79b" : isArmed ? "#f0a93b" : "#3a332b"}
+                    stroke={isTarget ? "var(--color-verd)" : isArmed ? "var(--color-amber)" : "var(--color-hair)"}
                     strokeWidth="2.6"
                     strokeLinecap="round"
                     initial={false}
@@ -103,7 +103,7 @@ export default function PatchPanel({
                     cx="5"
                     cy="6"
                     r="2.4"
-                    fill={cordOn ? (isTarget ? "#57a79b" : "#f0a93b") : "#3a332b"}
+                    fill={cordOn ? (isTarget ? "var(--color-verd)" : "var(--color-amber)") : "var(--color-hair)"}
                   />
                 </svg>
 
@@ -111,7 +111,7 @@ export default function PatchPanel({
                   <div className="flex items-baseline gap-2">
                     <p
                       className="truncate text-[13px] font-semibold tracking-tight"
-                      style={{ color: d.enabled ? "#ede4d6" : "#6f675e" }}
+                      style={{ color: d.enabled ? "var(--color-ink)" : "var(--color-faint)" }}
                     >
                       {d.name}
                     </p>
@@ -151,7 +151,7 @@ export default function PatchPanel({
           {dispositions.map((d) => {
             const isCurrent = call?.dispositionCode === d.code;
             const transfer = d.kind === "transfer";
-            const tone = transfer ? "#57a79b" : "#d6472f";
+            const tone = transfer ? "var(--color-verd)" : "var(--color-lampred)";
             return (
               <li key={d.code} className="py-1.5">
                 <button
@@ -164,7 +164,7 @@ export default function PatchPanel({
                   <span
                     className="mt-[3px] h-2 w-2 shrink-0 rounded-full transition-all"
                     style={{
-                      background: isCurrent ? tone : "#2a251f",
+                      background: isCurrent ? tone : "var(--color-stub)",
                       boxShadow: isCurrent ? `0 0 8px ${tone}` : "inset 0 1px 2px #000",
                     }}
                   />
@@ -172,13 +172,13 @@ export default function PatchPanel({
                     <span className="flex items-baseline gap-2">
                       <span
                         className="font-mono text-[11px] font-medium"
-                        style={{ color: isCurrent ? tone : "#9a9086" }}
+                        style={{ color: isCurrent ? tone : "var(--color-muted)" }}
                       >
                         {d.code}
                       </span>
                       <span
                         className="truncate text-[11px] uppercase tracking-[0.08em]"
-                        style={{ color: isCurrent ? "#ede4d6" : "#7d746b" }}
+                        style={{ color: isCurrent ? "var(--color-ink)" : "var(--color-faint)" }}
                       >
                         {d.label}
                       </span>

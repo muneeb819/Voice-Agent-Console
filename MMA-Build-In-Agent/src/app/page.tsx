@@ -88,7 +88,9 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    refreshBoard();
+    // load the board after the first paint (no synchronous setState inside the effect)
+    const t = setTimeout(() => void refreshBoard(), 0);
+    return () => clearTimeout(t);
   }, [refreshBoard]);
 
   /* ---- speech playback ------------------------------------------- */

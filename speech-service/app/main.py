@@ -46,7 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await rt.shutdown()
 
     app = FastAPI(
-        title="Self-hosted Speech Service",
+        title="MMA Speech Engines (Speech Recognition + Voice Synthesis)",
         version=__version__,
         lifespan=lifespan,
         docs_url="/docs" if s.auth_disabled else None,

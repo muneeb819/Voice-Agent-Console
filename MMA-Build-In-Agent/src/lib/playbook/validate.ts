@@ -74,6 +74,12 @@ export function validatePlaybook(input: unknown): Check {
     if (o.then && typeof o.then === "object") ref(`objection ${o.id}`, o.then.goto);
     if ((o.max ?? 1) > 2) warnings.push(`objection ${o.id}: answering the same objection more than twice is pressure; respect the no`);
   }
+  if (pb.llm !== undefined) {
+    if (!pb.llm || !["off", "fallback", "drive"].includes(pb.llm.mode)) errors.push('llm.mode must be "off", "fallback" or "drive"');
+    else if (pb.llm.mode === "drive" && !pb.llm.instructions?.trim()) warnings.push("llm.mode is drive but llm.instructions is empty: tell the model its role and rules");
+    if (pb.llm?.instructions && pb.llm.instructions.length > 6000) warnings.push("llm.instructions is very long; long prompts make every turn slower");
+    if (pb.llm?.temperature !== undefined && (pb.llm.temperature < 0 || pb.llm.temperature > 1.2)) warnings.push("llm.temperature outside 0-1.2");
+  }
   if (pb.matchThreshold !== undefined && (pb.matchThreshold < 0.4 || pb.matchThreshold > 0.9)) warnings.push("matchThreshold outside 0.4-0.9 is likely too loose or too strict");
 
   // every step reachable from start

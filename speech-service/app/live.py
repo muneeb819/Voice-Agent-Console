@@ -31,6 +31,9 @@ def build_stt_config(settings, overrides: dict | None, default_rate: int | None 
         "encoding": "pcm",  # pcm (s16le) | ulaw (G.711 mu-law)
         "endpoint_ms": settings.live_endpoint_ms,
         "partials": True,
+        # Emit {"type": "speech_start"} the moment the VAD hears the caller start talking. A media
+        # gateway uses it for barge-in: stop the agent's audio before any transcript exists.
+        "speech_events": False,
         "prompt": None,
     }
     if overrides is not None:
@@ -41,6 +44,8 @@ def build_stt_config(settings, overrides: dict | None, default_rate: int | None 
         raise ValueError("language must be a short string")
     if cfg["prompt"] is not None and (not isinstance(cfg["prompt"], str) or len(cfg["prompt"]) > 2000):
         raise ValueError("prompt must be at most 2000 characters")
+    if not isinstance(cfg["speech_events"], bool):
+        raise ValueError("speech_events must be true or false")
     if not isinstance(cfg["partials"], bool):
         raise ValueError("partials must be boolean")
     encoding = str(cfg["encoding"]).lower()
