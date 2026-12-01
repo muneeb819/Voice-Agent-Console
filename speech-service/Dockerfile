@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-FROM python:3.11-slim AS base
+# On AWS, pass --build-arg PYTHON_IMAGE=public.ecr.aws/docker/library/python:3.11-slim (no Docker Hub rate limits).
+ARG PYTHON_IMAGE=python:3.11-slim
+FROM ${PYTHON_IMAGE} AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/models
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg libsndfile1 espeak-ng curl ca-certificates git \
@@ -38,7 +40,8 @@ FROM base AS clone
 ARG CHATTERBOX_SPEC="chatterbox-tts"
 ARG CLONE_TORCH_INDEX=https://download.pytorch.org/whl/cu124
 RUN pip install --no-cache-dir --index-url ${CLONE_TORCH_INDEX} torch==2.6.0 torchaudio==2.6.0 \
-    && pip install --no-cache-dir "setuptools<81" fastapi==0.162.0 starlette==1.10.0 "uvicorn[standard]==0.34.0" numpy soundfile "${CHATTERBOX_SPEC}"
+    && pip install --no-cache-dir "setuptools<81" wheel cython numpy \
+    && pip install --no-cache-dir --no-build-isolation fastapi==0.162.0 starlette==1.10.0 "uvicorn[standard]==0.34.0" soundfile "${CHATTERBOX_SPEC}"
 COPY clone_service ./clone_service
 RUN mkdir -p /data /models && chown -R speech:speech /data /models /srv
 USER speech

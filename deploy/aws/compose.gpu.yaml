@@ -1,0 +1,12 @@
+# Added by install.sh on hosts with an NVIDIA GPU (e.g. g5.xlarge): speech and cloning run on the GPU.
+services:
+  speech:
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+  clone:
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
