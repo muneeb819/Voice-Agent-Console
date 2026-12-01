@@ -9,7 +9,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 /* ------------------------------------------------------------------ *
- * PATCHBAY — inbound AI verification switchboard
+ * MMA-Build-In-Agent (formerly PATCHBAY) — inbound AI verification switchboard
  * ------------------------------------------------------------------ */
 
 export const flows = pgTable("flows", {
@@ -108,6 +108,13 @@ export const callEvents = pgTable("call_events", {
   kind: text("kind").notNull(), // ring | answer | tts | stt | eval | transfer | hangup | note
   text: text("text").notNull(),
   meta: jsonb("meta").$type<Record<string, unknown>>(),
+});
+
+/* Console settings that people edit from the UI (key -> value), e.g. the agent's display name. */
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
 /* Playbooks: one bot job each (debt recovery, booking, sales, ...), see src/lib/playbook/types.ts. */

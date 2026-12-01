@@ -123,7 +123,7 @@ or  200 { "results": [{ "alternatives": [{ "transcript": "…" }] }] }`;
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
               <p className="font-mono text-[12px] leading-relaxed text-muted">
-                PATCHBAY does not ship a voice. Every prompt is synthesised and every spoken answer
+                The agent does not ship a voice. Every prompt is synthesised and every spoken answer
                 transcribed server-side by{" "}
                 <span className="text-ink">
                   {service ? `your Speech Service at ${speech.serviceHost}` : "your speech services"}

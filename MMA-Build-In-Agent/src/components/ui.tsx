@@ -113,7 +113,7 @@ export function Jack({
 
 export function Logo({ size = 30 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 34 34" width={size} height={size} aria-label="Patchbay">
+    <svg viewBox="0 0 34 34" width={size} height={size} aria-label="MMA-Build-In-Agent">
       <rect x="0.5" y="0.5" width="33" height="33" fill="#0f0d0b" stroke="#3a332b" />
       <circle cx="13" cy="15" r="8.6" fill="#141210" stroke="#f0a93b" strokeWidth="1.8" />
       <circle cx="13" cy="15" r="3.6" fill="#f0a93b" />

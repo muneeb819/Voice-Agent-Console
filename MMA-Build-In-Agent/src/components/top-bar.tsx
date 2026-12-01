@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Settings2, PhoneIncoming } from "lucide-react";
 import type { Phase, SpeechStatus } from "@/lib/types";
 import { Lamp, Logo, Screw } from "./ui";
+import AgentName from "./agent-name";
 
 export default function TopBar({
   speech,
@@ -37,12 +38,7 @@ export default function TopBar({
         <div className="flex items-center gap-2.5">
           <Logo size={30} />
           <div className="leading-none">
-            <p
-              className="text-[15px] font-extrabold tracking-[0.24em] engraved"
-              style={{ letterSpacing: "0.26em" }}
-            >
-              PATCHBAY
-            </p>
+            <AgentName />
             <p className="label mt-1">Inbound verification switchboard</p>
           </div>
         </div>

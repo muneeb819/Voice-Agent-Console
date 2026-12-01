@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { callEvents, calls, flows, members, questions } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { synthesize } from "@/lib/speech";
+import { getAgentName } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export const dynamic = "force-dynamic";
  * call up on the verification ladder.
  */
 export async function POST(req: Request) {
+  const agentName = await getAgentName();
   await ensureSeeded();
 
   const secret = process.env.PATCHBAY_WEBHOOK_SECRET;
@@ -97,7 +99,7 @@ export async function POST(req: Request) {
       callId: call.id,
       role: "system",
       kind: "answer",
-      text: `Answered by PATCHBAY-01 · ${flow.lineName} · verification ladder engaged`,
+      text: `Answered by ${agentName} · ${flow.lineName} · verification ladder engaged`,
     },
     {
       callId: call.id,

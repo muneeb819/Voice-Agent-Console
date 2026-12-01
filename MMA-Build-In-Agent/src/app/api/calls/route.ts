@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { callEvents, calls, destinations, flows, members, questions } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { synthesize, synthesizeTurn } from "@/lib/speech";
+import { getAgentName } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export async function GET() {
 
 /** Answer the line: create a call, screen-pop the dossier, speak the opening prompt. */
 export async function POST(req: Request) {
+  const agentName = await getAgentName();
   await ensureSeeded();
   const body = (await req.json().catch(() => ({}))) as {
     from?: string;
@@ -57,7 +59,7 @@ export async function POST(req: Request) {
       attempts: 0,
       otp: otp(),
       verdict: "pending",
-      meta: { trunk: "meridian-pstn-01", agent: "PATCHBAY-01" },
+      meta: { trunk: "meridian-pstn-01", agent: agentName },
     })
     .returning();
 
@@ -85,7 +87,7 @@ export async function POST(req: Request) {
       callId: call.id,
       role: "system",
       kind: "answer",
-      text: `Answered by PATCHBAY-01 · ${flow.lineName} · verification ladder engaged`,
+      text: `Answered by ${agentName} · ${flow.lineName} · verification ladder engaged`,
     },
     {
       callId: call.id,

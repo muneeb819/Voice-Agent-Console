@@ -1,4 +1,4 @@
-# Connecting PATCHBAY to the Self-hosted Speech Service
+# Connecting MMA-Build-In-Agent to the Self-hosted Speech Service
 
 The verification agent now uses your Speech Service for both directions:
 

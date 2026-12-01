@@ -1,12 +1,16 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { getAgentName } from "@/lib/settings";
 
-export const metadata: Metadata = {
-  title: "PATCHBAY — Inbound Verification Switchboard",
-  description:
-    "Autonomous inbound voice agent: answer the line, run the identity-verification ladder over your own TTS/STT, patch verified callers through to a destination group or dispose the call with a dedicated disposition.",
-};
+export const dynamic = "force-dynamic";
+
+const DESCRIPTION =
+  "Autonomous inbound voice agent: answer the line, run the identity-verification ladder over your own TTS/STT, patch verified callers through to a destination group or dispose the call with a dedicated disposition.";
+
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: `${await getAgentName()} — Inbound Verification Switchboard`, description: DESCRIPTION };
+}
 
 export const viewport: Viewport = {
   themeColor: "#141210",

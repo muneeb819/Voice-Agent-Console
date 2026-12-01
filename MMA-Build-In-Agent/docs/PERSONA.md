@@ -1,4 +1,4 @@
-# Persona sheet: Riley (PATCHBAY verification line)
+# Persona sheet: Riley (MMA-Build-In-Agent verification line)
 
 Source of truth in code: `src/lib/persona.ts` (`PERSONA`, `LINES`, `FLOW_SCRIPT`, `QUESTION_SCRIPT`).
 
