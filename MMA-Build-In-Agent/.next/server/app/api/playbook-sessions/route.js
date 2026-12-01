@@ -1,0 +1,10 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/playbook-sessions/route.js")
+R.c("server/chunks/[externals]__0ccopzste8dav._.js")
+R.c("server/chunks/MMA-Build-In-Agent_src_db_schema_ts_1-8h9lfp6if-_._.js")
+R.c("server/chunks/MMA-Build-In-Agent_src_lib_calls_lifecycle_ts_1mrczwwzr103u._.js")
+R.c("server/chunks/MMA-Build-In-Agent_0g_ouq10mqcy1._.js")
+R.c("server/chunks/[root-of-the-server]__0_8rj64wig619._.js")
+R.c("server/chunks/MMA-Build-In-Agent_1kcxnfxv776md._.js")
+R.c("server/chunks/1nac__next-internal_server_app_api_playbook-sessions_route_actions_0mjw3xka3nuo1.js")
+R.m(79604)
+module.exports=R.m(79604).exports
