@@ -79,10 +79,15 @@ const FRAME_BYTES = 160; // 20 ms at 8 kHz mu-law
 
 /* ---------------------------------------------------------------- console + speech clients */
 
+/* The console checks this header (see src/proxy.ts) so the gateway can call it while browsers need the password. */
+function consoleAuthHeaders() {
+  return CONFIG.token ? { "x-gateway-token": CONFIG.token } : {};
+}
+
 async function consoleApi(method, path, body) {
   const res = await fetch(`${CONFIG.consoleUrl}${path}`, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...consoleAuthHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(60_000),
   });
@@ -181,7 +186,7 @@ class CallBridge {
     this.playAbort = abort;
     this.startPacer();
     try {
-      const res = await fetch(`${CONFIG.consoleUrl}${url}${url.includes("?") ? "&" : "?"}format=ulaw`, { signal: abort.signal });
+      const res = await fetch(`${CONFIG.consoleUrl}${url}${url.includes("?") ? "&" : "?"}format=ulaw`, { signal: abort.signal, headers: consoleAuthHeaders() });
       if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
       let carry = Buffer.alloc(0);
       for await (const chunk of res.body) {
