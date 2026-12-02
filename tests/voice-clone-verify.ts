@@ -7,10 +7,10 @@ import assert from 'node:assert/strict';
 process.env.ELEVENLABS_API_KEY = 'test-eleven-key';
 process.env.SPEECH_SERVICE_URL = 'http://speech.local:8000';
 import {
-  CloneError, elevenCreateClone, elevenLabsLiveProvider, elevenListClones, elevenListLibrary, elevenSetExpressiveness, selfHostedCreateClone, validateCloneRequest,
+  CloneError, elevenCreateClone, elevenListClones, elevenListLibrary, elevenSetExpressiveness, selfHostedCreateClone, validateCloneRequest,
 } from '../src/voice-clone';
 import { createDefaultState, normalizeState } from '../src/defaults';
-import { buildDeepgramSettings, validateAgent } from '../src/settings-builder';
+import { buildAgentSettings, validateAgent } from '../src/settings-builder';
 
 const sample = Buffer.alloc(64000, 1);
 const good = { name: 'Jessica Warm', speakerName: 'Jessica Lane', consentConfirmed: true, consentStatement: 'Signed consent form on 21 Nov 2026', sample, filename: 'a.wav', mimeType: 'audio/wav' };
@@ -59,24 +59,18 @@ async function main() {
   await assert.rejects(elevenSetExpressiveness('CloneAbc12345', 'robotic', editFetch), /Warm, Balanced or Steady/);
   console.log('✓ ElevenLabs: ready-made voices listed; Warm & expressive preset written onto the voice (stability 0.32, style 0.45)');
 
-  // Live calls: Deepgram speaks through ElevenLabs with the cloned voice
+  // Live calls never speak through ElevenLabs: any such provider is dropped and the speech service speaks.
   const state: any = normalizeState(createDefaultState());
-  state.providers.push(elevenLabsLiveProvider('CloneAbc12345', 'Jessica Warm'));
+  state.providers.push({ id: 'p_elevenlabs_clone', kind: 'tts', name: 'ElevenLabs', type: 'eleven_labs', models: 'eleven_flash_v2_5', endpoint: 'wss://api.elevenlabs.io/v1/text-to-speech/CloneAbc12345/multi-stream-input', headers: '{"xi-api-key":"{{ELEVENLABS_API_KEY}}"}', extra: '{}' });
   state.services.tts = { providerId: 'p_elevenlabs_clone', model: 'eleven_flash_v2_5' };
   const n: any = normalizeState(state);
+  assert.ok(!n.providers.some((p: any) => p.type === 'eleven_labs'), 'an ElevenLabs voice provider is dropped');
+  assert.equal(n.services.tts.providerId, 't_local', 'the speech service speaks instead');
   const agent = n.agents[0];
   const campaign = n.campaigns.find((c: any) => c.agentId === agent.id);
-  const speak = buildDeepgramSettings(n, agent, campaign).agent.speak;
-  assert.deepEqual(speak.provider, { type: 'eleven_labs', model_id: 'eleven_flash_v2_5' });
-  assert.equal(speak.endpoint.url, 'wss://api.elevenlabs.io/v1/text-to-speech/CloneAbc12345/multi-stream-input');
-  assert.deepEqual(speak.endpoint.headers, { 'xi-api-key': '{{ELEVENLABS_API_KEY}}' }, 'key comes from stored secrets, never saved in settings');
-  assert.ok(validateAgent(n, agent).filter((v) => /TTS/.test(v.message)).every((v) => v.level === 'ok'));
-  // Anything else stays filtered out
-  const tampered: any = normalizeState({ ...state, providers: [...state.providers.filter((p: any) => p.id !== 'p_elevenlabs_clone'), { ...elevenLabsLiveProvider('CloneAbc12345', 'x'), endpoint: 'wss://evil.example/steal' }] });
-  assert.ok(!tampered.providers.some((p: any) => p.type === 'eleven_labs'), 'a non-ElevenLabs endpoint is dropped');
-  const rawKey: any = normalizeState({ ...state, providers: [...state.providers.filter((p: any) => p.id !== 'p_elevenlabs_clone'), { ...elevenLabsLiveProvider('CloneAbc12345', 'x'), headers: '{"xi-api-key":"sk-plaintext"}' }] });
-  assert.ok(!rawKey.providers.some((p: any) => p.type === 'eleven_labs'), 'a pasted plaintext key is not accepted');
-  console.log('✓ Live calls: Deepgram speaks with the ElevenLabs clone (key from stored secret); tampered endpoints or plaintext keys are dropped');
+  assert.equal(buildAgentSettings(n, agent, campaign).agent.speak.provider.type, 'speech_service');
+  assert.ok(validateAgent(n, agent).filter((v) => v.level === 'er').length === 0);
+  console.log('✓ Live calls: only the speech service speaks; an ElevenLabs provider is dropped');
 
   // Self-hosted: consent fields reach the speech service
   const sh: any = async (url: string, init: any) => {

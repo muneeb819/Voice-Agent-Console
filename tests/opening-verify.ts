@@ -139,12 +139,12 @@ async function main() {
   // the one-second deadline and an end_call immediately after the mock reply.
   const state = getConsoleState();
   const sttProvider = state.providers.find((provider) => provider.kind === 'stt')!;
-  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'open_ai')!;
-  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'deepgram')!;
+  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'google')!;
+  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: sttProvider.id, model: 'nova-3' },
-    llm: { providerId: llmProvider.id, model: 'gpt-4o-mini' },
-    tts: { providerId: ttsProvider.id, model: 'aura-2-thalia-en' },
+    stt: { providerId: sttProvider.id, model: 'large-v3-turbo' },
+    llm: { providerId: llmProvider.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: ttsProvider.id, model: 'af_heart' },
   };
   const campaign = state.campaigns.find((entry) => entry.agentId === state.agents[0].id) || state.campaigns[0];
   assert.ok(campaign, 'Opening fixture requires an explicit campaign');
@@ -179,8 +179,8 @@ async function main() {
     });
   });
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
-  const oldUrl = process.env.DEEPGRAM_AGENT_URL, oldKey = process.env.DEEPGRAM_API_KEY;
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(upstream.address() as any).port}/agent`;
+  const oldUrl = process.env.VOICE_AGENT_URL, oldKey = process.env.DEEPGRAM_API_KEY;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(upstream.address() as any).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic';
   const { server } = createServerWithSimulator();
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -193,7 +193,7 @@ async function main() {
   });
   try {
     await new Promise<void>((r, reject) => { client.once('open', () => r()); client.once('error', reject); });
-    client.send(JSON.stringify({ type: 'start', agentId: state.agents[0].id, campaignId: campaign.id, upstreamMode: 'deepgram' }));
+    client.send(JSON.stringify({ type: 'start', agentId: state.agents[0].id, campaignId: campaign.id, upstreamMode: 'own' }));
     await until(() => events.some((e) => e.type === 'session_started'), 'session_started');
     client.send(Buffer.alloc(320, 7), { binary: true });
     await until(() => events.some((e) => e.type === 'call_ended'), 'early end_call');
@@ -209,7 +209,7 @@ async function main() {
   } finally {
     client.terminate(); wss.clients.forEach((ws) => ws.terminate()); wss.close(); upstream.close();
     await new Promise<void>((r) => server.close(() => r()));
-    if (oldUrl === undefined) delete process.env.DEEPGRAM_AGENT_URL; else process.env.DEEPGRAM_AGENT_URL = oldUrl;
+    if (oldUrl === undefined) delete process.env.VOICE_AGENT_URL; else process.env.VOICE_AGENT_URL = oldUrl;
     if (oldKey === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = oldKey;
   }
 }

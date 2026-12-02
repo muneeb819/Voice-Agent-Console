@@ -8,7 +8,7 @@ import { StereoCallRecorder8k } from './call-recorder';
 import { chooseOpeningLine, getConsoleState, saveBridgeCallLog } from './db';
 import { GreetingRecord } from './greetings';
 import { createOpeningGate, OpeningGate, openingGateOptionsFor, openingOptionsFor, prepareDelayedOpening } from './opening';
-import { getSecret, interpolateProviderPlaceholders } from './env-store';
+import { interpolateProviderPlaceholders } from './env-store';
 import { executeCustomFunctionWebhook } from './webhook-executor';
 import {
   buildRtpPacket,
@@ -18,7 +18,7 @@ import {
   parseRtpPacket,
   ulawToLinear16,
 } from './g711';
-import { allowedCampaignDispositionCodes, buildDeepgramSettings, getCampaignCallReadinessBlockers } from './settings-builder';
+import { allowedCampaignDispositionCodes, buildAgentSettings, getCampaignCallReadinessBlockers } from './settings-builder';
 import { createConversationMemory } from './persona';
 import { campaignExtension, campaignSlot, phoneBotPool, pickPhoneBot, primaryCampaignAgent } from './campaign-assignment';
 import { BargeInGate, normalizeBargeInPct } from './barge-in';
@@ -517,6 +517,13 @@ export class VicidialBridgeService {
         else if (pending) status = 'waiting';
         rows.push({ agentId: agent.id, name: agent.name, status, calls: mine.length, lines: Number(agent.lines || 0), campaigns: [campaign.name] });
       }
+    }
+    // A bot that is not in any campaign's phone pool (for example a freshly added Build-In Bot) still gets a row,
+    // so it is never invisible; it simply says it has no campaign yet.
+    for (const agent of state.agents) {
+      if (seen.has(agent.id) || agent.id === 'a_qa') continue; // the QA reviewer never takes phone calls
+      seen.add(agent.id);
+      rows.push({ agentId: agent.id, name: agent.name, status: sleeping ? 'asleep' : agent.active === false ? 'inactive' : 'idle', calls: 0, lines: Number(agent.lines || 0), campaigns: [] });
     }
     return rows;
   }
@@ -1148,7 +1155,7 @@ export class VicidialBridgeService {
         const sdpAnswer = [
           'v=0',
           `o=VoiceAgentBridge ${Date.now() & 0x7fffffff} 1 IN IP4 ${localIpForSdp}`,
-          's=DeepgramViciBridge',
+          's=VoiceAgentViciBridge',
           `c=IN IP4 ${localIpForSdp}`,
           't=0 0',
           `m=audio ${localRtpPort} RTP/AVP 0 101`,
@@ -1202,7 +1209,7 @@ export class VicidialBridgeService {
         let rtpTimestamp = crypto.randomInt(1000, 100000);
         const rtpSsrc = crypto.randomBytes(4).readUInt32BE(0);
         let nextTalkspurtMarker = true;
-        // A lost BYE must not leave a call (and its paid Deepgram session and
+        // A lost BYE must not leave a call (and its voice-engine session and
         // maxCalls slot) open forever: end the call when inbound RTP stops.
         const rtpTimeoutMs = rtpInactivityTimeoutMs();
         let lastInboundRtpAt = Date.now();
@@ -1473,7 +1480,7 @@ export class VicidialBridgeService {
     let closed = false;
     let settingsApplied = false;
     let selectedGreeting: GreetingRecord | null = null;
-    let dgWs: WebSocket | null = null;
+    let agentWs: WebSocket | null = null;
     let keepAliveTimer: NodeJS.Timeout | null = null;
     let comfortSilenceTimer: NodeJS.Timeout | null = null;
     let deferredActionTimer: NodeJS.Timeout | null = null;
@@ -1830,9 +1837,9 @@ export class VicidialBridgeService {
       openingGate = null;
       if (screening && !screeningDecided) screening.session.cancel(`Call ended during screening (${reason})`);
 
-      if (dgWs && (dgWs.readyState === WebSocket.OPEN || dgWs.readyState === WebSocket.CONNECTING)) {
+      if (agentWs && (agentWs.readyState === WebSocket.OPEN || agentWs.readyState === WebSocket.CONNECTING)) {
         try {
-          dgWs.close(1000, reason);
+          agentWs.close(1000, reason);
         } catch {}
       }
 
@@ -1962,16 +1969,16 @@ export class VicidialBridgeService {
       at(plan.wrapUpAtMs, () => {
         if (closed || transferUnderway()) return;
         addTranscript('system', `Call time limit: ${Math.round((callLimitMs - plan.wrapUpAtMs) / 1000)}s left, wrap-up instruction sent to the bot`);
-        if (dgWs && dgWs.readyState === WebSocket.OPEN) {
-          dgWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: callLimitWrapUpPrompt(Math.round((callLimitMs - plan.wrapUpAtMs) / 1000)) }));
+        if (agentWs && agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: callLimitWrapUpPrompt(Math.round((callLimitMs - plan.wrapUpAtMs) / 1000)) }));
         }
       });
       at(plan.closingAtMs, () => {
         if (closed || transferUnderway() || awaitingHangupAfterSpeech) return;
         awaitingHangupAfterSpeech = true;
         addTranscript('system', 'Call time limit: closing line spoken, hanging up after it');
-        if (dgWs && dgWs.readyState === WebSocket.OPEN) {
-          dgWs.send(JSON.stringify({ type: 'InjectAgentMessage', message: CALL_LIMIT_CLOSING_LINE }));
+        if (agentWs && agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message: CALL_LIMIT_CLOSING_LINE }));
         }
       });
       at(callLimitMs, () => {
@@ -2014,7 +2021,7 @@ export class VicidialBridgeService {
       }
     }
 
-    // Boot async lead hydration -> Deepgram Voice Agent 8kHz session
+    // Boot async lead hydration -> own voice engine 8kHz session
     (async () => {
       if (screeningNonHuman) {
         addTranscript('system', `✗ ${screeningNonHuman.decision.reason}; call ended without starting the bot`);
@@ -2171,15 +2178,12 @@ export class VicidialBridgeService {
         }
       }
 
-      const dgKey = getSecret('DEEPGRAM_API_KEY');
-      const customAgentUrl = (process.env.DEEPGRAM_AGENT_URL || '').trim();
-      const targetUrl = customAgentUrl || 'wss://agent.deepgram.com/v1/agent/converse';
-
-      if (!dgKey && !customAgentUrl) {
-        this.stats.lastError = 'Missing DEEPGRAM_API_KEY for live VICIdial call';
-        addTranscript('system', '✗ Missing DEEPGRAM_API_KEY — ending call');
-        raiseAlert({ kind: 'missing_key', severity: 'critical', title: 'Deepgram API key is missing', detail: 'Calls cannot start until a Deepgram key is set in API Keys.', key: 'missing_key:deepgram' });
-        await finalizeSession('missing_deepgram_key');
+      const targetUrl = (process.env.VOICE_AGENT_URL || '').trim();
+      if (!targetUrl) {
+        this.stats.lastError = 'The voice engine is not running, so the call cannot start';
+        addTranscript('system', '✗ The voice engine is not running — ending call');
+        raiseAlert({ kind: 'provider_error', severity: 'critical', title: 'Voice engine is not running', detail: 'Calls cannot start until the console has started its voice engine. Restart the console.', key: 'provider_error:engine' });
+        await finalizeSession('voice_engine_down');
         return;
       }
 
@@ -2218,7 +2222,7 @@ export class VicidialBridgeService {
         addTranscript('system', 'Greeting library unavailable; using the configured opening.');
       }
 
-      const rawSettings = buildDeepgramSettings(state, callAgent, campaign, {
+      const rawSettings = buildAgentSettings(state, callAgent, campaign, {
         forceClientSideWebhooks: true,
         openingLine: picked?.line || '',
         greetingText: picked?.row?.greeting_text,
@@ -2247,8 +2251,8 @@ export class VicidialBridgeService {
         // Screening already heard the person say hello: greet right away.
         ...(screenedHuman ? { waitForCaller: false } : {}),
         sendOpening: (message) => {
-          if (!closed && dgWs?.readyState === WebSocket.OPEN) {
-            dgWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
+          if (!closed && agentWs?.readyState === WebSocket.OPEN) {
+            agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
           }
         },
         playAudio: (pcm8k) => {
@@ -2261,45 +2265,44 @@ export class VicidialBridgeService {
           opts.hooks.enqueueBotPcm8k(pcm8k);
         },
         onSendError: () => {
-          if (!closed) addTranscript('system', 'The configured opening could not be sent to Deepgram. Check the provider connection.');
+          if (!closed) addTranscript('system', 'The configured opening could not be sent to the voice engine. Check the speech service and the language model.');
         },
         onOverflow: () => addTranscript('system', 'Early provider audio exceeded the opening buffer and was dropped.'),
       });
 
-      updateState('connecting_deepgram');
-      dgWs = new WebSocket(targetUrl, {
+      updateState('connecting_voice');
+      agentWs = new WebSocket(targetUrl, {
         maxPayload: 4 * 1024 * 1024,
         handshakeTimeout: 15000,
-        headers: dgKey ? { Authorization: `Token ${dgKey}` } : {},
         family: 4,
       });
 
-      trackAgentConnection(dgWs, 'phone_call', callId);
+      trackAgentConnection(agentWs, 'phone_call', callId);
 
-      dgWs.on('unexpected-response', (_req, res) => {
+      agentWs.on('unexpected-response', (_req, res) => {
         let body = '';
         res.on('data', (c) => (body += c.toString()));
         res.on('end', () => {
-          this.stats.lastError = `Deepgram HTTP ${res.statusCode}: ${body.slice(0, 180)}`;
+          this.stats.lastError = `Voice engine HTTP ${res.statusCode}: ${body.slice(0, 180)}`;
           {
             const kind = classifyProviderError(`${res.statusCode} ${body}`);
             raiseAlert({
               kind,
               severity: 'critical',
-              title: `Deepgram refused the connection (HTTP ${res.statusCode})`,
+              title: `The voice engine refused the connection (HTTP ${res.statusCode})`,
               detail: this.stats.lastError,
               key: `${kind}:http:${res.statusCode}`,
             });
           }
           addTranscript('system', `✗ ${this.stats.lastError}`);
-          finalizeSession(`deepgram_http_${res.statusCode}`);
+          finalizeSession(`voice_http_${res.statusCode}`);
         });
       });
 
-      dgWs.on('open', () => {
+      agentWs.on('open', () => {
         keepAliveTimer = setInterval(() => {
-          if (dgWs && dgWs.readyState === WebSocket.OPEN && settingsApplied) {
-            dgWs.send(JSON.stringify({ type: 'KeepAlive' }));
+          if (agentWs && agentWs.readyState === WebSocket.OPEN && settingsApplied) {
+            agentWs.send(JSON.stringify({ type: 'KeepAlive' }));
           }
         }, 6000);
       });
@@ -2313,7 +2316,7 @@ export class VicidialBridgeService {
         updateState('caller_speaking');
       };
 
-      dgWs.on('message', async (raw, isBinary) => {
+      agentWs.on('message', async (raw, isBinary) => {
         if (closed) return;
 
         if (isBinary) {
@@ -2334,7 +2337,7 @@ export class VicidialBridgeService {
 
         switch (evt.type) {
           case 'Welcome': {
-            dgWs?.send(JSON.stringify(wireSettings));
+            agentWs?.send(JSON.stringify(wireSettings));
             break;
           }
 
@@ -2347,7 +2350,7 @@ export class VicidialBridgeService {
 
             while (preSettingsAudioQueue.length > 0) {
               const c = preSettingsAudioQueue.shift()!;
-              if (dgWs?.readyState === WebSocket.OPEN) dgWs.send(c, { binary: true });
+              if (agentWs?.readyState === WebSocket.OPEN) agentWs.send(c, { binary: true });
             }
 
             // 50ms @ 8kHz linear16 comfort-silence (800 bytes) if line goes quiet >250ms
@@ -2356,11 +2359,11 @@ export class VicidialBridgeService {
               if (
                 !closed &&
                 settingsApplied &&
-                dgWs &&
-                dgWs.readyState === WebSocket.OPEN &&
+                agentWs &&
+                agentWs.readyState === WebSocket.OPEN &&
                 Date.now() - lastCallerAudioAt > 250
               ) {
-                dgWs.send(silence8k, { binary: true });
+                agentWs.send(silence8k, { binary: true });
               }
             }, 50);
             break;
@@ -2424,8 +2427,8 @@ export class VicidialBridgeService {
                   } else {
                     transferIntentAt = 0; // not protected any more; the bot must fix the gap first
                     addTranscript('system', `Announced transfer not started: ${outcome.error}`);
-                    if (dgWs && dgWs.readyState === WebSocket.OPEN && outcome.blockers.length) {
-                      dgWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: transferBlockedPrompt(outcome.blockers) }));
+                    if (agentWs && agentWs.readyState === WebSocket.OPEN && outcome.blockers.length) {
+                      agentWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: transferBlockedPrompt(outcome.blockers) }));
                     }
                   }
                 }, Math.min(opts.hooks.pendingPlaybackMs() + TRANSFER_INTENT_AUTOCOMPLETE_MS, 12000));
@@ -2559,7 +2562,7 @@ export class VicidialBridgeService {
                 response: resultPayload,
               });
 
-              if (dgWs && dgWs.readyState === WebSocket.OPEN) {
+              if (agentWs && agentWs.readyState === WebSocket.OPEN) {
                 const respMsg: Record<string, any> = {
                   type: 'FunctionCallResponse',
                   id: fnItem.id,
@@ -2569,19 +2572,19 @@ export class VicidialBridgeService {
                 if (fnItem.thought_signature) {
                   respMsg.thought_signature = fnItem.thought_signature;
                 }
-                dgWs.send(JSON.stringify(respMsg));
+                agentWs.send(JSON.stringify(respMsg));
               }
             }
             break;
           }
 
           case 'InjectionRefused': {
-            addTranscript('system', 'Deepgram declined an injected message while a turn was active; playback was not confirmed.');
+            addTranscript('system', 'The voice engine declined an injected message while a turn was active; playback was not confirmed.');
             break;
           }
 
           case 'Warning': {
-            addTranscript('system', `Deepgram warning ${evt.code || 'WARNING'}: ${evt.description || evt.message || 'No details provided.'}`);
+            addTranscript('system', `Voice engine warning ${evt.code || 'WARNING'}: ${evt.description || evt.message || 'No details provided.'}`);
             break;
           }
 
@@ -2597,8 +2600,8 @@ export class VicidialBridgeService {
                 key: `${kind}:${evt.code || 'DG_ERROR'}`,
               });
             }
-            addTranscript('system', `✗ Deepgram Error: ${this.stats.lastError}`);
-            await finalizeSession('deepgram_error');
+            addTranscript('system', `✗ Voice engine error: ${this.stats.lastError}`);
+            await finalizeSession('voice_engine_error');
             break;
           }
 
@@ -2607,14 +2610,14 @@ export class VicidialBridgeService {
         }
       });
 
-      dgWs.on('close', () => {
-        if (!closed) finalizeSession('deepgram_closed').catch(() => {});
+      agentWs.on('close', () => {
+        if (!closed) finalizeSession('voice_engine_closed').catch(() => {});
       });
 
-      dgWs.on('error', (err) => {
+      agentWs.on('error', (err) => {
         this.stats.lastError = err.message;
-        raiseAlert({ kind: 'provider_error', severity: 'critical', title: 'Deepgram connection error', detail: err.message, key: 'provider_error:ws' });
-        if (!closed) finalizeSession('deepgram_ws_error').catch(() => {});
+        raiseAlert({ kind: 'provider_error', severity: 'critical', title: 'Voice engine connection error', detail: err.message, key: 'provider_error:ws' });
+        if (!closed) finalizeSession('voice_engine_ws_error').catch(() => {});
       });
     })().catch((err: any) => {
       this.stats.lastError = `Bridge session failed: ${err?.message || 'unknown error'}`;
@@ -2642,16 +2645,16 @@ export class VicidialBridgeService {
           }
           return;
         }
-        if (dgWs && dgWs.readyState === WebSocket.OPEN) {
-          dgWs.send(pcm8k, { binary: true });
+        if (agentWs && agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(pcm8k, { binary: true });
         }
       },
       onCallerDtmf: (digit: string) => {
         if (closed) return;
         addTranscript('system', `Caller pressed keypad DTMF '${digit}'`);
-        if (settingsApplied && dgWs && dgWs.readyState === WebSocket.OPEN) {
+        if (settingsApplied && agentWs && agentWs.readyState === WebSocket.OPEN) {
           openingGate?.userTurn();
-          dgWs.send(
+          agentWs.send(
             JSON.stringify({
               type: 'InjectUserMessage',
               content: `[Caller pressed keypad digit ${digit}]`,

@@ -22,6 +22,7 @@
     terracotta: 'mma-house',
     nocturne: 'mma-house',
     botanic: 'mma-house',
+    nightmoss: 'mma-house',
     chalk: 'mma-house',
     // Older saved preferences resolve to the same house mark.
     cyan_signal: 'mma-house',

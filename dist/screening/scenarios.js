@@ -98,7 +98,7 @@ exports.SCENARIOS = [
     { id: 'human_after_probe', label: 'Silent at first, answers the probe', expect: 'HUMAN_CONFIRMED',
         sounds: [{ kind: 'silence', ms: 9000 }],
         afterProbe: { delayMs: 500, sounds: [{ kind: 'speech', ms: 800, db: -21 }], transcripts: [{ atMs: 1200, text: 'Yes, who is this?', final: true }] } },
-    { id: 'deepgram_outage', label: 'Speech recognition outage (person cannot be confirmed)', expect: 'UNCERTAIN',
+    { id: 'asr_outage', label: 'Speech recognition outage (person cannot be confirmed)', expect: 'UNCERTAIN',
         sounds: [{ kind: 'silence', ms: 600 }, { kind: 'speech', ms: 700, db: -22 }, { kind: 'silence', ms: 8000 }], asr: 'fail' },
     { id: 'native_machine', label: 'Native AMD reported MACHINE (signed)', expect: 'VOICEMAIL',
         sounds: [{ kind: 'speech', ms: 1000, db: -22 }], nativeAmd: { status: 'MACHINE', cause: 'LONGGREETING', authenticated: true } },

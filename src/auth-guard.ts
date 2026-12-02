@@ -376,6 +376,7 @@ export function apiAuthMiddleware(req: Request, res: Response, next: NextFunctio
       p === '/speech-service/activate' ||
       (p.startsWith('/screening/') && req.method !== 'GET' && req.method !== 'HEAD') ||
       p === '/speech-service/test' ||
+      p === '/gemini/verify' ||
       p === '/vici/verify' ||
       p === '/vici/carrier/compare' ||
       p === '/vici/dialer-import' ||
@@ -388,7 +389,6 @@ export function apiAuthMiddleware(req: Request, res: Response, next: NextFunctio
       p === '/rds/test' ||
       p === '/rds/backfill' ||
       (p === '/bot-sleep' && req.method !== 'GET' && req.method !== 'HEAD') ||
-      p === '/deepgram/verify' ||
       (p === '/speech-service/status' && (req.query.url !== undefined || req.query.apiKey !== undefined)) ||
       /^\/vici\/calls\/[^/]+\/(?:hangup|transfer)$/.test(p) ||
       (p === '/simulator/logs' && req.method === 'DELETE') ||

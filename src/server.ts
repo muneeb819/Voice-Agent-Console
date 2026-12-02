@@ -8,7 +8,6 @@ import {
   MAX_SAMPLE_BYTES,
   elevenCreateClone,
   elevenDelete,
-  elevenLabsLiveProvider,
   elevenListClones,
   elevenListLibrary,
   elevenSetExpressiveness,
@@ -85,15 +84,16 @@ import {
   testRdsConnection,
 } from './rds-mssql';
 import { listScreeningResultsForBackfill } from './screening/store';
-import { createDefaultState, normalizeState } from './defaults';
+import { createDefaultState, llmModelsForProviderType, normalizeState } from './defaults';
+
 import { credentialRoutingChanges, enforceLockedProfiles } from './state-guard';
 import { DATA_DIR } from './data-paths';
 import { pickDistinctFemaleVoice } from './voice-pick';
-import { probeDeepgramKey, runDiagnostics } from './diagnostics';
+import { probeSpeechService, runDiagnostics } from './diagnostics';
 import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
 import { buildDialerConfig } from './dialer-config';
 import { runPathProbes } from './transfer-probes';
-import { askAssistant, cleanTurns, synthesizeSpeech, synthesizeViaSpeechService, transcribeAudio, transcribeViaSpeechService } from './cto-assistant';
+import { askAssistant, cleanTurns, synthesizeViaSpeechService, transcribeViaSpeechService } from './cto-assistant';
 import {
   buildBotReport,
   buildCampaignReport,
@@ -103,13 +103,8 @@ import {
   buildSources,
   buildUserActivityStats,
 } from './dialer-reports';
-import {
-  fetchAllowedSampleAudio,
-  fetchDeepgramCreditBalance,
-  fetchDeepgramLlmModels,
-  fetchDeepgramVoiceCatalog,
-  synthesizeTtsPreview,
-} from './deepgram-catalog';
+import { synthesizeTtsPreview } from './tts-preview';
+import { listVoiceCatalog } from './voice-catalog';
 import {
   getSecret,
   getSecretsStatus,
@@ -117,7 +112,7 @@ import {
   MANAGED_SECRET_KEYS,
   SecretKeyName,
   updateSecrets,
-  verifyDeepgramConnection,
+  verifyGeminiKey,
 } from './env-store';
 import { attachLiveSimulator } from './live-simulator';
 import {
@@ -128,7 +123,7 @@ import {
   writeSimulatorRecording,
 } from './simulator-recordings';
 import {
-  buildDeepgramSettings,
+  buildAgentSettings,
   generateViciConfig,
   getDeploymentReadinessBlockers,
   validateState,
@@ -171,7 +166,11 @@ import {
   runSpeechServiceRoundTripSmoke,
   verifySpeechServiceConnection,
   synthesizeWithSpeechService,
+  SPEECH_SERVICE_STT_MODELS,
 } from './speech-service-client';
+
+/** The address this process last gave the own voice engine (so a restart in the same process can replace it). */
+let lastOwnAgentUrl = '';
 
 loadEnv();
 
@@ -204,7 +203,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob:",
     "media-src 'self' data: blob:",
-    "connect-src 'self' https://api.deepgram.com wss://agent.deepgram.com",
+    "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -671,9 +670,9 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     const bridgeAnalytics = getBridgeAnalyticsSummary();
     const simLogs = listSimulatorCallLogs(undefined, 100);
     // Older sandbox/local-speech logs contained synthetic latency; never mix them
-    // into the measured Deepgram/bridge figures. Keep the logs themselves intact.
+    // into the measured voice-engine/bridge figures. Keep the logs themselves intact.
     const simTtfbValues = simLogs
-      .filter((s) => s.upstreamMode === 'deepgram')
+      .filter((s) => s.upstreamMode === 'own')
       .map((s) => s.avgTtfbMs)
       .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
     // Average the retained per-session means, rather than assigning equal
@@ -688,7 +687,6 @@ export function createApp(viciBridge?: VicidialBridgeService) {
 
     const secrets = getSecretsStatus();
     const configuredKeysCount = Object.values(secrets).filter((s) => s.configured).length;
-    const dgConfigured = Boolean(secrets.DEEPGRAM_API_KEY?.configured);
 
     let recordingsFilesCount = 0;
     let recordingsTotalBytes = 0;
@@ -723,7 +721,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     const activeSttProv = state.providers.find((p) => p.kind === 'stt' && p.id === state.services?.stt?.providerId);
     const activeTtsProv = state.providers.find((p) => p.kind === 'tts' && p.id === state.services?.tts?.providerId);
     const localSpeechActive = activeSttProv?.type === 'speech_service' && activeTtsProv?.type === 'speech_service';
-    const pipelineScore = hasPipelineModels ? (dgConfigured || localSpeechActive ? 100 : 92) : 55;
+    const pipelineScore = hasPipelineModels ? (localSpeechActive ? 100 : 92) : 55;
     const bridgeScore = bridgeStatus?.audioSocketListening && bridgeStatus?.sipRtpListening ? 100 : 0;
     const authEnforced = isAuthEnabled();
     const allowedIps = getSecret('BRIDGE_ALLOWED_IPS').trim();
@@ -771,10 +769,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
             label: 'Neural Speech Pipeline',
             score: pipelineScore,
             detail: localSpeechActive
-              ? 'Local speech providers selected (health not assessed)'
-              : dgConfigured
-                ? 'API key configured (health not assessed)'
-                : 'Model selection only',
+              ? 'Self-hosted speech service selected (health not assessed)'
+              : 'Model selection only',
           },
           { id: 'bridge', label: 'VICIdial Dual Bridge', score: bridgeScore, detail: bridgeStatus?.audioSocketListening ? `TCP :${bridgeStatus.audioSocketPort} · UDP :${bridgeStatus.sipPort}` : 'Standby' },
           { id: 'security', label: 'Auth & Peer Configuration', score: securityScore, detail: `${authEnforced ? 'Auth enforced' : 'Local bootstrap only'} · ${restrictedPeers ? 'Peer allowlist configured/default' : 'Peer allowlist open'}; not a security assessment` },
@@ -798,7 +794,6 @@ export function createApp(viciBridge?: VicidialBridgeService) {
         authEnforced,
         revisionsCount: revs.length,
         configuredSecretsCount: configuredKeysCount,
-        deepgramConfigured: dgConfigured,
       },
       traffic: {
         activeCalls: bridgeStatus?.activeCallsCount || 0,
@@ -860,8 +855,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           campaignName: campaign.name,
           agentId: agent?.id || null,
           agentIds: agents.map((entry) => entry.id),
-          settings: agent ? buildDeepgramSettings(state, agent, campaign) : null,
-          settingsByAgentId: Object.fromEntries(agents.map((entry) => [entry.id, buildDeepgramSettings(state, entry, campaign)])),
+          settings: agent ? buildAgentSettings(state, agent, campaign) : null,
+          settingsByAgentId: Object.fromEntries(agents.map((entry) => [entry.id, buildAgentSettings(state, entry, campaign)])),
         }];
       })
     );
@@ -873,7 +868,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           agentId: agent.id,
           agentName: agent.name,
           campaignIds: campaigns.map((campaign) => campaign.id),
-          settings: selectedCampaign ? buildDeepgramSettings(state, agent, selectedCampaign) : null,
+          settings: selectedCampaign ? buildAgentSettings(state, agent, selectedCampaign) : null,
         }];
       })
     );
@@ -1202,16 +1197,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.get('/api/usage/report', asyncRoute(async (req: Request, res: Response) => {
     const requested = typeof req.query.days === 'string' ? Number(req.query.days) : 7;
     const days = Number.isFinite(requested) ? Math.max(1, Math.min(60, Math.floor(requested))) : 7;
-    const forceCredit = req.query.refresh === '1' || req.query.refresh === 'true';
-    const credit = await fetchDeepgramCreditBalance(forceCredit);
-    res.json({ ok: true, ...buildUsageReport(readLedger(), undefined, days), credit });
-  }));
-
-  app.get('/api/deepgram/balance', asyncRoute(async (req: Request, res: Response) => {
-    const force = req.query.refresh === '1' || req.query.refresh === 'true';
-    const credit = await fetchDeepgramCreditBalance(force);
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.json({ ok: credit.ok, credit });
+    res.json({ ok: true, ...buildUsageReport(readLedger(), undefined, days) });
   }));
 
   app.get('/api/alerts', (_req: Request, res: Response) => {
@@ -1374,9 +1360,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     try {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
       const type = String(req.headers['content-type'] || 'audio/webm');
-      const text = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
-        ? await transcribeViaSpeechService(body, type, getSpeechServiceBaseUrl(), getSpeechServiceHeaders())
-        : await transcribeAudio(body, type, getSecret('DEEPGRAM_API_KEY'));
+      const text = await transcribeViaSpeechService(body, type, getSpeechServiceBaseUrl(), getSpeechServiceHeaders());
       res.json({ ok: true, text });
     } catch (err: any) {
       res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
@@ -1386,9 +1370,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     if (!assistantAllowed(res)) return;
     try {
       const say = String(req.body?.text || '');
-      const audio = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own'
-        ? await synthesizeViaSpeechService(say, getSpeechServiceBaseUrl(), getSpeechServiceHeaders())
-        : await synthesizeSpeech(say, getSecret('DEEPGRAM_API_KEY'));
+      const audio = await synthesizeViaSpeechService(say, getSpeechServiceBaseUrl(), getSpeechServiceHeaders());
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-store');
       res.send(audio);
@@ -1710,10 +1692,13 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       bridge: viciBridge ? viciBridge.getStatus() : null,
       botSleep: getBotSleep(),
       alerts: listAlerts().alerts,
-      ownEngine: String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own',
       ownLlmUrl: Boolean(String(process.env.OWN_LLM_BASE_URL || '').trim()),
       probes: {
-        deepgram: () => probeDeepgramKey(getSecret('DEEPGRAM_API_KEY')),
+        speech: () => probeSpeechService(getSpeechServiceBaseUrl()),
+        gemini: async () => {
+          const r = await verifyGeminiKey();
+          return { ok: r.ok, kind: r.reached ? 'auth' : 'unreachable', detail: r.ok ? 'Google accepted the Gemini key.' : r.error || 'Google did not accept the key.' };
+        },
         viciApi: async () => {
           const r = await new VicidialApiClient(st.vici).checkVersion();
           return { ok: r.ok, detail: r.ok ? String(r.versionText || 'The dialer answered.').split('\n')[0].slice(0, 120) : 'The dialer web server answered, but not with its version.' };
@@ -1805,7 +1790,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       const scenario = validScenarios.includes(req.body?.scenario)
         ? req.body.scenario
         : 'qualified_xfer';
-      const upstream = req.body?.upstream === 'mock_ai' ? 'mock_ai' : 'deepgram';
+      const upstream = req.body?.upstream === 'mock_ai' ? 'mock_ai' : 'own';
 
       const result = await runSimulatedViciBridgeCall(viciBridge, {
         transport,
@@ -1951,7 +1936,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   });
 
-  // ==================== SECRETS & DEEPGRAM ENDPOINTS ====================
+  // ==================== SECRETS ENDPOINTS ====================
 
   app.get('/api/secrets', (_req: Request, res: Response) => {
     res.json({ ok: true, secrets: getSecretsStatus() });
@@ -1967,30 +1952,22 @@ export function createApp(viciBridge?: VicidialBridgeService) {
         }
       }
 
-      let deepgramDiagnostic = null;
-      const hasCustomMockUpstream = Boolean((process.env.DEEPGRAM_AGENT_URL || '').trim());
-      if (updates.DEEPGRAM_API_KEY && updates.DEEPGRAM_API_KEY.trim() && !hasCustomMockUpstream) {
-        deepgramDiagnostic = await verifyDeepgramConnection(updates.DEEPGRAM_API_KEY);
-        if (!deepgramDiagnostic.restAuth.ok) {
-          res.status(400).json({
-            ok: false,
-            error: `Deepgram API key rejected — ${deepgramDiagnostic.restAuth.error}`,
-            deepgramDiagnostic,
-            secrets: getSecretsStatus(),
-          });
+      // A Gemini key Google refuses is caught here, while the person is still looking at the box.
+      let geminiCheck = null;
+      if (updates.GEMINI_API_KEY && updates.GEMINI_API_KEY.trim() && !String(process.env.OWN_LLM_BASE_URL || '').trim()) {
+        geminiCheck = await verifyGeminiKey(updates.GEMINI_API_KEY);
+        if (!geminiCheck.ok && geminiCheck.reached) {
+          res.status(400).json({ ok: false, error: geminiCheck.error, geminiCheck, secrets: getSecretsStatus() });
           return;
         }
       }
 
       updateSecrets(updates);
-      if (updates.DEEPGRAM_API_KEY && updates.DEEPGRAM_API_KEY.trim() && !hasCustomMockUpstream) {
-        await fetchDeepgramVoiceCatalog(true).catch(() => {});
-      }
 
       res.json({
         ok: true,
-        deepgramVerified: Boolean(deepgramDiagnostic?.ok),
-        deepgramDiagnostic,
+        geminiVerified: Boolean(geminiCheck?.ok),
+        geminiCheck,
         secrets: getSecretsStatus(),
       });
     } catch (err: any) {
@@ -2002,28 +1979,20 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   }));
 
-  app.post('/api/deepgram/verify', asyncRoute(async (req: Request, res: Response) => {
+  app.post('/api/gemini/verify', asyncRoute(async (req: Request, res: Response) => {
     try {
       const explicitKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
-      const diagnostic = await verifyDeepgramConnection(explicitKey);
-      res.status(diagnostic.ok ? 200 : 400).json({
-        ok: diagnostic.ok,
-        diagnostic,
-        secrets: getSecretsStatus(),
-      });
+      const check = await verifyGeminiKey(explicitKey);
+      res.status(check.ok ? 200 : 400).json({ ok: check.ok, check, secrets: getSecretsStatus() });
     } catch (err: any) {
-      res.status(400).json({
-        ok: false,
-        error: err?.message || 'Deepgram diagnostic check failed',
-      });
+      res.status(400).json({ ok: false, error: err?.message || 'Gemini key check failed' });
     }
   }));
 
   // Suggests a female English voice that no other bot is using, for duplicated bots.
   app.get('/api/voices/suggest', asyncRoute(async (req: Request, res: Response) => {
     const taken = String(req.query.taken || '').split(',').map((v) => v.trim()).filter(Boolean);
-    const catalog = await fetchDeepgramVoiceCatalog(false);
-    const pick = pickDistinctFemaleVoice(catalog.voices, taken);
+    const pick = pickDistinctFemaleVoice(listVoiceCatalog(), taken);
     if (!pick.voice) {
       res.status(404).json({ ok: false, error: 'No female English voice is available in the catalog' });
       return;
@@ -2031,80 +2000,32 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     res.json({ ok: true, voice: pick.voice.id, displayName: pick.voice.displayName, reused: pick.reused });
   }));
 
-  app.get('/api/deepgram/voices', asyncRoute(async (req: Request, res: Response) => {
-    try {
-      const force = req.query.refresh === '1' || req.query.refresh === 'true';
-      const catalog = await fetchDeepgramVoiceCatalog(force);
-
-      const q = String(req.query.q || '').trim().toLowerCase();
-      const family = String(req.query.family || '').trim().toLowerCase();
-      const lang = String(req.query.language || '').trim().toLowerCase();
-      const accent = String(req.query.accent || '').trim().toLowerCase();
-      const gender = String(req.query.gender || '').trim().toLowerCase();
-      const useCase = String(req.query.useCase || '').trim().toLowerCase();
-
-      const filtered = catalog.voices.filter((v) => {
-        if (family && v.family !== family) return false;
-        if (
-          lang &&
-          v.primaryLanguage !== lang &&
-          !v.languages.some((l) => l.toLowerCase().startsWith(lang))
-        ) {
-          return false;
-        }
-        if (accent && v.accent.toLowerCase() !== accent) return false;
-        if (gender && v.gender !== gender) return false;
-        if (useCase && !v.useCases.some((u) => u.toLowerCase().includes(useCase))) return false;
-        if (q) {
-          const hay = `${v.id} ${v.displayName} ${v.accent} ${v.age} ${v.tags.join(' ')} ${v.useCases.join(' ')}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-
-      const accents = Array.from(new Set(catalog.voices.map((v) => v.accent))).sort();
-      const languages = Array.from(new Set(catalog.voices.map((v) => v.primaryLanguage))).sort();
-      const useCases = Array.from(new Set(catalog.voices.flatMap((v) => v.useCases))).sort();
-
-      res.json({
-        ok: true,
-        source: catalog.source,
-        authenticated: catalog.authenticated,
-        totalCatalogCount: catalog.voices.length,
-        count: filtered.length,
-        facets: {
-          families: ['flux-v2', 'aura-2', 'aura-1'],
-          languages,
-          accents,
-          genders: ['feminine', 'masculine'],
-          useCases,
-        },
-        sttModels: catalog.sttModels,
-        voices: filtered,
-      });
-    } catch (err: any) {
-      res.status(400).json({
-        ok: false,
-        error: err?.message || 'Failed to load Deepgram voice catalog',
-      });
-    }
-  }));
-
-  app.get('/api/deepgram/llm-models', asyncRoute(async (_req: Request, res: Response) => {
-    const models = await fetchDeepgramLlmModels();
-    res.json({ ok: true, count: models.length, models });
-  }));
-
-  app.get('/api/deepgram/sample', asyncRoute(async (req: Request, res: Response) => {
-    try {
-      const sampleUrl = String(req.query.url || '');
-      const { buffer, contentType } = await fetchAllowedSampleAudio(sampleUrl);
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(buffer);
-    } catch (err: any) {
-      res.status(err?.statusCode || 400).json({ ok: false, code: err?.code, error: err?.message || 'Unable to stream sample audio' });
-    }
+  app.get('/api/voices', asyncRoute(async (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const accent = String(req.query.accent || '').trim().toLowerCase();
+    const gender = String(req.query.gender || '').trim().toLowerCase();
+    const all = listVoiceCatalog();
+    const filtered = all.filter((v) => {
+      if (accent && v.accent.toLowerCase() !== accent) return false;
+      if (gender && v.gender !== gender) return false;
+      if (q && !`${v.id} ${v.displayName} ${v.accent} ${v.tags.join(' ')}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    res.json({
+      ok: true,
+      source: 'speech_service',
+      totalCatalogCount: all.length,
+      count: filtered.length,
+      facets: {
+        families: ['kokoro'],
+        languages: ['en'],
+        accents: Array.from(new Set(all.map((v) => v.accent))).sort(),
+        genders: ['feminine', 'masculine'],
+        useCases: Array.from(new Set(all.flatMap((v) => v.useCases))).sort(),
+      },
+      sttModels: Array.from(SPEECH_SERVICE_STT_MODELS),
+      voices: filtered,
+    });
   }));
 
   // ==================== VOICE LAB: CONSENTED VOICE CLONING ====================
@@ -2195,26 +2116,6 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       else if (req.params.provider === 'selfhosted') await selfHostedDelete(id);
       else throw new CloneError('Unknown provider.');
       res.json({ ok: true });
-    } catch (err) { cloneFail(res, err); }
-  }));
-
-  // Make an ElevenLabs cloned voice the voice of live calls (Deepgram speaks through ElevenLabs).
-  app.post('/api/voice-clone/use', asyncRoute(async (req: Request, res: Response) => {
-    if (!isOwnerOrAdmin(req)) { res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner or admin can change the call voice.' }); return; }
-    try {
-      const id = String(req.body?.id || '');
-      const name = String(req.body?.name || 'ElevenLabs voice').slice(0, 80);
-      if (!/^[A-Za-z0-9]{8,64}$/.test(id)) throw new CloneError('Unknown ElevenLabs voice id.');
-      const model = (ELEVEN_LIVE_MODELS as readonly string[]).includes(String(req.body?.model)) ? String(req.body.model) : ELEVEN_LIVE_MODELS[0];
-      // Expressiveness is written onto the voice first, so the very next call already sounds right.
-      const preset = req.body?.preset ? await elevenSetExpressiveness(id, String(req.body.preset)) : null;
-      const state = getConsoleState();
-      const provider = elevenLabsLiveProvider(id, name);
-      const providers = state.providers.filter((p) => p.id !== provider.id);
-      providers.push(provider as any);
-      const next = { ...state, providers, services: { ...state.services, tts: { providerId: provider.id, model } } };
-      const saved = saveConsoleState(next, `Live call voice set to ElevenLabs voice “${name}” (${model}${preset ? `, ${preset}` : ''})`);
-      res.json({ ok: true, revisionId: saved.revisionId, provider: provider.id, model, preset });
     } catch (err) { cloneFail(res, err); }
   }));
 
@@ -2390,27 +2291,20 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       const chosenVoice =
         typeof req.body?.voice === 'string' && req.body.voice.trim() ? req.body.voice.trim() : 'af_heart';
 
-      // Calls run on Deepgram's Voice Agent: it can speak through this server's
-      // voice, but it only listens with Deepgram models and thinks with the
-      // selected Deepgram-managed LLM. So activation switches the voice only;
-      // listening stays on Deepgram (moved back there if it was set to local).
+      // The own voice engine speaks and listens through this speech service and thinks with the selected LLM.
       state.services.tts = { providerId: localTts.id, model: chosenVoice };
-      const currentStt = state.providers.find((p) => p.kind === 'stt' && p.id === state.services.stt?.providerId);
-      if (!currentStt || currentStt.type !== 'deepgram') {
-        const deepgramStt = state.providers.find((p) => p.kind === 'stt' && p.type === 'deepgram');
-        if (deepgramStt) {
-          const allowed = String(deepgramStt.models || '').split(',').map((m) => m.trim()).filter(Boolean);
-          state.services.stt = { providerId: deepgramStt.id, model: allowed.includes('nova-3') ? 'nova-3' : allowed[0] || 'nova-3' };
-        }
+      if (localStt && (state.services.stt?.providerId !== localStt.id || !state.services.stt?.model)) {
+        const allowed = String(localStt.models || '').split(',').map((m) => m.trim()).filter(Boolean);
+        state.services.stt = { providerId: localStt.id, model: allowed.includes('large-v3-turbo') ? 'large-v3-turbo' : allowed[0] || 'large-v3-turbo' };
       }
       if (!state.services.llm?.providerId || !state.services.llm?.model) {
-        const defaultLlm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai') || state.providers.find((p) => p.kind === 'llm');
+        const defaultLlm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google') || state.providers.find((p) => p.kind === 'llm');
         if (defaultLlm) {
-          state.services.llm = { providerId: defaultLlm.id, model: 'gpt-4o-mini' };
+          state.services.llm = { providerId: defaultLlm.id, model: llmModelsForProviderType(defaultLlm.type)[0] || 'gemini-2.5-flash' };
         }
       }
 
-      const saved = saveConsoleState(state, `Local voice activated (${chosenVoice}); listening and LLM stay on Deepgram`);
+      const saved = saveConsoleState(state, `Voice activated (${chosenVoice}); listening and thinking unchanged`);
       res.json({
         ok: true,
         diagnostic,
@@ -2513,15 +2407,15 @@ export function createServerWithSimulator(bridgeOpts?: ViciBridgeOptions & { ena
   const monitorWss = viciBridge ? viciBridge.createMonitorWebSocketServer() : null;
   const listenWss = viciBridge ? viciBridge.createListenWebSocketServer() : null;
 
-  // The own voice engine (VOICE_ENGINE=own): the bridge connects here instead of to Deepgram. It is not a
-  // browser, so it is checked by a random per-process token on loopback instead of origin and sign-in.
-  const ownAgent = String(process.env.VOICE_ENGINE || '').toLowerCase() === 'own' ? createOwnAgentServer() : null;
-  if (ownAgent) (server as any).ownAgentUrl = ownAgent.url;
-  server.on('close', () => ownAgent?.close());
+  // The own voice engine: the bridge and the Live Bot connect here. It is not a browser, so it is checked by a
+  // random per-process token on loopback instead of origin and sign-in.
+  const ownAgent = createOwnAgentServer();
+  (server as any).ownAgentUrl = ownAgent.url;
+  server.on('close', () => ownAgent.close());
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
     try {
-    if (ownAgent && ownAgent.handleUpgrade(req, socket, head)) return;
+    if (ownAgent.handleUpgrade(req, socket, head)) return;
     if (!isSameOriginRequest(req, app.get('trust proxy fn'))) {
       socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nForbidden');
       socket.destroy();
@@ -2619,9 +2513,12 @@ if (require.main === module) {
         onListening = () => {
           server.removeListener('error', onError);
           process.env.PORT = String(candidatePort);
-          if ((server as any).ownAgentUrl) {
-            process.env.DEEPGRAM_AGENT_URL = (server as any).ownAgentUrl(candidatePort);
-            console.log('[VoiceAgentConsole] Own voice engine on: calls use your speech service and language model, not Deepgram.');
+          // A VOICE_AGENT_URL the operator set on purpose (an external engine, a test double) is left alone.
+          const presetAgentUrl = String(process.env.VOICE_AGENT_URL || '').trim();
+          if (!presetAgentUrl || presetAgentUrl === lastOwnAgentUrl) {
+            lastOwnAgentUrl = (server as any).ownAgentUrl(candidatePort);
+            process.env.VOICE_AGENT_URL = lastOwnAgentUrl;
+            console.log('[VoiceAgentConsole] Voice engine on: calls use your speech service (listen and speak) and your language model (think).');
           }
           console.log(
             `[VoiceAgentConsole] Server listening on ${bindHost}:${candidatePort}${debugMode ? ' [DEBUG MODE]' : ''}`
@@ -2636,7 +2533,6 @@ if (require.main === module) {
               `[VAC:DEBUG] Active state loaded: ${currentState.agents.length} agents (${currentState.agents.map((a) => `"${a.name}"`).join(', ')}), ${currentState.campaigns.length} campaigns (${currentState.campaigns.map((c) => `"${c.name}"`).join(', ')}) | TTS=${currentState.services.tts.model || 'none'} | Pre-flight checks: ${okCount} passed, ${wnCount} warnings, ${erCount} errors`
             );
           }
-          fetchDeepgramVoiceCatalog().catch(() => {});
           // A speech-service URL saved with this server's own public IP is used as loopback.
           setSpeechSelfHostsProvider(() => [getConsoleState().vici?.bridgeHost || '', process.env.PUBLIC_HOST || '', process.env.PUBLIC_IP || '']);
           resolveListen();

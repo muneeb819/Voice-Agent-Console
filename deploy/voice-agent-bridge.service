@@ -1,5 +1,5 @@
 [Unit]
-Description=Deepgram + VICIdial AI Voice Agent Console & Telephony Bridge
+Description=Self-hosted speech + Gemini VICIdial AI Voice Agent Console & Telephony Bridge
 After=network-online.target asterisk.service apache2.service httpd.service mariadb.service mysql.service
 Wants=network-online.target
 

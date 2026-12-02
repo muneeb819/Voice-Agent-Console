@@ -4,9 +4,9 @@ import type WebSocket from 'ws';
 import { DATA_DIR } from './data-paths';
 
 /**
- * Usage ledger: how long each Deepgram Voice Agent connection stayed open.
- * Deepgram bills agent time for the whole connection, not only for talking,
- * so a connection that outlives its call still costs money. Every connection
+ * Usage ledger: how long each voice engine connection stayed open.
+ * A connection that outlives its call keeps the speech service and the language model busy,
+ * so it is worth knowing about. Every connection
  * the console opens is recorded here, with where it came from, so the total can
  * be checked against the provider's own bill.
  */
@@ -130,7 +130,7 @@ function append(record: UsageRecord): void {
   }
 }
 
-/** Start timing a Deepgram connection. Counts from the moment the socket opens until it closes. */
+/** Start timing a voice engine connection. Counts from the moment the socket opens until it closes. */
 export function trackAgentConnection(ws: WebSocket, source: UsageSource, ref: string): void {
   const id = nextId++;
   let counted = false;

@@ -17,7 +17,7 @@ export interface SavedRecordingMeta {
 /**
  * Timeline-accurate 8000 Hz 16-bit Stereo WAV Call Recorder:
  * - Left Channel  (Ch 0): Caller (VICIdial / Asterisk leg)
- * - Right Channel (Ch 1): AI Voice Agent (Deepgram TTS leg, barge-in aware)
+ * - Right Channel (Ch 1): AI Voice Agent (speech service TTS leg, barge-in aware)
  */
 export class StereoCallRecorder8k {
   private readonly startedAtMs: number;

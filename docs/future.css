@@ -219,6 +219,17 @@ header::after {
 
 /* ---------------------------------------------------------------- topbar */
 
+/* Alerts, diagnostic scan and live bots sit in their own full-width row so they can never be squeezed into a tile cell. */
+.cmd-status-stack {
+  grid-area: stat;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.cmd-status-stack:empty { display: none; }
+.cmd-status-stack > .card { margin: 0 !important; min-width: 0; overflow-wrap: anywhere; }
+
 .cmd-topbar {
   grid-area: top;
   display: flex;
@@ -862,6 +873,7 @@ header::after {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas:
     "top   top"
+    "stat  stat"
     "dial  dial"
     "p1    p2"
     "p3    p4"
@@ -879,6 +891,7 @@ header::after {
     grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(330px, 1.6fr) repeat(2, minmax(0, 1fr));
     grid-template-areas:
       "top   top   top   top   top"
+      "stat  stat  stat  stat  stat"
       "p1    p2    dial  p5    p6"
       "p3    p4    dial  p7    p8"
       "strip strip strip strip strip"
@@ -900,6 +913,7 @@ header::after {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "top"
+      "stat"
       "dial"
       "p1" "p2" "p3" "p4" "p5" "p6" "p7" "p8"
       "strip"

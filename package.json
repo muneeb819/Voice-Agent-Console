@@ -1,7 +1,7 @@
 {
   "name": "voice-agent-console",
   "version": "1.0.0",
-  "description": "Unified Voice Agent Console, Deepgram Voice Catalog, Live Simulator & VICIdial Bridge",
+  "description": "Unified Voice Agent Console, self-hosted speech service + Gemini, Live Simulator & VICIdial Bridge",
   "private": true,
   "type": "commonjs",
   "engines": {

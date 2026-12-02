@@ -75,6 +75,8 @@ async function run() {
     const awakeReply = await invite(sipPort, '88003');
     assert(!/Bots asleep/i.test(awakeReply), 'awake INVITE is no longer turned away as asleep');
     assert(bridge.getStatus().botSleep.sleeping === false, 'status shows the bots are awake');
+    // The awake INVITE above may have started a real session; end it and wait until none is left.
+    for (let i = 0; i < 30 && bridge.hangupAllCalls('test_cleanup') > 0; i++) await new Promise((r) => setTimeout(r, 100));
     assert(bridge.hangupAllCalls() === 0, 'hangupAllCalls with no calls ends none');
     console.log('Bot sleep verification passed.');
   } finally {

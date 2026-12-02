@@ -54,8 +54,8 @@ function startCallScreening(input) {
         thresholds: cfg.thresholds,
         nativeAmd,
         testEndpoint: { matched: Boolean(label), label },
-        asrFactory: input.asrFactory || testHooks?.asrFactory || (0, asr_1.createDeepgramAsr)(cfg.asrModel),
-        probe: { enabled: cfg.probeEnabled, always: cfg.alwaysProbe, loadAudio: input.probeLoader || testHooks?.probeLoader || (() => (0, asr_1.deepgramProbeAudio)(cfg.probeText, cfg.probeVoice)) },
+        asrFactory: input.asrFactory || testHooks?.asrFactory || (0, asr_1.createSpeechServiceAsr)(cfg.asrModel),
+        probe: { enabled: cfg.probeEnabled, always: cfg.alwaysProbe, loadAudio: input.probeLoader || testHooks?.probeLoader || (() => (0, asr_1.speechServiceProbeAudio)(cfg.probeText, cfg.probeVoice)) },
         playAudio: input.playAudio,
         onLog: input.log,
     });

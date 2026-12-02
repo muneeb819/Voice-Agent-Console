@@ -177,7 +177,7 @@ if (Test-Path (Join-Path $ScriptDir "package.json")) {
     $envExample = Join-Path $ScriptDir ".env.example"
     if (-not (Test-Path $envFile) -and (Test-Path $envExample)) {
         Copy-Item $envExample $envFile
-        Write-Warn "Created .env from .env.example — remember to set DEEPGRAM_API_KEY in .env or via the Web UI!"
+        Write-Warn "Created .env from .env.example — remember to set GEMINI_API_KEY in .env or via the Web UI!"
     } else {
         Write-Ok ".env configuration file present"
     }

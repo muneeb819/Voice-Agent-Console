@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createDefaultState, normalizeState } from '../src/defaults';
 import { callPromptReport, composeBehavioralPrompt, FLOW_DEFAULTS } from '../src/persona';
-import { buildDeepgramSettings } from '../src/settings-builder';
+import { buildAgentSettings } from '../src/settings-builder';
 
 let checks = 0;
 const ok = (c: unknown, m: string) => { assert.ok(c, m); checks++; };
@@ -41,7 +41,7 @@ ok(!composeBehavioralPrompt(s2.agents[2], null).includes(HEADER), 'switched off:
 ok(normalizeState(s2).agents[2].flow.voiceDeliveryEnabled === false, 'off survives a save and reload');
 
 // The section is in the prompt Deepgram receives on a call.
-const settings = buildDeepgramSettings(state, state.agents[0], state.campaigns[0], { forceClientSideWebhooks: true });
+const settings = buildAgentSettings(state, state.agents[0], state.campaigns[0], { forceClientSideWebhooks: true });
 const prompt = String(settings?.agent?.think?.prompt || '');
 ok(prompt.includes(HEADER), 'live call Settings carry the voice delivery section');
 

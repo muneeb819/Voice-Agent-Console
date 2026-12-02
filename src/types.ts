@@ -86,7 +86,7 @@ export interface Agent {
   greeting: string;
   randomGreetingEnabled: boolean; // Vary one saved opening using a shared-library selection.
   prompt: string;
-  acceptViciCalls: boolean; // Bridge lifecycle flag (hydrates lead before Deepgram session)
+  acceptViciCalls: boolean; // Bridge lifecycle flag (hydrates lead before the voice session)
   injectCampaignDisclosure: boolean; // Prepends campaign disclosure to greeting when linked
   active?: boolean; // Phone switch: an inactive bot takes no phone calls (browser tests still work). Missing = active.
   lines?: number; // Calls this bot may take at once on the phone; 0 or missing = no per-bot limit.
@@ -211,12 +211,12 @@ export interface ValidationItem {
   message: string;
 }
 
-export interface DeepgramVoice {
-  id: string; // canonical_name e.g. "flux-haley-en" or "aura-2-thalia-en"
-  name: string; // short name e.g. "haley"
-  displayName: string; // e.g. "Haley"
-  family: 'flux-v2' | 'aura-2' | 'aura-1';
-  providerVersion: 'v2' | 'v1';
+export interface VoiceOption {
+  id: string; // speech-service voice id, e.g. "af_heart" or "clone:<hash>"
+  name: string; // short name e.g. "heart"
+  displayName: string; // e.g. "Heart"
+  family: 'kokoro' | 'clone';
+  providerVersion: string;
   languages: string[];
   primaryLanguage: string;
   accent: string;

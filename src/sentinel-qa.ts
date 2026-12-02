@@ -6,7 +6,7 @@
  * prospects, set dispositions, or modify configuration.
  *
  * Evidence intake supports chunked text (`EVIDENCE PART n/N` ... `END OF
- * EVIDENCE`) because the console injects typed turns into the same Deepgram
+ * EVIDENCE`) because the console injects typed turns into the same voice engine
  * conversation and caps each turn at 8,000 characters.
  */
 import type { Agent, TestScenario } from './types';

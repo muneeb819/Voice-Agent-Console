@@ -93,12 +93,13 @@
   // ---------------------------------------------------------------- Theme-bound animated brand logo
   // The supplied crest is the logo source on every edition. A saved console
   // edition only changes the palette; the mark itself never changes.
-  var HOUSE_THEMES = ['atelier', 'terracotta', 'nocturne', 'botanic', 'chalk'];
+  var HOUSE_THEMES = ['atelier', 'terracotta', 'nocturne', 'botanic', 'chalk', 'nightmoss'];
   var HOUSE_THEME_COLORS = {
     atelier: '#f3ede2',
     terracotta: '#f6e9dc',
     nocturne: '#171216',
     botanic: '#ebefe3',
+    nightmoss: '#121a15',
     chalk: '#f0efea',
   };
   function applyLoginBrandTheme(themeId) {

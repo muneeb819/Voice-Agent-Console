@@ -8,7 +8,7 @@ exports.smokeTestCampaign = smokeTestCampaign;
  *
  * Calls read the saved state from the database at call start, so a saved change
  * applies to the next call with no restart. This check proves it using the same
- * builder a phone call uses (buildDeepgramSettings + the opening sequence), and
+ * builder a phone call uses (buildAgentSettings + the opening sequence), and
  * reports anything that would silently stop a change from reaching the call.
  */
 const campaign_assignment_1 = require("./campaign-assignment");
@@ -107,7 +107,7 @@ function nextCallChecks(state, agent, campaign, checks, group) {
     const push = (level, label, detail) => checks.push({ level, label, detail, group });
     let wire;
     try {
-        wire = (0, settings_builder_1.buildDeepgramSettings)(state, agent, campaign);
+        wire = (0, settings_builder_1.buildAgentSettings)(state, agent, campaign);
     }
     catch (error) {
         push('er', 'Call setup', error instanceof Error ? error.message : String(error));

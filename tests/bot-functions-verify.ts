@@ -50,7 +50,7 @@ interface ProviderSession {
 async function main() {
   const { getConsoleState, saveConsoleState } = await import('../src/db');
   const { VicidialBridgeService } = await import('../src/vici-bridge');
-  const { buildDeepgramSettings } = await import('../src/settings-builder');
+  const { buildAgentSettings } = await import('../src/settings-builder');
   const { createApp } = await import('../src/server');
   const { createUser, createUserSession } = await import('../src/user-store');
   const { invalidateUserCountCache } = await import('../src/auth-guard');
@@ -81,9 +81,9 @@ async function main() {
   const state0 = getConsoleState();
   const prov = (k: string, t?: string) => state0.providers.find((p) => p.kind === k && (!t || p.type === t))!;
   state0.services = {
-    stt: { providerId: prov('stt').id, model: 'nova-3' },
-    llm: { providerId: prov('llm', 'open_ai').id, model: 'gpt-4o-mini' },
-    tts: { providerId: prov('tts', 'deepgram').id, model: 'aura-2-thalia-en' },
+    stt: { providerId: prov('stt').id, model: 'large-v3-turbo' },
+    llm: { providerId: prov('llm', 'google').id, model: 'gemini-2.5-flash' },
+    tts: { providerId: prov('tts', 'speech_service').id, model: 'aura-2-thalia-en' },
   };
   state0.vici.viciBaseUrl = `http://127.0.0.1:${(viciApi.address() as net.AddressInfo).port}`;
   saveConsoleState(state0, 'bot function fixture');
@@ -183,7 +183,7 @@ async function main() {
     });
   });
   await new Promise<void>((r) => provider.listen(0, '127.0.0.1', r));
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic-bridge-key';
   process.env.BRIDGE_ALLOWED_IPS = '127.0.0.1';
 
@@ -458,7 +458,7 @@ async function main() {
     const qa = s.agents.find((a) => a.id === 'a_qa');
     if (qa) {
       const camp = s.campaigns.find((c) => c.agentIds.includes(qa.id))!;
-      const settings: any = buildDeepgramSettings(s, qa, camp);
+      const settings: any = buildAgentSettings(s, qa, camp);
       const p = String(settings.agent.think.prompt);
       assert.ok(p.includes(promptMark('v2', qa.id)) && p.includes(ruleMark('v2', camp.id)));
       assert.ok(settings.agent.think.functions.some((f: any) => f.name === 'end_call'));

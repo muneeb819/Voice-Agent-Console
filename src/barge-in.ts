@@ -47,7 +47,7 @@ function rmsOfPcm16(pcm: Buffer): number {
 }
 
 /**
- * Phone-call gate: Deepgram's UserStartedSpeaking fires on any detected sound.
+ * Phone-call gate: The voice engine's UserStartedSpeaking fires on any detected sound.
  * Only flush the bot's queued speech when the caller's own audio has actually
  * been loud enough for long enough for this bot's sensitivity.
  */
@@ -83,7 +83,7 @@ export class BargeInGate {
     }
   }
 
-  /** Deepgram reported the caller started speaking. Returns true if flushed now. */
+  /** The voice engine reported the caller started speaking. Returns true if flushed now. */
   onUserStartedSpeaking(): boolean {
     if (this.loudMs >= this.minMs) {
       this.pendingSince = 0;

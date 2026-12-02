@@ -14,7 +14,7 @@ async function fixture(options: { state?: any; storageFails?: boolean; tab?: str
   const vc = new VirtualConsole();
   // JSDOM cannot follow real anchor navigations; modified/middle clicks are
   // intentionally left to the browser, so ignore only that stub limitation.
-  vc.on('jsdomError', (error) => { if (!/Not implemented: navigation/.test(error.message)) errors.push(error.message); });
+  vc.on('jsdomError', (error) => { if (!/Not implemented: (?:navigation|HTMLMediaElement)/.test(error.message)) errors.push(error.message); });
   const search = options.query ?? `?tab=${options.tab || 'agents'}`;
   const dom = new JSDOM(html, { url: `https://console.example/Voice-Agent-Console/${search}`, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc });
   const w = dom.window;
@@ -202,7 +202,7 @@ async function run() {
   assert.equal(d.documentElement.dataset.theme, 'atelier');
   assert.match(d.getElementById('theme-studio-hero')!.textContent || '', /Moss & Paper/);
   assert.equal(d.querySelectorAll('#theme-studio-hero .theme-hero-palette span').length, 3, 'House palette is shown once');
-  assert.equal(d.querySelectorAll('#theme-swatch-grid [data-pick-theme]').length, 2, 'Two curated house editions');
+  assert.equal(d.querySelectorAll('#theme-swatch-grid [data-pick-theme]').length, 3, 'Three curated house editions');
   assert.equal(d.getElementById('theme-modal')!.hidden, false, 'Theme studio is open from the rail footer');
   click(d.querySelector('[data-pick-theme="botanic"]')!);
   assert.equal(d.documentElement.dataset.theme, 'botanic');
@@ -414,6 +414,14 @@ async function run() {
     crud.click(cd.getElementById('dup-a')!); await tick();
     assert.match((cd.querySelector('[data-p="a.name"]') as HTMLInputElement).value, /\(Copy\)/, 'Duplicate bot is named as a copy');
     assert.equal((cd.querySelector('[data-p="a.prompt"]') as HTMLTextAreaElement).value, novaPrompt, 'Duplicate bot copies the prompt');
+    // Voice Lab and Live Bot only pick an agent: create / duplicate / delete live in Agents alone.
+    for (const t of ['voice', 'test']) {
+      crud.click(cd.querySelector(`[data-t="${t}"]`)!); await tick();
+      assert.ok(cd.getElementById('sel-a'), `${t}: agent dropdown is present`);
+      assert.ok(!cd.getElementById('new-a') && !cd.getElementById('dup-a') && !cd.getElementById('del-a'), `${t}: no New / Duplicate / Delete buttons`);
+    }
+    crud.click(cd.querySelector('[data-t="agents"]')!); await tick();
+    assert.ok(cd.getElementById('new-a') && cd.getElementById('dup-a') && cd.getElementById('del-a'), 'Agents keeps New / Duplicate / Delete');
     // New campaign: blank with review-required rules.
     crud.click(cd.querySelector('[data-t="campaigns"]')!);
     crud.click(cd.getElementById('new-c')!); await tick();

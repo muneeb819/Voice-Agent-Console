@@ -14,8 +14,8 @@ const speech_service_client_1 = require("./speech-service-client");
 /**
  * The own voice engine.
  *
- * It listens on a local WebSocket and speaks the same message protocol the bridge already uses with Deepgram's
- * Voice Agent, but does the work itself: the caller's audio goes to your speech service (listening), the words go
+ * It listens on a local WebSocket and speaks the voice-agent message protocol the bridge uses (Welcome, Settings, audio
+ * frames, events), and does the work itself: the caller's audio goes to your speech service (listening), the words go
  * to a language model (thinking), and the reply is spoken by your speech service (speaking). The bridge does not
  * change; it only connects to a different address.
  */
@@ -151,16 +151,12 @@ function parseSettings(msg) {
     }
     const speak = agent.speak?.provider || {};
     const voice = String(speak.voice || '').trim();
-    if (!voice || speak.type === 'deepgram') {
+    if (!voice || speak.type !== 'speech_service') {
         return { ok: false, error: 'The own voice engine needs a self-hosted voice. Choose the speech service voice in Plug-ins or on the bot.' };
     }
     const think = agent.think?.provider || {};
-    let style = new URLSearchParams();
-    try {
-        style = new URL(String(agent.speak?.endpoint?.url || '')).searchParams;
-    }
-    catch { }
-    const num = (v) => (v !== null && Number.isFinite(Number(v)) ? Number(v) : undefined);
+    const style = agent.speak?.style && typeof agent.speak.style === 'object' ? agent.speak.style : {};
+    const num = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
     const lang = String(agent.language || 'en').split(',')[0].trim() || 'en';
     const inRate = Number(msg?.audio?.input?.sample_rate) || 8000;
     const outRate = Number(msg?.audio?.output?.sample_rate) || 8000;
@@ -182,9 +178,9 @@ function parseSettings(msg) {
                 .filter((f) => f && typeof f.name === 'string')
                 .map((f) => ({ name: f.name, description: f.description, parameters: f.parameters })),
             voice,
-            speed: num(style.get('speed')) ?? 1,
-            exaggeration: num(style.get('exaggeration')),
-            temperatureTts: num(style.get('temperature')),
+            speed: num(style.speed) ?? 1,
+            exaggeration: num(style.exaggeration),
+            temperatureTts: num(style.temperature),
             greeting: String(agent.greeting || '').trim(),
         },
     };

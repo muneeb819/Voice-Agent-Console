@@ -21,9 +21,9 @@ const ok = (c: unknown, m: string) => { assert.ok(c, m); checks++; console.log(`
 (async () => {
   const state = getConsoleState();
   const stt = state.providers.find((p) => p.kind === 'stt')!;
-  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai')!;
-  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
-  state.services = { stt: { providerId: stt.id, model: 'nova-3' }, llm: { providerId: llm.id, model: 'gpt-4o-mini' }, tts: { providerId: tts.id, model: 'aura-2-thalia-en' } };
+  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google')!;
+  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
+  state.services = { stt: { providerId: stt.id, model: 'large-v3-turbo' }, llm: { providerId: llm.id, model: 'gemini-2.5-flash' }, tts: { providerId: tts.id, model: 'af_heart' } };
   const campaign = state.campaigns[0];
   const agent = state.agents.find((a) => a.id === campaign.agentId) || state.agents[0];
   campaign.agentId = agent.id;
@@ -51,7 +51,7 @@ const ok = (c: unknown, m: string) => { assert.ok(c, m); checks++; console.log(`
     });
   });
   await new Promise<void>((r) => provider.listen(0, '127.0.0.1', r));
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic-key';
   process.env.BRIDGE_ALLOWED_IPS = '127.0.0.1';
 
