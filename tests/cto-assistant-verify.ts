@@ -88,7 +88,7 @@ import { getConsoleState } from '../src/db';
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         const last = m[m.length - 1];
         if (last.role !== 'tool') {
-          res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'get_playbook', arguments: '{"id":"transfer-failure"}' } }, { index: 1, id: 'c2', function: { name: 'get_alerts', arguments: '{"limit":3}' } }] } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', extra_content: { google: { thought_signature: 'SIG123' } }, function: { name: 'get_playbook', arguments: '{"id":"transfer-failure"}' } }, { index: 1, id: 'c2', function: { name: 'get_alerts', arguments: '{"limit":3}' } }] } }] })}\n\n`);
         } else {
           res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Used tools: ' + m.filter((x: any) => x.role === 'tool').length } }] })}\n\n`);
         }
@@ -102,6 +102,9 @@ import { getConsoleState } from '../src/db';
     });
     assert.equal(reply, 'Used tools: 2');
     const toolMsgs = rounds[1].filter((x: any) => x.role === 'tool');
+    const echoed = rounds[1].find((x: any) => x.role === 'assistant' && x.tool_calls);
+    assert.deepEqual(echoed.tool_calls[0].extra_content, { google: { thought_signature: 'SIG123' } }, "Gemini's thought_signature is sent back with the tool call (else Gemini answers 400)");
+    assert.equal(echoed.tool_calls[1].extra_content, undefined, 'a call without a signature gets no extra field');
     assert.ok(/ra_call_control|remote agent|8200/i.test(toolMsgs[0].content), 'the playbook text reaches the model');
     assert.ok(rounds[0].length >= 2 && rounds[0][0].role === 'system');
     assert.ok(/Unknown tool/.test(runAssistantTool('restart_service', '{}', getConsoleState(), null)), 'there is no tool that can act');

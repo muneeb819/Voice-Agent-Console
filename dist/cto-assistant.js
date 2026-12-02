@@ -215,7 +215,7 @@ async function askAssistant(opts) {
         }
         if (!calls.length)
             break;
-        messages.push({ role: 'assistant', content: reply || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })) });
+        messages.push({ role: 'assistant', content: reply || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments }, ...(c.extra_content ? { extra_content: c.extra_content } : {}) })) });
         for (const c of calls)
             messages.push({ role: 'tool', tool_call_id: c.id, content: runAssistantTool(c.name, c.arguments, opts.state, opts.bridgeStatus).slice(0, 12000) });
         reply = '';

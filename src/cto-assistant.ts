@@ -206,7 +206,7 @@ export async function askAssistant(opts: {
   const messages: ChatMessage[] = [{ role: 'system', content: system }, ...opts.turns.map((t) => ({ role: t.role, content: t.content }) as ChatMessage)];
   let reply = '';
   for (let round = 0; round < 5; round++) {
-    let calls: Array<{ id: string; name: string; arguments: string }> = [];
+    let calls: Array<{ id: string; name: string; arguments: string; extra_content?: unknown }> = [];
     reply = '';
     for await (const ev of streamChat({ endpoint, model: sel.model || 'gpt-4o-mini', messages, tools: TOOLS, temperature: 0.2, fetchImpl: opts.fetchImpl })) {
       if (ev.type === 'text') reply += ev.delta;
@@ -214,7 +214,7 @@ export async function askAssistant(opts: {
       if (reply.length > 12000) break;
     }
     if (!calls.length) break;
-    messages.push({ role: 'assistant', content: reply || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments } })) });
+    messages.push({ role: 'assistant', content: reply || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments }, ...(c.extra_content ? { extra_content: c.extra_content } : {}) })) });
     for (const c of calls) messages.push({ role: 'tool', tool_call_id: c.id, content: runAssistantTool(c.name, c.arguments, opts.state, opts.bridgeStatus).slice(0, 12000) });
     reply = '';
   }
