@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SEEDED_BUILTIN_BOTS = exports.DEFAULT_SERVICES = exports.LLM_PROVIDER_TYPES = exports.LLM_MODEL_CATALOG = exports.DEFAULT_MAX_CALL_SEC = exports.SPEECH_SERVICE_DEFAULT_VOICES = exports.SPEECH_SERVICE_STT_MODELS = exports.MISSING_CAMPAIGN_RULES = exports.DEFAULT_GREETING_LINES = exports.DEFAULT_SPEAKING_STYLE = void 0;
+exports.BUILTIN_RESTORE_MARK = exports.SEEDED_BUILTIN_BOTS = exports.DEFAULT_SERVICES = exports.LLM_PROVIDER_TYPES = exports.LLM_MODEL_CATALOG = exports.DEFAULT_MAX_CALL_SEC = exports.SPEECH_SERVICE_DEFAULT_VOICES = exports.SPEECH_SERVICE_STT_MODELS = exports.MISSING_CAMPAIGN_RULES = exports.DEFAULT_GREETING_LINES = exports.DEFAULT_SPEAKING_STYLE = void 0;
 exports.normalizeProfile = normalizeProfile;
 exports.defaultSelfIntroForAgent = defaultSelfIntroForAgent;
 exports.normalizeMaxCallSec = normalizeMaxCallSec;
@@ -191,7 +191,7 @@ function createDefaultState() {
     return {
         version: 5,
         campaignSlotSeq: 4, // four built-in campaigns use slots 1-4
-        seededBuiltins: [...exports.SEEDED_BUILTIN_BOTS],
+        seededBuiltins: [...exports.SEEDED_BUILTIN_BOTS, exports.BUILTIN_RESTORE_MARK],
         updatedAt: new Date().toISOString(),
         // Own voice engine by default: self-hosted speech service for listening and speaking, Google Gemini for thinking.
         services: {
@@ -710,13 +710,22 @@ function createDefaultState() {
  * is respected, and existing bots, prompts and campaigns are never changed.
  */
 exports.SEEDED_BUILTIN_BOTS = ['a_qa', 'a_builtin'];
+/**
+ * One-time repair: some installs were marked "Build-In Bot already added" while
+ * the bot was not in their bot list, so it could never appear. The first load
+ * with this release adds it back once and records this mark; a delete after
+ * that is respected as before.
+ */
+exports.BUILTIN_RESTORE_MARK = 'a_builtin@restore1';
 function seedBuiltinBots(src, base) {
     const recorded = Array.isArray(src.seededBuiltins) ? src.seededBuiltins.map(String) : [];
-    const marker = Array.from(new Set([...recorded, ...exports.SEEDED_BUILTIN_BOTS]));
+    const marker = Array.from(new Set([...recorded, ...exports.SEEDED_BUILTIN_BOTS, exports.BUILTIN_RESTORE_MARK]));
     const agents = Array.isArray(src.agents) ? src.agents.filter((a) => a && typeof a === 'object') : [];
     if (!agents.length)
         return { ...src, seededBuiltins: marker }; // fresh install: defaults already include them
     const missing = exports.SEEDED_BUILTIN_BOTS.filter((id) => !recorded.includes(id));
+    if (!recorded.includes(exports.BUILTIN_RESTORE_MARK) && !missing.includes('a_builtin'))
+        missing.push('a_builtin');
     if (!missing.length)
         return src;
     const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -1154,6 +1163,6 @@ function normalizeState(raw) {
         vici,
         tests: cleanTests,
         campaignSlotSeq,
-        seededBuiltins: Array.isArray(src.seededBuiltins) ? Array.from(new Set(src.seededBuiltins.map(String))) : [...exports.SEEDED_BUILTIN_BOTS],
+        seededBuiltins: Array.isArray(src.seededBuiltins) ? Array.from(new Set(src.seededBuiltins.map(String))) : [...exports.SEEDED_BUILTIN_BOTS, exports.BUILTIN_RESTORE_MARK],
     };
 }

@@ -208,7 +208,7 @@ export function createDefaultState(): ConsoleState {
   return {
     version: 5,
     campaignSlotSeq: 4, // four built-in campaigns use slots 1-4
-    seededBuiltins: [...SEEDED_BUILTIN_BOTS],
+    seededBuiltins: [...SEEDED_BUILTIN_BOTS, BUILTIN_RESTORE_MARK],
     updatedAt: new Date().toISOString(),
     // Own voice engine by default: self-hosted speech service for listening and speaking, Google Gemini for thinking.
     services: {
@@ -773,13 +773,21 @@ export function createDefaultState(): ConsoleState {
  * is respected, and existing bots, prompts and campaigns are never changed.
  */
 export const SEEDED_BUILTIN_BOTS = ['a_qa', 'a_builtin'] as const;
+/**
+ * One-time repair: some installs were marked "Build-In Bot already added" while
+ * the bot was not in their bot list, so it could never appear. The first load
+ * with this release adds it back once and records this mark; a delete after
+ * that is respected as before.
+ */
+export const BUILTIN_RESTORE_MARK = 'a_builtin@restore1';
 
 function seedBuiltinBots(src: any, base: ConsoleState): any {
   const recorded: string[] = Array.isArray(src.seededBuiltins) ? src.seededBuiltins.map(String) : [];
-  const marker = Array.from(new Set([...recorded, ...SEEDED_BUILTIN_BOTS]));
+  const marker = Array.from(new Set([...recorded, ...SEEDED_BUILTIN_BOTS, BUILTIN_RESTORE_MARK]));
   const agents: any[] = Array.isArray(src.agents) ? src.agents.filter((a: any) => a && typeof a === 'object') : [];
   if (!agents.length) return { ...src, seededBuiltins: marker }; // fresh install: defaults already include them
-  const missing = SEEDED_BUILTIN_BOTS.filter((id) => !recorded.includes(id));
+  const missing: string[] = SEEDED_BUILTIN_BOTS.filter((id) => !recorded.includes(id));
+  if (!recorded.includes(BUILTIN_RESTORE_MARK) && !missing.includes('a_builtin')) missing.push('a_builtin');
   if (!missing.length) return src;
 
   const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -1229,6 +1237,6 @@ export function normalizeState(raw: any): ConsoleState {
     vici,
     tests: cleanTests,
     campaignSlotSeq,
-    seededBuiltins: Array.isArray(src.seededBuiltins) ? Array.from(new Set(src.seededBuiltins.map(String))) : [...SEEDED_BUILTIN_BOTS],
+    seededBuiltins: Array.isArray(src.seededBuiltins) ? Array.from(new Set(src.seededBuiltins.map(String))) : [...SEEDED_BUILTIN_BOTS, BUILTIN_RESTORE_MARK],
   };
 }
