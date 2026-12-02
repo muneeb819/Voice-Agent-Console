@@ -461,7 +461,7 @@ export class OwnAgentSession {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         const chunker = new SentenceChunker();
         let text = '';
-        let calls: Array<{ id: string; name: string; arguments: string }> = [];
+        let calls: Array<{ id: string; name: string; arguments: string; extra_content?: unknown }> = [];
         const stream = this.deps.chat({
           providerType: cfg.providerType,
           model: cfg.model,
@@ -487,7 +487,7 @@ export class OwnAgentSession {
         this.history.push({
           role: 'assistant',
           content: text.trim() || null,
-          ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments } })) } : {}),
+          ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.arguments }, ...(c.extra_content ? { extra_content: c.extra_content } : {}) })) } : {}),
         });
         if (!calls.length) break;
         const results = await this.runFunctions(calls, epoch);

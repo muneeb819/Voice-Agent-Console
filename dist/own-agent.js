@@ -459,7 +459,7 @@ class OwnAgentSession {
                 this.history.push({
                     role: 'assistant',
                     content: text.trim() || null,
-                    ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })) } : {}),
+                    ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments }, ...(c.extra_content ? { extra_content: c.extra_content } : {}) })) } : {}),
                 });
                 if (!calls.length)
                     break;

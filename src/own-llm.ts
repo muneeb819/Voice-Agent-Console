@@ -6,7 +6,8 @@
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null;
-  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
+  // extra_content carries Gemini's thought_signature; Gemini 3 answers 400 if it is not sent back with the tool call.
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string }; extra_content?: unknown }>;
   tool_call_id?: string;
 }
 
@@ -18,7 +19,7 @@ export interface ChatTool {
 
 export type LlmEvent =
   | { type: 'text'; delta: string }
-  | { type: 'tool_calls'; calls: Array<{ id: string; name: string; arguments: string }> };
+  | { type: 'tool_calls'; calls: Array<{ id: string; name: string; arguments: string; extra_content?: unknown }> };
 
 export interface LlmEndpoint {
   baseUrl: string;
@@ -116,7 +117,7 @@ export async function* streamChat(req: ChatRequest): AsyncGenerator<LlmEvent> {
     throw new Error(`The language model answered ${res.status}${detail ? `: ${detail}` : ''}`);
   }
 
-  const calls = new Map<number, { id: string; name: string; arguments: string }>();
+  const calls = new Map<number, { id: string; name: string; arguments: string; extra_content?: unknown }>();
   for await (const data of readSse(res.body)) {
     if (data === '[DONE]') break;
     let chunk: any;
@@ -134,6 +135,7 @@ export async function* streamChat(req: ChatRequest): AsyncGenerator<LlmEvent> {
       if (tc.id) cur.id = tc.id;
       if (tc.function?.name) cur.name += tc.function.name;
       if (tc.function?.arguments) cur.arguments += tc.function.arguments;
+      if (tc.extra_content) cur.extra_content = tc.extra_content;
       calls.set(i, cur);
     }
   }
@@ -142,7 +144,7 @@ export async function* streamChat(req: ChatRequest): AsyncGenerator<LlmEvent> {
       type: 'tool_calls',
       calls: [...calls.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([i, c]) => ({ id: c.id || `call_${i}_${Date.now()}`, name: c.name, arguments: c.arguments || '{}' })),
+        .map(([i, c]) => ({ id: c.id || `call_${i}_${Date.now()}`, name: c.name, arguments: c.arguments || '{}', ...(c.extra_content ? { extra_content: c.extra_content } : {}) })),
     };
   }
 }

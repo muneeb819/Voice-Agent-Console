@@ -37,13 +37,13 @@ async function main() {
     fetchImpl: (async () =>
       sse([
         { choices: [{ delta: { content: 'Hi ' } }] },
-        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'look', arguments: '{"a":' } }] } }] },
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', extra_content: { google: { thought_signature: 'SIG' } }, function: { name: 'look', arguments: '{"a":' } }] } }] },
         { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] } }] },
         '[DONE]',
       ])) as any,
   })) events.push(e);
   assert.deepStrictEqual(events[0], { type: 'text', delta: 'Hi ' });
-  assert.deepStrictEqual(events[1], { type: 'tool_calls', calls: [{ id: 'c1', name: 'look', arguments: '{"a":1}' }] });
+  assert.deepStrictEqual(events[1], { type: 'tool_calls', calls: [{ id: 'c1', name: 'look', arguments: '{"a":1}', extra_content: { google: { thought_signature: 'SIG' } } }] });
   await assert.rejects(
     (async () => { for await (const _ of streamChat({ endpoint: { baseUrl: 'http://x', apiKey: '' }, model: 'm', messages: [], fetchImpl: (async () => new Response('no', { status: 429 })) as any })) {} })(),
     /429/

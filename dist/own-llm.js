@@ -112,6 +112,8 @@ async function* streamChat(req) {
                 cur.name += tc.function.name;
             if (tc.function?.arguments)
                 cur.arguments += tc.function.arguments;
+            if (tc.extra_content)
+                cur.extra_content = tc.extra_content;
             calls.set(i, cur);
         }
     }
@@ -120,7 +122,7 @@ async function* streamChat(req) {
             type: 'tool_calls',
             calls: [...calls.entries()]
                 .sort((a, b) => a[0] - b[0])
-                .map(([i, c]) => ({ id: c.id || `call_${i}_${Date.now()}`, name: c.name, arguments: c.arguments || '{}' })),
+                .map(([i, c]) => ({ id: c.id || `call_${i}_${Date.now()}`, name: c.name, arguments: c.arguments || '{}', ...(c.extra_content ? { extra_content: c.extra_content } : {}) })),
         };
     }
 }
