@@ -81,6 +81,25 @@ function run(): void {
     console.log('✓ Older installs (e.g. Sarah/Nova/Jesica) gain Sentinel + Build-In Bot once; existing bots untouched; deletes respected');
   }
 
+  // ---- Installs marked "already added" while the bot is missing ---------------
+  // (real case: bots Jessica + Athen, seededBuiltins = [a_qa, a_builtin], no Build-In Bot).
+  // The first load of this release restores Build-In Bot once; a later delete sticks.
+  {
+    const stuck: any = JSON.parse(JSON.stringify(defaults));
+    stuck.agents = stuck.agents.filter((a: any) => ['a1', 'a_nova'].includes(a.id));
+    stuck.campaigns = stuck.campaigns.filter((c: any) => ['c1', 'c_nova'].includes(c.id)).map((c: any) => ({ ...c, agentIds: [c.agentId] }));
+    stuck.seededBuiltins = ['a_qa', 'a_builtin'];
+    const fixed = normalizeState(stuck);
+    assert.ok(fixed.agents.some((a) => a.id === 'a_builtin'), 'Build-In Bot is restored when it was marked added but is missing');
+    assert.ok(fixed.campaigns.some((c) => c.id === 'c_builtin' && c.agentId === 'a_builtin'), 'its campaign is restored too');
+    assert.ok(!fixed.agents.some((a) => a.id === 'a_qa'), 'the repair restores only Build-In Bot, not Sentinel');
+    assert.deepEqual(fixed.agents.slice(0, 2).map((a) => a.id), ['a1', 'a_nova'], 'existing bots keep their order');
+    const afterDelete = normalizeState({ ...fixed, agents: fixed.agents.filter((a) => a.id !== 'a_builtin') });
+    assert.ok(!afterDelete.agents.some((a) => a.id === 'a_builtin'), 'a delete after the repair is respected');
+    assert.equal(normalizeState(fixed).agents.length, fixed.agents.length, 'repair is one-time (idempotent)');
+    console.log('✓ A stuck install (marked added, bot missing) gets Build-In Bot back once; later deletes respected');
+  }
+
   console.log('✓ Sentinel QA exists in defaults and the static demo; all campaigns can select it');
   console.log('✓ Chunked evidence, LIMITED REVIEW and INSUFFICIENT EVIDENCE guardrails are present');
   console.log('✓ QA is never a primary VICIdial agent and every composed prompt fits the limit');
