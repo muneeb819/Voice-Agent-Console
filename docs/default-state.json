@@ -3,34 +3,23 @@
   "updatedAt": "2026-11-19T00:00:00.000Z",
   "services": {
     "stt": {
-      "providerId": "s1",
-      "model": "nova-3"
+      "providerId": "s_local",
+      "model": "large-v3-turbo"
     },
     "llm": {
-      "providerId": "l1",
-      "model": "gpt-4o-mini"
+      "providerId": "l3",
+      "model": "gemini-2.5-flash"
     },
     "tts": {
-      "providerId": "t1",
-      "model": "aura-stella-en"
+      "providerId": "t_local",
+      "model": "af_heart"
     }
   },
   "providers": [
     {
-      "id": "s1",
-      "kind": "stt",
-      "name": "Deepgram STT",
-      "type": "deepgram",
-      "models": "nova-3,flux-general-en,flux-general-multi",
-      "endpoint": "",
-      "headers": "{}",
-      "extra": "{}",
-      "mk": "model"
-    },
-    {
       "id": "s_local",
       "kind": "stt",
-      "name": "Local Speech Service (Faster-Whisper STT)",
+      "name": "Self-hosted Speech Service (Faster-Whisper)",
       "type": "speech_service",
       "models": "large-v3-turbo,whisper-1",
       "endpoint": "{{SPEECH_SERVICE_URL}}/v1/audio/transcriptions",
@@ -39,33 +28,22 @@
       "mk": "model"
     },
     {
-      "id": "l1",
-      "kind": "llm",
-      "name": "OpenAI (Deepgram Managed)",
-      "type": "open_ai",
-      "models": "gpt-4o-mini,gpt-4.1-mini,gpt-4.1-nano,gpt-4.1,gpt-4o,gpt-5-mini,gpt-5-nano,gpt-5,gpt-5.1,gpt-5.2,gpt-5.4-mini,gpt-5.4-nano,gpt-5.4,gpt-5.5,gpt-5.6-luna,gpt-5.6-terra,gpt-6-luna",
-      "endpoint": "",
-      "headers": "{}",
-      "extra": "{}",
-      "mk": "model"
-    },
-    {
-      "id": "l2",
-      "kind": "llm",
-      "name": "Anthropic Claude (Deepgram Managed)",
-      "type": "anthropic",
-      "models": "claude-haiku-4-5,claude-haiku-5-5,claude-sonnet-4-5,claude-sonnet-4-6,claude-sonnet-5,claude-sonnet-5-5",
-      "endpoint": "",
-      "headers": "{}",
-      "extra": "{}",
-      "mk": "model"
-    },
-    {
       "id": "l3",
       "kind": "llm",
-      "name": "Google Gemini (Deepgram Managed)",
+      "name": "Google Gemini",
       "type": "google",
-      "models": "gemini-2.5-flash,gemini-2.5-flash-lite,gemini-3-flash-preview,gemini-3.1-flash-lite,gemini-3.1-pro-preview,gemini-3.5-flash,gemini-3.8-flash",
+      "models": "gemini-2.5-flash,gemini-2.5-flash-lite,gemini-2.5-pro,gemini-3-flash-preview,gemini-3.1-flash-lite,gemini-3.1-pro-preview,gemini-3.5-flash,gemini-3.8-flash",
+      "endpoint": "",
+      "headers": "{}",
+      "extra": "{}",
+      "mk": "model"
+    },
+    {
+      "id": "l1",
+      "kind": "llm",
+      "name": "OpenAI (optional)",
+      "type": "open_ai",
+      "models": "gpt-4o-mini,gpt-4.1-mini,gpt-4.1-nano,gpt-4.1,gpt-4o,gpt-5-mini,gpt-5-nano,gpt-5,gpt-5.1,gpt-5.2,gpt-5.4-mini,gpt-5.4-nano,gpt-5.4,gpt-5.5",
       "endpoint": "",
       "headers": "{}",
       "extra": "{}",
@@ -74,31 +52,9 @@
     {
       "id": "l4",
       "kind": "llm",
-      "name": "Groq OSS (Deepgram Managed)",
+      "name": "Groq (optional)",
       "type": "groq",
-      "models": "openai/gpt-oss-20b",
-      "endpoint": "",
-      "headers": "{}",
-      "extra": "{}",
-      "mk": "model"
-    },
-    {
-      "id": "l5",
-      "kind": "llm",
-      "name": "NVIDIA Nemotron (Deepgram Managed)",
-      "type": "nvidia",
-      "models": "nvidia/nemotron-3.5-lightning-30b-a3b",
-      "endpoint": "",
-      "headers": "{}",
-      "extra": "{}",
-      "mk": "model"
-    },
-    {
-      "id": "t1",
-      "kind": "tts",
-      "name": "Deepgram TTS (Flux v2 & Aura v1)",
-      "type": "deepgram",
-      "models": "flux-kit-en,flux-haley-en,flux-alexis-en,flux-sienna-en,flux-miles-en,aura-2-thalia-en,aura-2-andromeda-en,aura-2-apollo-en,aura-stella-en",
+      "models": "openai/gpt-oss-20b,openai/gpt-oss-120b,llama-3.3-70b-versatile",
       "endpoint": "",
       "headers": "{}",
       "extra": "{}",
@@ -107,9 +63,9 @@
     {
       "id": "t_local",
       "kind": "tts",
-      "name": "Local Speech Service (Kokoro + Cloned Voices)",
+      "name": "Self-hosted Speech Service (Kokoro 82M + Clone)",
       "type": "speech_service",
-      "models": "af_heart,af_alloy,af_aoede,af_bella,af_jessica,af_kore,af_nicole,af_nova,af_river,af_sarah,af_sky,am_adam,am_echo,am_eric,am_fenrir,am_liam,am_michael,am_onyx,am_puck,am_santa,bf_alice,bf_emma,bf_isabella,bf_lily,bm_daniel,bm_fable,bm_george,bm_lewis",
+      "models": "af_heart,af_bella,af_nova,af_alloy,af_sarah,af_kore,af_nicole,af_sky,am_adam,am_echo,am_michael,am_onyx,am_liam,bf_alice,bf_emma,bf_isabella,bm_daniel,bm_fable,bm_george",
       "endpoint": "{{SPEECH_SERVICE_URL}}/v1/audio/speech",
       "headers": "{\"Authorization\":\"Bearer {{SPEECH_SERVICE_API_KEY}}\"}",
       "extra": "{}",
@@ -258,7 +214,7 @@
         "selfIntro": "Hi there! I'm Nova, an AI customer support and concierge assistant. I'm happy to chat naturally and help answer general knowledge, everyday, or support questions."
       },
       "stt": {
-        "keyterms": "Nova, Deepgram, barge-in, introduce yourself",
+        "keyterms": "Nova, barge-in, introduce yourself",
         "eot": 0.55,
         "eager": 0.35,
         "eotms": 1800,

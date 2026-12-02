@@ -39,12 +39,12 @@ function socketAddress(socket: dgram.Socket) { return socket.address() as net.Ad
 async function main() {
   const state = getConsoleState();
   const sttProvider = state.providers.find((provider) => provider.kind === 'stt')!;
-  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'open_ai')!;
-  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'deepgram')!;
+  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'google')!;
+  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: sttProvider.id, model: 'nova-3' },
-    llm: { providerId: llmProvider.id, model: 'gpt-4o-mini' },
-    tts: { providerId: ttsProvider.id, model: 'aura-2-thalia-en' },
+    stt: { providerId: sttProvider.id, model: 'large-v3-turbo' },
+    llm: { providerId: llmProvider.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: ttsProvider.id, model: 'af_heart' },
   };
   const campaign = state.campaigns[0];
   assert.ok(campaign, 'Bridge fixture requires an explicit campaign');
@@ -146,10 +146,10 @@ async function main() {
     });
   });
   await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
-  const oldUrl = process.env.DEEPGRAM_AGENT_URL;
+  const oldUrl = process.env.VOICE_AGENT_URL;
   const oldKey = process.env.DEEPGRAM_API_KEY;
   const oldAllowed = process.env.BRIDGE_ALLOWED_IPS;
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic-bridge-key';
   process.env.BRIDGE_ALLOWED_IPS = '127.0.0.1';
   const bridge = new VicidialBridgeService({ host: '127.0.0.1', audioSocketPort: 0, sipPort: 0 });
@@ -369,7 +369,7 @@ async function main() {
     wss.close();
     await new Promise<void>((resolve) => provider.close(() => resolve()));
     await new Promise<void>((resolve) => viciApi.close(() => resolve()));
-    if (oldUrl === undefined) delete process.env.DEEPGRAM_AGENT_URL; else process.env.DEEPGRAM_AGENT_URL = oldUrl;
+    if (oldUrl === undefined) delete process.env.VOICE_AGENT_URL; else process.env.VOICE_AGENT_URL = oldUrl;
     if (oldKey === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = oldKey;
     if (oldAllowed === undefined) delete process.env.BRIDGE_ALLOWED_IPS; else process.env.BRIDGE_ALLOWED_IPS = oldAllowed;
   }

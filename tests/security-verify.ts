@@ -337,6 +337,12 @@ async function run() {
     const probe = http.createServer();
     const fixturePort = await listen(probe);
     await close(probe);
+    // A fresh install now has its services preselected, so seed one unreviewed campaign to prove the gate still blocks.
+    childProcess.execFileSync(process.execPath, ['-e', "const d=require('./dist/db');const s=d.getConsoleState();s.campaigns[0].complianceRules='REVIEW REQUIRED: Add and review campaign-specific compliance and call rules before deployment.';d.saveConsoleState(s);"], {
+      cwd: fixture,
+      env: { ...process.env, VAC_DATA_DIR: outDir, VAC_ENV_FILE: path.join(outDir, '.env') },
+      stdio: 'pipe',
+    });
     const child = childProcess.spawn(process.execPath, [path.join(fixture, 'dist/server.js')], {
       cwd: fixture,
       env: { ...process.env, HOST: '127.0.0.1', PORT: String(fixturePort), BRIDGE_BIND_HOST: '127.0.0.1', AUDIOSOCKET_PORT: '0', BRIDGE_SIP_PORT: '0', VAC_DATA_DIR: outDir, VAC_ENV_FILE: path.join(outDir, '.env'), ADMIN_PASSWORD: 'fixture-admin', TRUST_PROXY: '' },
@@ -349,7 +355,7 @@ async function run() {
       assert.strictEqual(download.status, 409, 'An unreviewed default campaign must not produce a deployable archive');
       const blocked = await download.json() as any;
       assert.strictEqual(blocked.ok, false);
-      assert.ok(blocked.blockers.some((message: string) => /One global (STT|LLM|TTS) provider is selected/i.test(message)), 'The readiness response identifies unconfigured global services rather than a retired automatic-silence code');
+      assert.ok(blocked.blockers.some((message: string) => /campaign/i.test(message)), 'The readiness response names the unreviewed campaign');
       assert.strictEqual(fs.existsSync(path.join(outDir, 'voice-agent-vicibox-release.tar.gz')), false, 'Readiness failure must not create an archive');
     } finally { child.kill(); await waitExit(child); }
     console.log('✓ 6. Real archive download excludes synthetic secrets and unlisted files');

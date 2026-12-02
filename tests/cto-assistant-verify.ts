@@ -3,7 +3,7 @@ import http from 'http';
 import net from 'net';
 import { createServerWithSimulator } from '../src/server';
 import { raiseAlert } from '../src/alerts';
-import { cleanTurns, synthesizeSpeech, synthesizeViaSpeechService, transcribeAudio, transcribeViaSpeechService, runAssistantTool, askAssistant, getVitals } from '../src/cto-assistant';
+import { cleanTurns, synthesizeViaSpeechService, transcribeViaSpeechService, runAssistantTool, askAssistant, getVitals } from '../src/cto-assistant';
 import { getConsoleState } from '../src/db';
 
 (async () => {
@@ -23,7 +23,7 @@ import { getConsoleState } from '../src/db';
   process.env.OWN_LLM_BASE_URL = `http://127.0.0.1:${(llm.address() as net.AddressInfo).port}`;
   process.env.OPENAI_API_KEY = 'sk-SECRET-VALUE-DO-NOT-LEAK';
   process.env.AMI_SECRET = 'ami-SECRET-VALUE-DO-NOT-LEAK';
-  delete process.env.DEEPGRAM_API_KEY;
+  process.env.SPEECH_SERVICE_URL = 'http://127.0.0.1:1'; // nothing answers here
   process.env.BRIDGE_ALLOWED_IPS = '*';
   raiseAlert({ kind: 'transfer_failed', severity: 'critical', title: 'Transfer failed', detail: 'VICIdial: ERROR: no live call (marker-9f3a)', key: 'k1' } as any);
 
@@ -64,8 +64,10 @@ import { getConsoleState } from '../src/db';
 
     const stt = await fetch(base + '/api/assistant/stt', { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: Buffer.from([1, 2, 3]) });
     assert.equal(stt.status, 502);
-    assert.ok(/DEEPGRAM_API_KEY is missing/.test(((await stt.json()) as any).error));
-    console.log('✓ assistant voice: without a Deepgram key the endpoints say exactly what is missing');
+    const sttBody: any = await stt.json();
+    assert.equal(sttBody.ok, false);
+    assert.ok(String(sttBody.error || '').length > 0, 'an unreachable speech service gives a readable error');
+    console.log('✓ assistant voice: without a reachable speech service the endpoint says so');
   } finally {
     server.closeAllConnections?.();
     server.close();
@@ -121,30 +123,17 @@ import { getConsoleState } from '../src/db';
     assert.ok(/2 active/.test(bad.find((c) => c.id === 'active_calls')!.detail));
     const good = getVitals({ ...st, vici: { ...st.vici, amiPort: 5038, amiHost: '5.9.21.61' } } as any, { sipRtpListening: true }, {});
     assert.equal(good.find((c) => c.id === 'ami')!.status, 'pass');
-    assert.equal(base.find((c) => c.id === 'voice_engine')!.status, 'fail', 'Deepgram mode is flagged');
-    const ownV = getVitals(st, null, { VOICE_ENGINE: 'own', SPEECH_SERVICE_URL: 'http://127.0.0.1:8000' });
+    assert.equal(base.find((c) => c.id === 'voice_engine')!.status, 'pass', 'the voice engine is always the speech service + language model');
+    const ownV = getVitals(st, null, { SPEECH_SERVICE_URL: 'http://127.0.0.1:8000' });
     assert.equal(ownV.find((c) => c.id === 'voice_engine')!.status, 'pass');
     assert.equal(ownV.find((c) => c.id === 'speech_service')!.status, 'unknown', 'reachability is never claimed');
-    assert.ok(!/DEEPGRAM/.test(ownV.find((c) => c.id === 'secrets')!.detail), 'no Deepgram key needed in own mode');
+    assert.ok(!/DEEPGRAM/.test(ownV.find((c) => c.id === 'secrets')!.detail), 'no Deepgram key is ever required');
     assert.ok(JSON.parse(runAssistantTool('get_vitals', '{}', st, null)).length >= 9);
     assert.ok(/5\.9\.21\.61/.test(runAssistantTool('get_playbook', '{"id":"console-map"}', st, null)), 'call-flow map is available to the assistant');
     assert.ok(/PASS \/ FAIL \/ UNKNOWN/.test(runAssistantTool('get_playbook', '{"id":"daily-vitals"}', st, null)));
     console.log('✓ assistant vitals: deterministic PASS/FAIL/UNKNOWN checks; AMI port 7788 fails; reachability stays unknown; call-flow map and checklist playbooks present');
   }
 
-  // Deepgram calls with an injected fetch (no network)
-  let call: any;
-  const fakeFetch = (async (url: string, init: any) => {
-    call = { url, init };
-    if (String(url).includes('/listen')) return new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: ' hello there ' }] }] } }), { status: 200 });
-    return new Response(new Uint8Array([9, 8, 7]), { status: 200 });
-  }) as any;
-  assert.equal(await transcribeAudio(Buffer.from([1]), 'audio/webm', 'dg-key', fakeFetch), 'hello there');
-  assert.equal(call.init.headers.Authorization, 'Token dg-key');
-  const mp3 = await synthesizeSpeech('**Status** `ok` # done', 'dg-key', fakeFetch);
-  assert.equal(mp3.length, 3);
-  assert.ok(!/[*`#]/.test(JSON.parse(call.init.body).text), 'markdown symbols are not spoken');
-  await assert.rejects(() => transcribeAudio(Buffer.alloc(0), 'audio/webm', 'k', fakeFetch), /No audio/);
   // Own speech service path (mock fetch only: no real service is contacted).
   const svcSeen: Array<{ url: string; auth: string; body: any }> = [];
   const svcFetch: any = async (url: string, init: any) => {
@@ -162,11 +151,11 @@ import { getConsoleState } from '../src/db';
   const spoken = JSON.parse(svcSeen[1].body);
   assert.equal(spoken.input, 'Hi there');
   assert.equal(spoken.response_format, 'mp3');
-  assert.ok(!svcSeen.some((c) => /deepgram/i.test(c.url)), 'own mode never calls Deepgram');
+  assert.ok(!svcSeen.some((c) => /deepgram/i.test(c.url)), 'Deepgram is never called');
   await assert.rejects(() => transcribeViaSpeechService(Buffer.alloc(0), 'audio/webm', 'http://svc', {}, svcFetch), /No audio/);
   await assert.rejects(() => synthesizeViaSpeechService('  ', 'http://svc', {}, svcFetch), /Nothing to speak/);
   await assert.rejects(() => transcribeViaSpeechService(Buffer.from([1]), 'audio/webm', 'http://svc', {}, (async () => new Response('x', { status: 503 })) as any), /answered 503/);
-  console.log('✓ assistant voice: speech-to-text and text-to-speech requests are built correctly (mocked Deepgram; not run against the real service)');
+  console.log('✓ assistant voice: speech-to-text and text-to-speech requests are built correctly (mocked; not run against the real service)');
   console.log('ALL CTO ASSISTANT CHECKS PASSED');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

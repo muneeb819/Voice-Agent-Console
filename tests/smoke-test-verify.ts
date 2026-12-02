@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { createDefaultState, normalizeState } from '../src/defaults';
 import { smokeTestAgent, smokeTestCampaign } from '../src/smoke-test';
-import { buildDeepgramSettings, promptReachReport, validateAgent } from '../src/settings-builder';
+import { buildAgentSettings, promptReachReport, validateAgent } from '../src/settings-builder';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const base = normalizeState(createDefaultState());
@@ -21,7 +21,7 @@ v2.agents.find((a) => a.id === 'a1')!.prompt += '\nNEW-RULE-A: Always mention th
 v2.campaigns.find((c) => c.id === 'c1')!.complianceRules += '\nNEW-RULE-B: Never discuss pricing.';
 v2.updatedAt = '2026-11-21T03:00:00.000Z';
 const revisions = [{ id: 2, saved_at: v2.updatedAt, state: v2 }, { id: 1, saved_at: '2026-11-21T02:00:00.000Z', state: v1 }];
-const wire = buildDeepgramSettings(v2 as any, v2.agents.find((a) => a.id === 'a1')! as any, v2.campaigns.find((c) => c.id === 'c1')! as any).agent.think.prompt;
+const wire = buildAgentSettings(v2 as any, v2.agents.find((a) => a.id === 'a1')! as any, v2.campaigns.find((c) => c.id === 'c1')! as any).agent.think.prompt;
 assert.ok(wire.includes('NEW-RULE-A') && wire.includes('NEW-RULE-B'), 'saved edits are in the next call prompt');
 let r = smokeTestAgent(v2 as any, 'a1', clone(v2.agents.find((a) => a.id === 'a1')), revisions);
 assert.ok(r.ok, JSON.stringify(r.checks.filter((c) => c.level === 'er')));

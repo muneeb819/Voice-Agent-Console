@@ -42,9 +42,9 @@ function fakeAmi(answers: (cmd: string) => string): Promise<{ port: number; clos
   seeded.vici.sipPort = 5090;
   // a call-ready campaign, as the bridge tests set up
   const stt = seeded.providers.find((p: any) => p.kind === 'stt');
-  const llm = seeded.providers.find((p: any) => p.kind === 'llm' && p.type === 'open_ai');
-  const tts = seeded.providers.find((p: any) => p.kind === 'tts' && p.type === 'deepgram');
-  seeded.services = { stt: { providerId: stt.id, model: 'flux-general-multi' }, llm: { providerId: llm.id, model: 'gpt-4o-mini' }, tts: { providerId: tts.id, model: 'flux-haley-en' } };
+  const llm = seeded.providers.find((p: any) => p.kind === 'llm' && p.type === 'google');
+  const tts = seeded.providers.find((p: any) => p.kind === 'tts' && p.type === 'speech_service');
+  seeded.services = { stt: { providerId: stt.id, model: 'large-v3-turbo' }, llm: { providerId: llm.id, model: 'gemini-2.5-flash' }, tts: { providerId: tts.id, model: 'af_heart' } };
   for (const c of seeded.campaigns) {
     if (!seeded.agents.some((a: any) => a.id === c.agentId)) c.agentId = seeded.agents[0].id;
     c.complianceRules = 'Reviewed bridge test rules: be truthful, avoid unsupported claims, and honor do-not-call requests immediately.';

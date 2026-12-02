@@ -28,7 +28,7 @@ Check in order: bridge listening (snapshot bridge.sipListening); AWS security gr
   },
   'daily-vitals': {
     title: 'Day-start vital checks (run when the owner asks)',
-    body: `When the owner says "vitals", "day start check" or similar: call get_vitals, then report every line as PASS / FAIL / UNKNOWN with the fix for each FAIL. Order: 1 bridge listening, 2 active calls (do not advise restarts if >0), 3 dialer API + AMI settings (AMI port must be 5038), 4 secrets set (Deepgram, LLM key, AMI, VICI API), 5 campaigns call-ready with a transfer target, 6 unacknowledged alerts, 7 recent calls and transfers. UNKNOWN items (dialer reachable, closer reachable on 142.132.249.30:7788) need the owner to press Pre-deployment test on the Vici Bridge page; never mark them PASS yourself. Finish with one line: READY, NOT READY (list blockers), or PARTIAL (unknowns remain).`,
+    body: `When the owner says "vitals", "day start check" or similar: call get_vitals, then report every line as PASS / FAIL / UNKNOWN with the fix for each FAIL. Order: 1 bridge listening, 2 active calls (do not advise restarts if >0), 3 dialer API + AMI settings (AMI port must be 5038), 4 secrets set (Gemini key, speech service, AMI, VICI API), 5 campaigns call-ready with a transfer target, 6 unacknowledged alerts, 7 recent calls and transfers. UNKNOWN items (dialer reachable, closer reachable on 142.132.249.30:7788) need the owner to press Pre-deployment test on the Vici Bridge page; never mark them PASS yourself. Finish with one line: READY, NOT READY (list blockers), or PARTIAL (unknowns remain).`,
   },
   'console-map': {
     title: 'Whole-system map (call flow, hosts, ports)',

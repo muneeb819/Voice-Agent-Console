@@ -68,11 +68,11 @@ export function loadScreeningConfig(env: NodeJS.ProcessEnv = process.env): Scree
       KNOWN_TEST_ENDPOINT: code(env, 'SCREENING_DISPO_TEST_ENDPOINT', 'AA'),
       UNCERTAIN: code(env, 'SCREENING_DISPO_UNCERTAIN', 'NA'),
     },
-    asrModel: String(env.SCREENING_ASR_MODEL || 'nova-3').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60) || 'nova-3',
+    asrModel: String(env.SCREENING_ASR_MODEL || 'large-v3-turbo').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60) || 'large-v3-turbo',
     probeEnabled: flag(env, 'SCREENING_PROBE', true),
     alwaysProbe: flag(env, 'SCREENING_ALWAYS_PROBE', false),
     probeText: String(env.SCREENING_PROBE_TEXT || 'Hello?').replace(/[\r\n]/g, ' ').slice(0, 80),
-    probeVoice: String(env.SCREENING_PROBE_VOICE || 'aura-2-thalia-en').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60) || 'aura-2-thalia-en',
+    probeVoice: String(env.SCREENING_PROBE_VOICE || 'af_heart').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60) || 'af_heart',
     eventSecret: String(env.SCREENING_EVENT_SECRET || ''),
     testEndpoints: parseTestEndpoints(String(env.SCREENING_TEST_ENDPOINTS || '')),
   };

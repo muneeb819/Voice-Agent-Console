@@ -4,12 +4,12 @@
  *
  * Calls read the saved state from the database at call start, so a saved change
  * applies to the next call with no restart. This check proves it using the same
- * builder a phone call uses (buildDeepgramSettings + the opening sequence), and
+ * builder a phone call uses (buildAgentSettings + the opening sequence), and
  * reports anything that would silently stop a change from reaching the call.
  */
 import { phoneBotPool } from './campaign-assignment';
 import type { Agent, Campaign, ConsoleState } from './types';
-import { buildDeepgramSettings, promptReachReport, validateAgent, validateCampaign } from './settings-builder';
+import { buildAgentSettings, promptReachReport, validateAgent, validateCampaign } from './settings-builder';
 import { composeOpening } from './opening';
 import { MAX_CAMPAIGN_RULES } from './persona';
 
@@ -111,7 +111,7 @@ function nextCallChecks(state: ConsoleState, agent: Agent, campaign: Campaign, c
   const push = (level: SmokeLevel, label: string, detail: string) => checks.push({ level, label, detail, group });
   let wire: any;
   try {
-    wire = buildDeepgramSettings(state, agent, campaign);
+    wire = buildAgentSettings(state, agent, campaign);
   } catch (error) {
     push('er', 'Call setup', error instanceof Error ? error.message : String(error));
     return;

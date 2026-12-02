@@ -1,11 +1,10 @@
 /**
  * Consented voice cloning for Voice Lab.
  *
- *  - ElevenLabs (cloud): Instant Voice Cloning. Live calls can use the voice:
- *    Deepgram's Voice Agent speaks through ElevenLabs when the TTS provider is
- *    `eleven_labs` with the voice id in the endpoint URL and the key in headers.
+ *  - ElevenLabs (cloud, optional): Instant Voice Cloning for previews in Voice Lab only; phone calls speak with
+ *    the self-hosted speech service.
  *  - Self-hosted (Chatterbox Turbo in the bundled speech service, NVIDIA GPU):
- *    previews in Voice Lab; not usable as a Deepgram live-call voice.
+ *    usable on live calls (voice id `clone:<id>`).
  *
  * Every clone requires the speaker's name, an explicit permission confirmation
  * and a consent statement. A consent record is kept in SQLite.
@@ -151,7 +150,7 @@ export async function elevenListLibrary(fetchImpl: typeof fetch = fetch): Promis
 
 /**
  * How expressive the live-call voice sounds. ElevenLabs uses a voice's saved
- * settings whenever a request sends none (Deepgram's speak provider sends none),
+ * settings whenever a request sends none (a request that sends none),
  * so these are written onto the voice itself.
  * Lower stability = more emotion and pitch movement; style adds delivery flair.
  */
@@ -219,21 +218,6 @@ export async function elevenDelete(voiceId: string, fetchImpl: typeof fetch = fe
     signal: AbortSignal.timeout(15000),
   }, 'ElevenLabs');
   if (!res.ok && res.status !== 404) throw await elevenError(res);
-}
-
-/** The TTS provider that makes Deepgram's Voice Agent speak with an ElevenLabs voice. */
-export function elevenLabsLiveProvider(voiceId: string, voiceName: string) {
-  return {
-    id: 'p_elevenlabs_clone',
-    kind: 'tts' as const,
-    name: `ElevenLabs — ${voiceName}`.slice(0, 120),
-    type: 'eleven_labs',
-    models: ELEVEN_LIVE_MODELS.join(','),
-    endpoint: `wss://api.elevenlabs.io/v1/text-to-speech/${voiceId}/multi-stream-input`,
-    headers: '{"xi-api-key":"{{ELEVENLABS_API_KEY}}"}',
-    extra: '{}',
-    mk: 'model_id',
-  };
 }
 
 // ─────────────────────────── Self-hosted (Chatterbox) ───────────────────────────

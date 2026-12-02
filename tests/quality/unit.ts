@@ -369,7 +369,7 @@ export async function runUnit() {
   const base = defaults.createDefaultState();
   const secretValues = [process.env.DEEPGRAM_API_KEY!, process.env.ELEVENLABS_API_KEY!, process.env.ADMIN_PASSWORD!];
   const settingsCase = (state: any, agent: any, campaign: any, label: string) => check(label, () => {
-    const out = sb.buildDeepgramSettings(state, agent, campaign);
+    const out = sb.buildAgentSettings(state, agent, campaign);
     const json = JSON.stringify(out);
     for (const s of secretValues) assert.ok(!json.includes(s), 'no secret values in call settings');
     const prompt = out?.agent?.think?.prompt ?? '';

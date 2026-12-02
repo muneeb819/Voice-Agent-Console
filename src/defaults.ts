@@ -76,11 +76,6 @@ function cleanSipHost(value: unknown, maxLength = 255): string {
   return String(value ?? '').trim().replace(/[^A-Za-z0-9.\-:[\]]/g, '').slice(0, maxLength);
 }
 
-// Deepgram Voice Agent listens with either Nova (general purpose) or Flux v2.
-// The Voice Agent's own verified baseline is Nova-3; Flux models remain available.
-export const VOICE_AGENT_STT_MODELS = ['nova-3', 'flux-general-en', 'flux-general-multi'] as const;
-export type VoiceAgentSttModel = (typeof VOICE_AGENT_STT_MODELS)[number];
-
 export const MISSING_CAMPAIGN_RULES = 'REVIEW REQUIRED: Add and review campaign-specific compliance and call rules before deployment.';
 
 export const SPEECH_SERVICE_STT_MODELS = ['large-v3-turbo', 'whisper-1'] as const;
@@ -105,12 +100,6 @@ export const SPEECH_SERVICE_DEFAULT_VOICES = [
   'bm_fable',
   'bm_george',
 ] as const;
-
-export function defaultVoiceAgentSttModel(language?: string): VoiceAgentSttModel {
-  // Nova-3 is multilingual and is the Voice Agent API's default listen model.
-  void language;
-  return 'nova-3';
-}
 
 export function defaultSelfIntroForAgent(id: string, name: string): string {
   return defaultSelfIntro(id, name);
@@ -170,7 +159,19 @@ const objSchema = (properties: Record<string, unknown>, required: string[] = [])
   required,
 });
 
-export const DEEPGRAM_MANAGED_LLM_CATALOG: Array<{ id: string; name: string; provider: string }> = [
+/**
+ * Language models a bot can think with. Google Gemini is the primary; OpenAI and Groq are optional extras.
+ * All three speak the OpenAI-compatible chat protocol the own voice engine uses.
+ */
+export const LLM_MODEL_CATALOG: Array<{ id: string; name: string; provider: string }> = [
+  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'google' },
+  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', provider: 'google' },
+  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', provider: 'google' },
+  { id: 'gemini-3-flash-preview', name: 'Gemini 3.0 Flash Preview', provider: 'google' },
+  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', provider: 'google' },
+  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro Preview', provider: 'google' },
+  { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'google' },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' },
   { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'open_ai' },
   { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', provider: 'open_ai' },
   { id: 'gpt-4.1-nano', name: 'GPT-4.1 nano', provider: 'open_ai' },
@@ -185,31 +186,23 @@ export const DEEPGRAM_MANAGED_LLM_CATALOG: Array<{ id: string; name: string; pro
   { id: 'gpt-5.4-nano', name: 'GPT-5.4 nano', provider: 'open_ai' },
   { id: 'gpt-5.4', name: 'GPT 5.4', provider: 'open_ai' },
   { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'open_ai' },
-  { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', provider: 'open_ai' },
-  { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'open_ai' },
-  { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'open_ai' },
-  { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', provider: 'anthropic' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic' },
-  { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', provider: 'anthropic' },
-  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', provider: 'anthropic' },
-  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', provider: 'anthropic' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' },
-  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'google' },
-  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', provider: 'google' },
-  { id: 'gemini-3-flash-preview', name: 'Gemini 3.0 Flash Preview', provider: 'google' },
-  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', provider: 'google' },
-  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro Preview', provider: 'google' },
-  { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'google' },
-  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' },
   { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', provider: 'groq' },
-  { id: 'nvidia/nemotron-3.5-lightning-30b-a3b', name: 'Nemotron 3.5 Lightning 30B A3B', provider: 'nvidia' },
+  { id: 'openai/gpt-oss-120b', name: 'GPT OSS 120B', provider: 'groq' },
+  { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', provider: 'groq' },
 ];
 
-export const DEEPGRAM_LLM_PROVIDERS = ['open_ai', 'anthropic', 'google', 'groq', 'nvidia'] as const;
+export const LLM_PROVIDER_TYPES = ['google', 'open_ai', 'groq'] as const;
 
-export function deepgramModelsForProviderType(providerType: string): string[] {
-  return DEEPGRAM_MANAGED_LLM_CATALOG.filter((m) => m.provider === providerType).map((m) => m.id);
+export function llmModelsForProviderType(providerType: string): string[] {
+  return LLM_MODEL_CATALOG.filter((m) => m.provider === providerType).map((m) => m.id);
 }
+
+/** The default selection on a fresh install: the self-hosted speech service plus Google Gemini. */
+export const DEFAULT_SERVICES = {
+  stt: { providerId: 's_local', model: 'large-v3-turbo' },
+  llm: { providerId: 'l3', model: 'gemini-2.5-flash' },
+  tts: { providerId: 't_local', model: 'af_heart' },
+} as const;
 
 export function createDefaultState(): ConsoleState {
   return {
@@ -217,18 +210,17 @@ export function createDefaultState(): ConsoleState {
     campaignSlotSeq: 4, // four built-in campaigns use slots 1-4
     seededBuiltins: [...SEEDED_BUILTIN_BOTS],
     updatedAt: new Date().toISOString(),
-    // Intentionally unset: an operator must select and save one global provider/model per service.
+    // Own voice engine by default: self-hosted speech service for listening and speaking, Google Gemini for thinking.
     services: {
-      stt: { providerId: '', model: '' },
-      llm: { providerId: '', model: '' },
-      tts: { providerId: '', model: '' },
+      stt: { ...DEFAULT_SERVICES.stt },
+      llm: { ...DEFAULT_SERVICES.llm },
+      tts: { ...DEFAULT_SERVICES.tts },
     },
     providers: [
-      makeProvider('s1', 'stt', 'Deepgram STT', 'deepgram', VOICE_AGENT_STT_MODELS.join(',')),
       makeProvider(
         's_local',
         'stt',
-        'Local Speech Service (Faster-Whisper)',
+        'Self-hosted Speech Service (Faster-Whisper)',
         'speech_service',
         SPEECH_SERVICE_STT_MODELS.join(','),
         {
@@ -236,46 +228,13 @@ export function createDefaultState(): ConsoleState {
           headers: '{"Authorization":"Bearer {{SPEECH_SERVICE_API_KEY}}"}',
         }
       ),
-      makeProvider(
-        'l1',
-        'llm',
-        'OpenAI (Deepgram Managed)',
-        'open_ai',
-        'gpt-4o-mini,gpt-4.1-mini,gpt-4.1-nano,gpt-4.1,gpt-4o,gpt-5-mini,gpt-5-nano,gpt-5,gpt-5.1,gpt-5.2,gpt-5.4-mini,gpt-5.4-nano,gpt-5.4,gpt-5.5,gpt-5.6-luna,gpt-5.6-terra,gpt-6-luna'
-      ),
-      makeProvider(
-        'l2',
-        'llm',
-        'Anthropic Claude (Deepgram Managed)',
-        'anthropic',
-        'claude-haiku-4-5,claude-haiku-5-5,claude-sonnet-4-5,claude-sonnet-4-6,claude-sonnet-5,claude-sonnet-5-5'
-      ),
-      makeProvider(
-        'l3',
-        'llm',
-        'Google Gemini (Deepgram Managed)',
-        'google',
-        'gemini-2.5-flash,gemini-2.5-flash-lite,gemini-3-flash-preview,gemini-3.1-flash-lite,gemini-3.1-pro-preview,gemini-3.5-flash,gemini-3.8-flash'
-      ),
-      makeProvider('l4', 'llm', 'Groq OSS (Deepgram Managed)', 'groq', 'openai/gpt-oss-20b'),
-      makeProvider(
-        'l5',
-        'llm',
-        'NVIDIA Nemotron (Deepgram Managed)',
-        'nvidia',
-        'nvidia/nemotron-3.5-lightning-30b-a3b'
-      ),
-      makeProvider(
-        't1',
-        'tts',
-        'Deepgram TTS (Flux v2 & Aura v1)',
-        'deepgram',
-        'flux-kit-en,flux-haley-en,flux-alexis-en,flux-sienna-en,flux-miles-en,aura-2-thalia-en,aura-2-andromeda-en,aura-2-apollo-en,aura-stella-en'
-      ),
+      makeProvider('l3', 'llm', 'Google Gemini', 'google', llmModelsForProviderType('google').join(',')),
+      makeProvider('l1', 'llm', 'OpenAI (optional)', 'open_ai', llmModelsForProviderType('open_ai').join(',')),
+      makeProvider('l4', 'llm', 'Groq (optional)', 'groq', llmModelsForProviderType('groq').join(',')),
       makeProvider(
         't_local',
         'tts',
-        'Local Speech Service (Kokoro 82M + Clone)',
+        'Self-hosted Speech Service (Kokoro 82M + Clone)',
         'speech_service',
         SPEECH_SERVICE_DEFAULT_VOICES.join(','),
         {
@@ -486,7 +445,7 @@ export function createDefaultState(): ConsoleState {
           selfIntro: defaultSelfIntroForAgent('a_nova', 'Nova'),
         },
         stt: {
-          keyterms: 'Nova, Deepgram, barge-in, introduce yourself',
+          keyterms: 'Nova, barge-in, introduce yourself',
           eot: 0.55,
           eager: 0.35,
           eotms: 1800,
@@ -911,129 +870,91 @@ export function normalizeState(raw: any): ConsoleState {
   const fnNameMap = new Map(functions.map((f) => [f.name, f.id]));
   const fnIdSet = new Set(functions.map((f) => f.id));
 
-  const providers: Provider[] = Array.isArray(src.providers) && src.providers.length
-    ? src.providers.filter((p: any) => p && typeof p === 'object' && !Array.isArray(p)).map((p: any, idx: number) => {
-        const kind: Provider['kind'] = ['stt', 'llm', 'tts'].includes(p.kind) ? p.kind : 'llm';
-        if (kind === 'llm') {
-          const llmType = DEEPGRAM_LLM_PROVIDERS.includes(p.type) ? String(p.type) : 'open_ai';
-          const allowedModels = deepgramModelsForProviderType(llmType);
-          const allowedSet = new Set(allowedModels);
-          const existingValid = textOr(p.models, '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter((m) => allowedSet.has(m));
-          const mergedModels = Array.from(new Set([...existingValid, ...allowedModels])).join(',');
-          const canonical = base.providers.find((bp) => bp.kind === 'llm' && bp.type === llmType);
-          const cleanName =
-            textOr(p.name, '').includes('BYO') || !textOr(p.name, '').trim()
-              ? canonical?.name || `${llmType} (Deepgram Managed)`
-              : String(p.name);
-          return {
-            id: String(p.id || canonical?.id || `p_llm_${idx + 1}`),
-            kind: 'llm',
-            name: cleanName,
-            type: llmType,
-            models: mergedModels,
-            endpoint: '',
-            headers: '{}',
-            extra: '{}',
-            mk: 'model',
-          };
-        }
-        const isSpeechService = textOr(p.type, '') === 'speech_service';
-        return {
-          id: textOr(p.id, `p_${kind}_${idx + 1}`),
-          kind,
-          name: textOr(p.name, `Provider ${idx + 1}`),
-          type: kind === 'stt' ? (isSpeechService ? 'speech_service' : 'deepgram') : textOr(p.type, 'deepgram'),
-          models:
-            kind === 'stt'
-              ? isSpeechService
-                ? textOr(p.models, SPEECH_SERVICE_STT_MODELS.join(','))
-                : VOICE_AGENT_STT_MODELS.join(',')
-              : textOr(p.models, ''),
-          endpoint: textOr(p.endpoint, ''),
-          headers: typeof p.headers === 'string' ? p.headers : JSON.stringify(p.headers || {}),
-          extra: typeof p.extra === 'string' ? p.extra : JSON.stringify(p.extra || {}),
-          mk: p.mk === 'model_id' ? 'model_id' : 'model',
-        };
-      })
-    : base.providers.map((p) => ({ ...p }));
-
-  // Ensure all 5 canonical Deepgram-Managed LLM providers (open_ai, anthropic, google, groq, nvidia) exist
-  for (const baseLlm of base.providers.filter((p) => p.kind === 'llm')) {
-    if (!providers.some((p) => p.kind === 'llm' && p.type === baseLlm.type)) {
-      const insertIdx = providers.findIndex((p) => p.kind === 'tts');
-      if (insertIdx >= 0) providers.splice(insertIdx, 0, { ...baseLlm });
-      else providers.push({ ...baseLlm });
+  // Providers: the self-hosted speech service for listening and speaking, and Gemini / OpenAI / Groq for thinking.
+  // Anything else saved by an older version (the former cloud speech provider, its managed language models,
+  // third-party voices) is dropped here, and the saved selection falls back to the defaults below.
+  const rawProviders: any[] = Array.isArray(src.providers)
+    ? src.providers.filter((p: any) => p && typeof p === 'object' && !Array.isArray(p))
+    : [];
+  const providers: Provider[] = [];
+  rawProviders.forEach((p: any, idx: number) => {
+    const kind: Provider['kind'] = ['stt', 'llm', 'tts'].includes(p.kind) ? p.kind : 'llm';
+    if (kind === 'llm') {
+      const llmType = (LLM_PROVIDER_TYPES as readonly string[]).includes(p.type) ? String(p.type) : '';
+      if (!llmType) return;
+      const allowedModels = llmModelsForProviderType(llmType);
+      const allowedSet = new Set(allowedModels);
+      const existingValid = textOr(p.models, '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter((m) => allowedSet.has(m));
+      const canonical = base.providers.find((bp) => bp.kind === 'llm' && bp.type === llmType);
+      const oldName = textOr(p.name, '').trim();
+      providers.push({
+        id: String(p.id || canonical?.id || `p_llm_${idx + 1}`),
+        kind: 'llm',
+        name: !oldName || /deepgram|BYO/i.test(oldName) ? canonical?.name || llmType : oldName,
+        type: llmType,
+        models: Array.from(new Set([...existingValid, ...allowedModels])).join(','),
+        endpoint: '',
+        headers: '{}',
+        extra: '{}',
+        mk: 'model',
+      });
+      return;
     }
-  }
+    if (textOr(p.type, '') !== 'speech_service') return; // listening and speaking run on the speech service only
+    providers.push({
+      id: textOr(p.id, `p_${kind}_${idx + 1}`),
+      kind,
+      name: /deepgram/i.test(textOr(p.name, '')) ? textOr(base.providers.find((bp) => bp.kind === kind)?.name, 'Speech service') : textOr(p.name, `Provider ${idx + 1}`),
+      type: 'speech_service',
+      models: kind === 'stt' ? textOr(p.models, SPEECH_SERVICE_STT_MODELS.join(',')) : textOr(p.models, ''),
+      endpoint: textOr(p.endpoint, ''),
+      headers: typeof p.headers === 'string' ? p.headers : JSON.stringify(p.headers || {}),
+      extra: typeof p.extra === 'string' ? p.extra : JSON.stringify(p.extra || {}),
+      mk: p.mk === 'model_id' ? 'model_id' : 'model',
+    });
+  });
 
-  // Keep Deepgram-backed and Local Speech Service TTS routes; drop unsupported legacy BYO TTS providers.
-  for (let i = providers.length - 1; i >= 0; i -= 1) {
-    const p = providers[i];
-    // ElevenLabs is kept only in the exact form Voice Lab cloning creates: the
-    // ElevenLabs streaming endpoint with the key from the stored secret.
-    const isCloneVoice = p.kind === 'tts' && p.type === 'eleven_labs' &&
-      /^wss:\/\/api\.elevenlabs\.io\/v1\/text-to-speech\/[A-Za-z0-9]{8,64}\/multi-stream-input$/.test(textOr(p.endpoint, '')) &&
-      /\{\{ELEVENLABS_API_KEY\}\}/.test(textOr(p.headers, ''));
-    if (p.kind === 'tts' && p.type !== 'deepgram' && p.type !== 'speech_service' && !isCloneVoice) providers.splice(i, 1);
-  }
-
-  // Ensure at least one provider per kind exists, plus built-in Local Speech Service providers (s_local, t_local)
-  for (const kind of ['stt', 'llm', 'tts'] as const) {
-    if (!providers.some((p) => p.kind === kind)) {
-      const fallback = base.providers.find((p) => p.kind === kind)!;
-      providers.push({ ...fallback });
+  // The built-in providers are always present (a fresh install and an upgraded one end up the same).
+  for (const baseProvider of base.providers) {
+    const present = providers.some((p) => p.kind === baseProvider.kind && p.type === baseProvider.type);
+    if (!present) {
+      if (baseProvider.kind === 'llm') {
+        const insertIdx = providers.findIndex((p) => p.kind === 'tts');
+        if (insertIdx >= 0) providers.splice(insertIdx, 0, { ...baseProvider });
+        else providers.push({ ...baseProvider });
+      } else providers.push({ ...baseProvider });
     }
-  }
-  const baseLocalStt = base.providers.find((p) => p.id === 's_local');
-  if (baseLocalStt && !providers.some((p) => p.kind === 'stt' && p.type === 'speech_service')) {
-    const firstSttIdx = providers.findIndex((p) => p.kind === 'stt');
-    providers.splice(firstSttIdx >= 0 ? firstSttIdx + 1 : 1, 0, { ...baseLocalStt });
-  }
-  const baseLocalTts = base.providers.find((p) => p.id === 't_local');
-  if (baseLocalTts && !providers.some((p) => p.kind === 'tts' && p.type === 'speech_service')) {
-    providers.push({ ...baseLocalTts });
   }
 
   const normalizeSelection = (kind: Provider['kind']) => {
     const rawSelection = src.services?.[kind] || {};
-    const provider = providers.find((p) => p.kind === kind && p.id === textOr(rawSelection.providerId, ''));
-    const model = textOr(rawSelection.model, '').trim();
-    if (!provider || !model) return { providerId: '', model: '' };
-    if (kind === 'stt') {
-      if (provider.type === 'speech_service') {
-        const sttModels = provider.models.split(',').map((m) => m.trim()).filter(Boolean);
-        if (!sttModels.includes(model) && (SPEECH_SERVICE_STT_MODELS as readonly string[]).includes(model)) {
-          sttModels.push(model);
-          provider.models = sttModels.join(',');
-        }
-        return sttModels.includes(model) ? { providerId: provider.id, model } : { providerId: '', model: '' };
+    const choose = (providerId: string, rawModel: string) => {
+      const provider = providers.find((p) => p.kind === kind && p.id === providerId);
+      const model = String(rawModel || '').trim();
+      if (!provider || !model) return null;
+      if (kind === 'llm') {
+        return llmModelsForProviderType(provider.type).includes(model) ? { providerId: provider.id, model } : null;
       }
-      return provider.type === 'deepgram' && VOICE_AGENT_STT_MODELS.includes(model as VoiceAgentSttModel)
-        ? { providerId: provider.id, model }
-        : { providerId: '', model: '' };
-    }
-    if (kind === 'llm') {
-      return deepgramModelsForProviderType(provider.type).includes(model)
-        ? { providerId: provider.id, model }
-        : { providerId: '', model: '' };
-    }
-    const allowedModels = provider.models.split(',').map((entry) => entry.trim()).filter(Boolean);
-    if (!allowedModels.includes(model) && provider.type === 'deepgram' && /^(flux|aura)-/i.test(model)) {
-      allowedModels.push(model);
-      provider.models = allowedModels.join(',');
-    }
-    if (
-      !allowedModels.includes(model) &&
-      provider.type === 'speech_service' &&
-      /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(model)
-    ) {
-      allowedModels.push(model);
-      provider.models = allowedModels.join(',');
-    }
-    return allowedModels.includes(model) ? { providerId: provider.id, model } : { providerId: '', model: '' };
+      const allowedModels = provider.models.split(',').map((entry) => entry.trim()).filter(Boolean);
+      if (kind === 'stt' && !allowedModels.includes(model) && (SPEECH_SERVICE_STT_MODELS as readonly string[]).includes(model)) {
+        allowedModels.push(model);
+        provider.models = allowedModels.join(',');
+      }
+      if (kind === 'tts' && !allowedModels.includes(model) && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(model)) {
+        allowedModels.push(model);
+        provider.models = allowedModels.join(',');
+      }
+      return allowedModels.includes(model) ? { providerId: provider.id, model } : null;
+    };
+    // A saved choice that is still valid stays; anything else (including a removed provider) takes the default.
+    return (
+      choose(textOr(rawSelection.providerId, ''), textOr(rawSelection.model, '')) ||
+      choose(DEFAULT_SERVICES[kind].providerId, DEFAULT_SERVICES[kind].model) ||
+      { providerId: '', model: '' }
+    );
   };
   const services: ConsoleState['services'] = {
     stt: normalizeSelection('stt'),

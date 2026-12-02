@@ -1,9 +1,9 @@
-# 🎙️ Voice Agent Console — Deepgram Voice Agent API + Universal VICIdial Bridge
+# 🎙️ Voice Agent Console — Self-hosted Speech Service + Google Gemini + Universal VICIdial Bridge
 
 Unified production **Node.js + TypeScript** platform combining:
 1. **Multi-Agent & Multi-Campaign Configuration Console** (`SQLite WAL` + JSON mirror + revision history + 18-rule pre-flight schema validator)
-2. **Live Deepgram Voice Lab** (139 real `Flux v2` & `Aura-2 / v1` voices, studio `.wav` preview proxy, live TTS greeting synthesizer, and 1-click **"Set as Agent Voice"**)
-3. **Live Bot browser voice test** (`/ws/simulator`, WebAudio `16 kHz`/`24 kHz` wideband or `8 kHz` test audio, using the Deepgram Voice Agent API; not a live telephone call)
+2. **Voice Lab** (Kokoro stock voices and cloned voices from your own speech service, live preview synthesizer, per-bot voice)
+3. **Live Bot browser voice test** (`/ws/simulator`, WebAudio `16 kHz`/`24 kHz` wideband or `8 kHz` test audio, speech service listens and speaks, Google Gemini thinks; not a live telephone call)
 4. **Co-Located Universal VICIdial Bridge** (`SIP + RTP G.711 μ-law` on UDP `:5062` for **all** Asterisk 13/16/18+ ViciBox servers **+** native Asterisk 18+ `AudioSocket` on TCP `:9092`)
 5. **Production Hardening, Stereo `.wav` Call Recordings & Supervisor Wallboard** (`ADMIN_PASSWORD` auth with localhost Asterisk whitelist, `BRIDGE_ALLOWED_IPS` & `maxCalls` guards, 2-channel `8 kHz` `.wav` recording playback, CSV CDR reports, live supervisor `Force Transfer` / `Force Hangup`, and custom HTTP Webhook tool execution)
 
@@ -27,13 +27,13 @@ voice-agent-console/
 │   ├── server.ts                 # Unified Express + WebSocket upgrade server (:533)
 │   ├── types.ts                  # Shared TypeScript interfaces
 │   ├── defaults.ts               # Default console state & legacy vac-v2 state migration
-│   ├── settings-builder.ts       # Deepgram Settings builder, 18-rule validator & ViciBox dialplan generator
+│   ├── settings-builder.ts       # Voice-agent Settings builder, 18-rule validator & ViciBox dialplan generator
 │   ├── greetings.ts              # Validated CSV-derived greeting catalog loader
 │   ├── opening.ts                # Shared opening-composer/timing adapter
-│   ├── env-store.ts              # Server .env secret manager, sanitizer & Deepgram connection verifier
+│   ├── env-store.ts              # Server .env secret manager, sanitizer & Gemini key verifier
 │   ├── db.ts                     # SQLite WAL persistence, revisions, CDRs, analytics & CSV exporter
-│   ├── deepgram-catalog.ts       # Live Deepgram /v2/models + /v1/models catalog & TTS synthesizer
-│   ├── live-simulator.ts         # Browser <-> Deepgram Voice Agent WebSocket proxy & comfort-silence streamer
+│   ├── voice-catalog.ts          # Kokoro stock voice catalog for the self-hosted speech service
+│   ├── live-simulator.ts         # Browser <-> own voice engine WebSocket proxy & comfort-silence streamer
 │   ├── g711.ts                   # ITU-T G.711 μ-law <-> linear16 LUT codec, RTP framing & RFC 4733 DTMF
 │   ├── vici-client.ts            # VICIdial CallerID parser + Non-Agent API & Agent API (ra_call_control) client
 │   ├── ami-client.ts             # Asterisk Manager Interface (:5038) TCP client (Ping, Redirect, Hangup)
@@ -59,7 +59,7 @@ voice-agent-console/
 │   ├── bridge-opening-verify.ts  # Local AudioSocket/SIP+RTP timing and playback-drain fixtures
 │   ├── greetings-verify.ts       # Catalog, rotation, fallback and selection logging
 │   ├── step1-verify.ts           # Catalog, TTS, schema & UI bug regressions, SQLite
-│   ├── step2-verify.ts           # Simulator WS, comfort silence & optional live Deepgram
+│   ├── step2-verify.ts           # Simulator WS and comfort silence
 │   ├── step3-verify.ts           # G.711/RTP, mock bridge, AMI & Vici APIs
 │   └── step4-verify.ts           # Auth, guards, recordings, webhooks & mock Medicare scenarios
 │   └── hardening-verify.ts       # Stable campaign slots, credential-routing RBAC, RTP watchdog/NAT/port range
@@ -104,7 +104,7 @@ evidence. Details: **[`docs/QA-SUPERVISOR.md`](./docs/QA-SUPERVISOR.md)**.
 ```bash
 npm install
 cp .env.example .env
-# Add DEEPGRAM_API_KEY=... to .env (or configure via "🔑 API Keys" in the web UI)
+# Add GEMINI_API_KEY=... to .env (or configure via "🔑 API Keys" in the web UI)
 
 npm run build
 npm start
@@ -135,7 +135,7 @@ The original CSV is the source for the two browser catalogs. After intentionally
 
 ### Live Bot and test history
 
-1. In **Plug-ins**, select and save supported STT, LLM and TTS providers/models; set `DEEPGRAM_API_KEY` under **API Keys**. In **Live Bot**, choose an agent and start a microphone or speaker-and-text browser test. The status changes to connected only after Deepgram accepts the settings. A working provider account, browser audio permission and network access are required; provider usage can incur charges.
+1. In **Plug-ins**, select and save supported STT, LLM and TTS providers/models; set `GEMINI_API_KEY` under **API Keys**. In **Live Bot**, choose an agent and start a microphone or speaker-and-text browser test. The status changes to connected only after the voice engine accepts the settings. A running speech service, a Gemini key, browser audio permission and network access are required; provider usage can incur charges.
 2. This is a **browser test, not a VICIdial telephone call**. Its transfer, disposition and DNC function requests are reported as not executed. The `end_call` function ends the browser test. Custom webhooks are off by default: explicitly enable them for a test only if their real external side effects are acceptable. Webhook redirects are rejected rather than followed; configure the final endpoint directly. Static-host mode cannot run those server-side webhooks.
 3. Audio recording for a **new** Live Bot test is **off by default**. If everyone whose voice may be captured has consented, check **Record audio for this test**, then start the test. The choice resets when the test ends. Go to **Recent Browser Test History** for the same agent, choose **Load audio recording**, and use the player or download link. Expand **Show all retained tests** if needed. A recording can be deleted without deleting the transcript; **Clear History** deletes that agent's history and attached recordings. Older tests made without recording have no audio and cannot be recovered. Older sandbox/local-speech transcripts were scripted and are labeled as such.
 4. VICIdial bridge calls and bridge loopback tests are a separate path. When a bridge entry has a recording, find it under **Wallboard → Stereo 8 kHz Call Recordings & SQLite CDR Archive** (or **Vici Bridge → Recent SQLite Bridge Call CDRs**) and use the audio player or `.wav` download. A mock-AI bridge recording may contain synthetic test audio rather than an intelligible conversation. Recordings are retained separately from browser test logs. Verify consent and recording requirements for your jurisdiction before making calls.
@@ -163,13 +163,13 @@ The **Dashboard** is the first navigation item and the default page; existing `?
 - Configuration edits are explicit-save. Moving between sections does not force a save or discard the draft; the bottom-right **Save & Verify** dock appears only while changes need saving or a failed save needs retry. **Discard** restores the last saved state. The original tab can recover its own unsaved draft after a reload, but static-demo saved settings still live only in that browser profile.
 - **Fleet Matrix** starts with campaign names only. Selecting a campaign opens its live activity badge, configuration readiness, assigned bots, and retained-call analytics. **Active** means the connected bridge currently reports a live call for that campaign; **Inactive** means it reports none. Static demos show **Status unavailable** rather than inventing production activity. Analytics cover retained records only (up to 200 bridge calls and 100 browser tests across the console), not lifetime totals.
 
-See [opening test results](docs/reports/OPENING-TEST-RESULTS.md) for this release's commands, results and limitations. The tests use temporary data and environment files, loopback ports, synthetic credentials and mocked services. External `fetch` calls are blocked by default and the live Deepgram test is reported as skipped. A live run may incur provider charges and requires explicit opt-in with `VAC_TEST_LIVE=1` and a test key:
+See [opening test results](docs/reports/OPENING-TEST-RESULTS.md) for this release's commands, results and limitations. The tests use temporary data and environment files, loopback ports, synthetic credentials and mocked services. External `fetch` calls are blocked by default and live-provider checks are skipped. A live run may incur provider charges and requires explicit opt-in with `VAC_TEST_LIVE=1` and a test key:
 
 ```bash
 npm run build
 npm test
 # Only with permission and a dedicated test key:
-# VAC_TEST_LIVE=1 DEEPGRAM_API_KEY=... npm test
+# VAC_TEST_LIVE=1 npm test
 ```
 
 ## Audit, remediation and EC2 readiness
@@ -244,7 +244,7 @@ cd /tmp/voice-agent-console
 sudo bash deploy/vicibox-install.sh
 ```
 
-Then populate `/opt/voice-agent-console/.env` (`DEEPGRAM_API_KEY`, `VICI_API_PASS`, `AMI_SECRET`) and restart:
+Then populate `/opt/voice-agent-console/.env` (`GEMINI_API_KEY`, `VICI_API_PASS`, `AMI_SECRET`) and restart:
 
 ```bash
 sudo systemctl restart voice-agent-bridge.service

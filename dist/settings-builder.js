@@ -3,10 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.isPlainObject = isPlainObject;
 exports.parseJsonObject = parseJsonObject;
 exports.parseJsonSchema = parseJsonSchema;
-exports.isValidFluxSpeed = isValidFluxSpeed;
-exports.normalizeFluxSpeed = normalizeFluxSpeed;
 exports.allowedCampaignDispositionCodes = allowedCampaignDispositionCodes;
-exports.buildDeepgramSettings = buildDeepgramSettings;
+exports.buildAgentSettings = buildAgentSettings;
 exports.promptReachReport = promptReachReport;
 exports.validateAgent = validateAgent;
 exports.isValidCallingWindow = isValidCallingWindow;
@@ -67,20 +65,6 @@ function parseJsonSchema(raw) {
         },
     };
 }
-function isValidFluxSpeed(speed) {
-    if (!Number.isFinite(speed) || speed < 0.5 || speed > 1.5)
-        return false;
-    const scaled = Math.round(speed * 20);
-    return Math.abs(speed * 20 - scaled) < 1e-6;
-}
-// Flux TTS accepts speed only in 0.05 increments. Settings can also arrive
-// from imported or older browser state, so normalize before sending them to
-// Deepgram instead of allowing a speak failure to terminate the greeting.
-function normalizeFluxSpeed(speed) {
-    const safeSpeed = Number.isFinite(speed) ? speed : 1;
-    const clamped = Math.min(1.5, Math.max(0.5, safeSpeed));
-    return Math.round(clamped * 20) / 20;
-}
 function allowedCampaignDispositionCodes(campaign) {
     return String(campaign?.dispos || '')
         .split(/[ ,\t\r\n]+/)
@@ -88,7 +72,7 @@ function allowedCampaignDispositionCodes(campaign) {
         .filter(Boolean)
         .filter((code, index, all) => all.indexOf(code) === index);
 }
-function buildDeepgramSettings(state, agent, explicitCampaign, options) {
+function buildAgentSettings(state, agent, explicitCampaign, options) {
     const sp = state.providers.find((p) => p.kind === 'stt' && p.id === state.services?.stt?.providerId) || {};
     const lp = state.providers.find((p) => p.kind === 'llm' && p.id === state.services?.llm?.providerId) || {};
     const tp = state.providers.find((p) => p.kind === 'tts' && p.id === state.services?.tts?.providerId) || {};
@@ -102,67 +86,23 @@ function buildDeepgramSettings(state, agent, explicitCampaign, options) {
     const linkedCampaign = explicitCampaign
         ? assignedExplicitCampaign
         : linkedCampaigns.length === 1 ? linkedCampaigns[0] : undefined;
-    // 1. Listen (STT) — Nova-3 / Flux v2 for Deepgram, or Faster-Whisper for Local Speech Service.
+    // 1. Listen (STT) — Faster-Whisper on the self-hosted speech service.
     const selectedSttModel = String(state.services?.stt?.model || '').trim();
     const isSpeechServiceStt = sp.type === 'speech_service';
     const spModels = String(sp.models || '')
         .split(',')
         .map((m) => m.trim())
         .filter(Boolean);
-    const sttModel = isSpeechServiceStt
-        ? spModels.includes(selectedSttModel)
-            ? selectedSttModel
-            : ''
-        : defaults_1.VOICE_AGENT_STT_MODELS.includes(selectedSttModel)
-            ? selectedSttModel
-            : '';
-    const isFluxListen = !isSpeechServiceStt && sttModel.startsWith('flux-');
-    const listenProvider = {
-        type: sttModel ? (isSpeechServiceStt ? 'speech_service' : sp.type === 'deepgram' ? 'deepgram' : '') : '',
-        model: sttModel,
-    };
-    if (isFluxListen) {
-        listenProvider.version = 'v2';
-        listenProvider.eot_threshold = Number(agent.stt.eot);
-        listenProvider.eager_eot_threshold = Number(agent.stt.eager);
-        listenProvider.eot_timeout_ms = Math.round(Number(agent.stt.eotms));
-        if (sttModel === 'flux-general-multi' && agent.language) {
-            listenProvider.language_hints = agent.language
-                .split(',')
-                .map((s) => s.trim())
-                .filter(Boolean);
-        }
-        const keyterms = (agent.stt.keyterms || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean);
-        if (keyterms.length > 0)
-            listenProvider.keyterms = keyterms;
-    }
+    const sttModel = isSpeechServiceStt && spModels.includes(selectedSttModel) ? selectedSttModel : '';
+    const listenProvider = { type: sttModel ? 'speech_service' : '', model: sttModel };
     const spExtra = parseJsonObject(sp.extra || '{}');
     if (spExtra.ok)
         Object.assign(listenProvider, spExtra.value);
-    // Plugin extras may add provider options, but never replace the saved
-    // provider/model. Nova listen accepts only the provider/model pair, so
-    // Flux-only fields are stripped there to keep the payload wire-exact.
-    listenProvider.type = sttModel ? (isSpeechServiceStt ? 'speech_service' : sp.type === 'deepgram' ? 'deepgram' : '') : '';
+    // Plugin extras may add provider options, but never replace the saved provider/model.
+    listenProvider.type = sttModel ? 'speech_service' : '';
     listenProvider.model = sttModel;
     delete listenProvider.language;
     delete listenProvider.smart_format;
-    if (!isFluxListen) {
-        delete listenProvider.version;
-        delete listenProvider.eot_threshold;
-        delete listenProvider.eager_eot_threshold;
-        delete listenProvider.eot_timeout_ms;
-        delete listenProvider.language_hints;
-        delete listenProvider.keyterms;
-    }
-    else {
-        listenProvider.version = 'v2';
-        if (sttModel !== 'flux-general-multi') {
-            delete listenProvider.language_hints;
-        }
-    }
     const listen = { provider: listenProvider };
     if (isSpeechServiceStt && sp.endpoint && sp.endpoint.trim()) {
         const shdrs = parseJsonObject(sp.headers || '{}');
@@ -173,11 +113,11 @@ function buildDeepgramSettings(state, agent, explicitCampaign, options) {
     }
     // 2. Think (LLM)
     const selectedLlmModel = String(state.services?.llm?.model || '').trim();
-    const llmModel = (0, defaults_1.deepgramModelsForProviderType)(lp.type || '').includes(selectedLlmModel) ? selectedLlmModel : '';
+    const llmModel = (0, defaults_1.llmModelsForProviderType)(lp.type || '').includes(selectedLlmModel) ? selectedLlmModel : '';
     const thinkProvider = {
         type: lp.kind === 'llm' ? lp.type || '' : '',
     };
-    // Deepgram-managed selection is global; never fall back to an agent's legacy model.
+    // The model is the one global selection; never fall back to an agent's legacy model.
     if (llmModel)
         thinkProvider.model = llmModel;
     if (lp.type === 'open_ai' && /^gpt-5/.test(llmModel)) {
@@ -232,92 +172,25 @@ function buildDeepgramSettings(state, agent, explicitCampaign, options) {
         prompt: (0, persona_1.composeBehavioralPrompt)(agent, linkedCampaign),
         functions: fns,
     };
-    // LLMs are Deepgram-managed only; do not expose per-plugin BYO endpoints to agents.
-    // 3. Speak (TTS)
-    // A bot's own voice wins when the chosen TTS provider can speak it; otherwise the global voice is used.
+    // 3. Speak (TTS) — the self-hosted speech service (Kokoro voices or a cloned voice).
+    // A bot's own voice wins when the speech service can speak it; otherwise the global voice is used.
     const botVoice = String(agent.tts?.voice || '').trim();
     const selectedTtsModel = botVoice && (0, voice_pick_1.voiceFitsProvider)(botVoice, tp.type || '') ? botVoice : String(state.services?.tts?.model || '').trim();
     const availableTtsModels = String(tp.models || '').split(',').map((entry) => entry.trim()).filter(Boolean);
-    const isDeepgramVoice = tp.type === 'deepgram' && /^(flux|aura)-/i.test(selectedTtsModel);
     const isSpeechServiceVoice = tp.type === 'speech_service' && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(selectedTtsModel);
-    const ttsModel = tp.kind === 'tts' && (availableTtsModels.includes(selectedTtsModel) || isDeepgramVoice || isSpeechServiceVoice)
+    const ttsModel = tp.kind === 'tts' && tp.type === 'speech_service' && (availableTtsModels.includes(selectedTtsModel) || isSpeechServiceVoice)
         ? selectedTtsModel
         : '';
-    const speakProvider = {
-        type: tp.kind === 'tts' ? tp.type || '' : '',
-    };
-    const modelKey = tp.type === 'deepgram' || tp.type === 'open_ai' || tp.type === 'speech_service' ? 'model' : tp.mk || 'model_id';
-    if (tp.type && ttsModel && tp.type !== 'aws_polly') {
-        speakProvider[modelKey] = ttsModel;
-    }
-    if (tp.type === 'deepgram' && ttsModel) {
-        // Voice Agent speak provider: exactly {type, version, model}.
-        // Aura voices are v1, Flux voices are v2 (the verified baseline).
-        speakProvider.version = ttsModel.startsWith('flux') ? 'v2' : 'v1';
-    }
-    else if (tp.type === 'cartesia') {
-        speakProvider.speed = Number(agent.tts.speed);
-    }
-    const tpExtra = parseJsonObject(tp.extra || '{}');
-    if (tpExtra.ok && tp.type !== 'deepgram') {
-        const extraCopy = { ...tpExtra.value };
-        Object.assign(speakProvider, extraCopy);
-    }
-    // Plugin extras may add provider options, but the saved global choice is authoritative.
-    speakProvider.type = tp.type || '';
-    delete speakProvider.model;
-    delete speakProvider.model_id;
-    if (tp.type === 'deepgram') {
-        for (const k of Object.keys(speakProvider))
-            delete speakProvider[k];
-        speakProvider.type = ttsModel ? 'deepgram' : '';
-        if (ttsModel) {
-            speakProvider.version = ttsModel.startsWith('flux') ? 'v2' : 'v1';
-            speakProvider.model = ttsModel;
-            // Flux voices take the bot's own speed and expressivity on live calls
-            // (Deepgram: speed 0.5-1.5 in 0.05 steps; expressivity -2..2, 0 = the voice's tuned delivery).
-            if (ttsModel.startsWith('flux')) {
-                const speed = normalizeFluxSpeed(Number(agent.tts.speed));
-                if (speed !== 1)
-                    speakProvider.speed = speed;
-                const expr = Math.round(Number(agent.tts.expr));
-                if (Number.isInteger(expr) && expr >= -2 && expr <= 2 && expr !== 0)
-                    speakProvider.expressivity = expr;
-            }
-        }
-        else {
-            speakProvider.model = '';
-        }
-    }
-    else if (tp.type && ttsModel && tp.type !== 'aws_polly') {
-        speakProvider[modelKey] = ttsModel;
-    }
+    const speakProvider = { type: ttsModel ? 'speech_service' : '' };
     const speak = { provider: speakProvider };
-    // Self-hosted voice (the operator's own speech service on their GPU server):
-    // Deepgram calls it as an OpenAI-compatible endpoint. The provider's endpoint
-    // must be the server's public HTTPS address; the bot's expressiveness and
-    // variation ride along as query parameters (Chatterbox exaggeration/temperature).
-    const selfHostedBase = String(tp.endpoint || '').trim().replace(/\/+$/, '').replace(/\/v1\/audio\/speech$/, '');
-    if (tp.type === 'speech_service' && ttsModel) {
-        for (const k of Object.keys(speakProvider))
-            delete speakProvider[k];
-        speakProvider.type = 'open_ai';
+    if (ttsModel) {
         speakProvider.model = ttsModel.startsWith('clone:') ? 'chatterbox' : 'kokoro';
         speakProvider.voice = ttsModel;
-        const q = new URLSearchParams({
-            speed: String(Math.min(4, Math.max(0.25, Number(agent.tts.speed) || 1))),
-            exaggeration: String(Math.min(2, Math.max(0.25, Number(agent.tts.expressiveness ?? 0.5)))),
-            temperature: String(Math.min(1.5, Math.max(0.3, Number(agent.tts.variation ?? 0.8)))),
-        });
-        speak.endpoint = /^https:\/\//i.test(selfHostedBase)
-            ? { url: `${selfHostedBase}/v1/audio/speech?${q.toString()}`, headers: { Authorization: 'Bearer {{SPEECH_SERVICE_API_KEY}}' } }
-            : { url: '', headers: {} };
-    }
-    else if (tp.endpoint && tp.endpoint.trim()) {
-        const hdrs = parseJsonObject(tp.headers || '{}');
-        speak.endpoint = {
-            url: tp.endpoint.trim(),
-            headers: hdrs.ok ? hdrs.value : {},
+        // How the voice should sound travels with the settings: the bot's speed, expressiveness and variation.
+        speak.style = {
+            speed: Math.min(4, Math.max(0.25, Number(agent.tts.speed) || 1)),
+            exaggeration: Math.min(2, Math.max(0.25, Number(agent.tts.expressiveness ?? 0.5))),
+            temperature: Math.min(1.5, Math.max(0.3, Number(agent.tts.variation ?? 0.8))),
         };
     }
     // The saved opening supplies the identity. A library draw varies its short
@@ -382,23 +255,15 @@ function validateAgent(state, agent) {
         push((0, voice_pick_1.voiceFitsProvider)(ownVoice, tp?.type || ''), `This bot's own voice "${ownVoice}" can be spoken by the selected TTS provider (otherwise the global voice is used)`);
     }
     // STT validations
-    const isLocalStt = Boolean(sp && sp.type === 'speech_service');
     const spAllowedStt = sp ? sp.models.split(',').map((s) => s.trim()).filter(Boolean) : [];
-    push(Boolean(sp && sp.type === 'deepgram'), isLocalStt
-        ? 'Global STT is set to Local Speech Service, but Deepgram Voice Agent can only listen with Deepgram models. Set STT to Deepgram Nova-3 or Flux (your local voice and Deepgram LLM keep working)'
-        : 'Global STT provider is Deepgram (required by Voice Agent API)');
-    push(Boolean(sp &&
-        (isLocalStt
-            ? spAllowedStt.includes(sttModel)
-            : defaults_1.VOICE_AGENT_STT_MODELS.includes(sttModel))), isLocalStt
-        ? `Global STT model "${sttModel || 'not selected'}" is supported by Local Speech Service`
-        : `Global STT model "${sttModel || 'not selected'}" is supported by Voice Agent (Nova-3 or Flux v2)`);
+    push(Boolean(sp && sp.type === 'speech_service'), 'Global STT provider is the self-hosted speech service (Faster-Whisper)');
+    push(Boolean(sp && spAllowedStt.includes(sttModel)), `Global STT model "${sttModel || 'not selected'}" is supported by the speech service`);
     // Drafts from the editor can carry a missing or non-text field; validate it as text.
     const greetingText = typeof agent.greeting === 'string' ? agent.greeting : '';
     const promptText = typeof agent.prompt === 'string' ? agent.prompt : '';
     push(greetingText.trim().length > 10, 'Greeting is set (> 10 chars)');
     const maxPromptOk = promptText.trim().length > 0 && promptText.length <= 25000;
-    push(maxPromptOk, 'System prompt is non-empty and within Deepgram 25,000-char managed limit');
+    push(maxPromptOk, 'System prompt is non-empty and within the 25,000-character limit');
     // Over budget, the composer shortens the instructions from the END, so newly
     // added lines were dropped without any warning. Report it per campaign.
     for (const campaign of state.campaigns.filter((c) => (0, campaign_assignment_1.campaignHasAgent)(c, agent.id))) {
@@ -410,49 +275,22 @@ function validateAgent(state, agent) {
             push(false, `On campaign “${campaign.name}”, the call prompt is ${r.phoneChars.toLocaleString('en-US')} characters with the opening — over the 25,000 limit, so calls cannot start`);
         }
     }
-    if (sttModel.startsWith('flux')) {
-        const eot = Number(agent.stt.eot);
-        const eager = Number(agent.stt.eager);
-        const eotms = Number(agent.stt.eotms);
-        push(eot >= 0.5 && eot <= 1.0, `Flux STT eot_threshold (${eot}) is within 0.5–1.0`);
-        push(eager >= 0.3 && eager <= 0.9, `Flux STT eager_eot_threshold (${eager}) is within 0.3–0.9`);
-        push(eager <= eot, `eager_eot_threshold (${eager}) ≤ eot_threshold (${eot})`);
-        push(Number.isInteger(eotms) && eotms >= 500, `eot_timeout_ms (${eotms} ms) is a valid integer ≥ 500`);
-        push(!agent.stt.smartFormat, 'smart_format is disabled (not supported with Flux v2 STT)');
-    }
-    // LLM validations (strictly Deepgram-managed LLM providers & models)
-    const dgManagedProviders = ['open_ai', 'anthropic', 'google', 'groq', 'nvidia'];
-    push(Boolean(lp && dgManagedProviders.includes(lp.type) && !lp.endpoint.trim()), `Selected global LLM provider (${lp?.name || 'none'}) is natively managed by Deepgram (no BYO endpoint)`);
-    const allowedModels = lp ? (0, defaults_1.deepgramModelsForProviderType)(lp.type) : [];
-    push(Boolean(lp && allowedModels.includes(llmModel)), `Selected global LLM model "${llmModel || 'not selected'}" is offered by the chosen Deepgram-managed provider`);
+    // LLM validations: a supported provider (Google Gemini, OpenAI or Groq) and one of its models.
+    const supportedLlmTypes = ['google', 'open_ai', 'groq'];
+    push(Boolean(lp && supportedLlmTypes.includes(lp.type) && !lp.endpoint.trim()), `Selected global LLM provider (${lp?.name || 'none'}) is Google Gemini, OpenAI or Groq`);
+    const allowedModels = lp ? (0, defaults_1.llmModelsForProviderType)(lp.type) : [];
+    push(Boolean(lp && allowedModels.includes(llmModel)), `Selected global LLM model "${llmModel || 'not selected'}" is offered by the chosen provider`);
     // TTS validations
-    const ttsNeedsEndpoint = Boolean(tp && !['deepgram', 'cartesia'].includes(tp.type));
-    push(Boolean(tp && (!ttsNeedsEndpoint || tp.endpoint.trim())), `TTS endpoint configured where required (${tp?.type || 'no provider'})`);
+    push(Boolean(tp && tp.type === 'speech_service'), `Global TTS provider is the self-hosted speech service (${tp?.type || 'no provider'})`);
     const tpModelList = tp ? tp.models.split(',').map((s) => s.trim()).filter(Boolean) : [];
     const ttsModelBelongs = Boolean(tp &&
         ttsModel &&
         (tpModelList.includes(ttsModel) ||
-            (tp.type === 'deepgram' && /^(flux|aura)-/i.test(ttsModel)) ||
             (tp.type === 'speech_service' && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(ttsModel))));
     push(ttsModelBelongs, `Selected global TTS model "${ttsModel || 'not selected'}" belongs to the chosen provider`);
     if (tp?.type === 'speech_service') {
-        push(/^https:\/\/[^\s/]+/i.test(String(tp.endpoint || '').trim()), 'Self-hosted voice on calls: set the speech provider endpoint to your speech server\'s public HTTPS address (for example https://speech.example.com), so Deepgram can reach it', true);
-    }
-    if (tp?.type === 'deepgram') {
-        const isFluxOrAura = Boolean(ttsModel.startsWith('flux-') || ttsModel.startsWith('aura-'));
-        const speakVersion = ttsModel.startsWith('flux-') ? 'v2' : 'v1';
-        push(isFluxOrAura, `Deepgram speak model "${ttsModel || 'not selected'}" is a recognized Flux/Aura voice`);
-        push(isFluxOrAura, `Speak provider sends only {type:"deepgram", version:"${speakVersion}", model:"${ttsModel || '…'}"}`, !isFluxOrAura);
-        if (ttsModel.startsWith('flux-')) {
-            const spd = Number(agent.tts.speed);
-            push(isValidFluxSpeed(spd), `Flux TTS speed (${spd}) is in 0.5–1.5 (0.05 increments)`);
-            const expr = Number(agent.tts.expr);
-            push(Number.isInteger(expr) && expr >= -2 && expr <= 2, `Flux TTS expressivity (${expr}) is an integer in -2..+2`);
-        }
-        else if (ttsModel.startsWith('aura-')) {
-            const spd = Number(agent.tts.speed);
-            push(spd >= 0.7 && spd <= 1.5, `Aura TTS speed (${spd}) is within 0.7–1.5`);
-        }
+        const spd = Number(agent.tts.speed);
+        push(spd >= 0.25 && spd <= 4, `Voice speed (${spd}) is within 0.25–4`);
     }
     const hasPlaceholderVoice = Boolean(tp && (tp.endpoint.includes('{voice_id}') || tp.extra.includes('"VOICE_ID"')));
     push(!hasPlaceholderVoice, 'TTS endpoint/extra has no unreplaced {voice_id} or VOICE_ID placeholder', true);
@@ -766,7 +604,7 @@ function generateViciConfig(state) {
         `; === Call Lifecycle Executed by Bridge Server ===`,
         `; 1. On Connect : Extracts 20-char caller_code & lead_id from VICIdial CALLERID(name) (VmmddhhmmssLLLLLLLLL)`,
         `; 2. Hydrate    : GET ${nonAgentUrl}?function=lead_all_info (fallback: lead_field_info) &user=${v.apiUser}&source=${v.source}`,
-        `; 3. Converse   : Opens Deepgram Voice Agent WebSocket (8000 Hz) with hydrated lead prompt + campaign disclosure`,
+        `; 3. Converse   : Opens the own voice engine session (8000 Hz): speech service listens and speaks, Gemini thinks, with the hydrated lead prompt + campaign disclosure`,
         `; 4. Transfer   : Saves AI qualification notes via update_lead, then GET ${agentApiUrl}?function=ra_call_control&stage=INGROUPTRANSFER|EXTENSIONTRANSFER`,
         `; 5. Dispo/DNC  : Updates status via ${nonAgentUrl} (update_lead + add_dnc_phone) & releases Remote Agent via ${agentApiUrl} (stage=HANGUP)`,
         ``,
@@ -774,7 +612,8 @@ function generateViciConfig(state) {
         `PORT=${consolePort}`,
         `# Set HOST explicitly for remote access after configuring authentication`,
         `HOST=127.0.0.1`,
-        `DEEPGRAM_API_KEY=***`,
+        `GEMINI_API_KEY=***`,
+        `SPEECH_SERVICE_URL=http://127.0.0.1:8000`,
         `VICI_API_PASS=***`,
         `AMI_SECRET=***`,
         `AUDIOSOCKET_PORT=${v.bridgePort}`,

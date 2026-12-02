@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDefaultState, normalizeState } from '../src/defaults';
-import { buildDeepgramSettings } from '../src/settings-builder';
+import { buildAgentSettings } from '../src/settings-builder';
 import { MAX_PROMPT_LENGTH } from '../src/persona';
 
 const root = path.resolve(__dirname, '..');
@@ -20,7 +20,7 @@ function checkState(label: string, state: any): void {
   for (const campaign of state.campaigns) {
     assert(campaign.agentIds.includes('a_qa'), `${label}: ${campaign.id} does not include Sentinel`);
     assert.notEqual(campaign.agentId, 'a_qa', `${label}: Sentinel must not be a primary telephone agent`);
-    const settings = buildDeepgramSettings(state, qa, campaign);
+    const settings = buildAgentSettings(state, qa, campaign);
     const length = settings.agent.think.prompt.length;
     assert(length <= MAX_PROMPT_LENGTH, `${label}: ${campaign.id} prompt is ${length} > ${MAX_PROMPT_LENGTH}`);
   }

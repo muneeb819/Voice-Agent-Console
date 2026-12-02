@@ -136,7 +136,7 @@
       .filter((line) => line && wordCount(line) <= limit);
   }
 
-  /** Deepgram Settings is sent immediately, without its automatic greeting. */
+  /** The voice engine Settings message is sent immediately, without its automatic greeting. */
   /** Text a phone call appends to the prompt for the opening turn (counted in the prompt budget). */
   function openingInstruction(greeting, options) {
     const line = JSON.stringify(String(greeting || '').trim());

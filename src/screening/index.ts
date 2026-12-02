@@ -1,5 +1,5 @@
 // Call screening module: the bridge's only entry points.
-import { createDeepgramAsr, deepgramProbeAudio, AsrFactory } from './asr';
+import { createSpeechServiceAsr, speechServiceProbeAudio, AsrFactory } from './asr';
 import { loadScreeningConfig, normalisePhone, parseNativeAmdHeader } from './config';
 import { applyScreeningDisposition, DispositionViciClient } from './disposition';
 import { ScreeningSession } from './session';
@@ -39,8 +39,8 @@ export function startCallScreening(input: StartScreeningInput): { session: Scree
     thresholds: cfg.thresholds,
     nativeAmd,
     testEndpoint: { matched: Boolean(label), label },
-    asrFactory: input.asrFactory || testHooks?.asrFactory || createDeepgramAsr(cfg.asrModel),
-    probe: { enabled: cfg.probeEnabled, always: cfg.alwaysProbe, loadAudio: input.probeLoader || testHooks?.probeLoader || (() => deepgramProbeAudio(cfg.probeText, cfg.probeVoice)) },
+    asrFactory: input.asrFactory || testHooks?.asrFactory || createSpeechServiceAsr(cfg.asrModel),
+    probe: { enabled: cfg.probeEnabled, always: cfg.alwaysProbe, loadAudio: input.probeLoader || testHooks?.probeLoader || (() => speechServiceProbeAudio(cfg.probeText, cfg.probeVoice)) },
     playAudio: input.playAudio,
     onLog: input.log,
   });

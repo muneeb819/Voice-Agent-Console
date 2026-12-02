@@ -147,10 +147,12 @@
   const APPEARANCE_STORAGE_KEY = 'vac_appearance_v2';
   let serverlessCloudMode = false;
 
-  // ==================== DEEPGRAM-MANAGED LLM CATALOG (STRICTLY DEEPGRAM-PROVIDED ONLY) ====================
-  let deepgramManagedLlms = [
+  // ==================== LANGUAGE MODELS (Google Gemini first; OpenAI and Groq are optional) ====================
+  // All three speak the same chat protocol the own voice engine uses. Keep in step with LLM_MODEL_CATALOG in src/defaults.ts.
+  let llmCatalog = [
     { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'open_ai' },
     { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', provider: 'open_ai' },
+    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', provider: 'google' },
     { id: 'gpt-4.1-nano', name: 'GPT-4.1 nano', provider: 'open_ai' },
     { id: 'gpt-4.1', name: 'GPT-4.1', provider: 'open_ai' },
     { id: 'gpt-4o', name: 'GPT-4o', provider: 'open_ai' },
@@ -163,15 +165,6 @@
     { id: 'gpt-5.4-nano', name: 'GPT-5.4 nano', provider: 'open_ai' },
     { id: 'gpt-5.4', name: 'GPT 5.4', provider: 'open_ai' },
     { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'open_ai' },
-    { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', provider: 'open_ai' },
-    { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'open_ai' },
-    { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'open_ai' },
-    { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', provider: 'anthropic' },
-    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic' },
-    { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', provider: 'anthropic' },
-    { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', provider: 'anthropic' },
-    { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', provider: 'anthropic' },
-    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' },
     { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'google' },
     { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', provider: 'google' },
     { id: 'gemini-3-flash-preview', name: 'Gemini 3.0 Flash Preview', provider: 'google' },
@@ -180,25 +173,24 @@
     { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'google' },
     { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' },
     { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', provider: 'groq' },
-    { id: 'nvidia/nemotron-3.5-lightning-30b-a3b', name: 'Nemotron 3.5 Lightning 30B A3B', provider: 'nvidia' },
+    { id: 'openai/gpt-oss-120b', name: 'GPT OSS 120B', provider: 'groq' },
+    { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', provider: 'groq' },
   ];
   let llmSyncNotice = '';
 
-  const CANONICAL_DG_LLM_PROVIDERS = [
-    { id: 'l1', type: 'open_ai', name: 'OpenAI (Deepgram Managed)' },
-    { id: 'l2', type: 'anthropic', name: 'Anthropic Claude (Deepgram Managed)' },
-    { id: 'l3', type: 'google', name: 'Google Gemini (Deepgram Managed)' },
-    { id: 'l4', type: 'groq', name: 'Groq OSS (Deepgram Managed)' },
-    { id: 'l5', type: 'nvidia', name: 'NVIDIA Nemotron (Deepgram Managed)' },
+  const CANONICAL_LLM_PROVIDERS = [
+    { id: 'l3', type: 'google', name: 'Google Gemini' },
+    { id: 'l1', type: 'open_ai', name: 'OpenAI (optional)' },
+    { id: 'l4', type: 'groq', name: 'Groq (optional)' },
   ];
-  const DG_LLM_PROVIDER_TYPES = CANONICAL_DG_LLM_PROVIDERS.map((p) => p.type);
+  const LLM_PROVIDER_TYPES = CANONICAL_LLM_PROVIDERS.map((p) => p.type);
 
-  function dgLlmEntriesForType(providerType) {
-    return deepgramManagedLlms.filter((m) => m.provider === providerType);
+  function llmEntriesForType(providerType) {
+    return llmCatalog.filter((m) => m.provider === providerType);
   }
 
-  function dgLlmModelIdsForType(providerType) {
-    return dgLlmEntriesForType(providerType).map((m) => m.id);
+  function llmModelIdsForType(providerType) {
+    return llmEntriesForType(providerType).map((m) => m.id);
   }
 
   function bargeInPctOf(beh) {
@@ -207,19 +199,19 @@
     return { high: 80, balanced: 50, low: 20 }[beh && beh.bargeInSensitivity] ?? 50;
   }
 
-  function enforceDeepgramOnlyLlms(state) {
+  function enforceSupportedLlms(state) {
     if (!state || !Array.isArray(state.providers)) return false;
     let mutated = false;
 
     for (const p of state.providers) {
       if (p.kind !== 'llm') continue;
-      if (!DG_LLM_PROVIDER_TYPES.includes(p.type)) {
+      if (!LLM_PROVIDER_TYPES.includes(p.type)) {
         p.type = 'open_ai';
         mutated = true;
       }
-      const canonical = CANONICAL_DG_LLM_PROVIDERS.find((c) => c.type === p.type);
-      if ((p.name || '').includes('BYO') || !(p.name || '').trim()) {
-        p.name = canonical ? canonical.name : `${p.type} (Deepgram Managed)`;
+      const canonical = CANONICAL_LLM_PROVIDERS.find((c) => c.type === p.type);
+      if (/Deepgram|BYO|Managed/i.test(p.name || '') || !(p.name || '').trim()) {
+        p.name = canonical ? canonical.name : `${p.type}`;
         mutated = true;
       }
       if ((p.endpoint || '').trim() !== '') {
@@ -234,7 +226,7 @@
         p.extra = '{}';
         mutated = true;
       }
-      const officialIds = dgLlmModelIdsForType(p.type);
+      const officialIds = llmModelIdsForType(p.type);
       const officialSet = new Set(officialIds);
       const curList = (p.models || '')
         .split(',')
@@ -247,14 +239,14 @@
       }
     }
 
-    for (const canon of CANONICAL_DG_LLM_PROVIDERS) {
+    for (const canon of CANONICAL_LLM_PROVIDERS) {
       if (!state.providers.some((p) => p.kind === 'llm' && p.type === canon.type)) {
         const entry = {
           id: state.providers.some((p) => p.id === canon.id) ? uid('llm') : canon.id,
           kind: 'llm',
           name: canon.name,
           type: canon.type,
-          models: dgLlmModelIdsForType(canon.type).join(','),
+          models: llmModelIdsForType(canon.type).join(','),
           endpoint: '',
           headers: '{}',
           extra: '{}',
@@ -285,57 +277,24 @@
     return mutated;
   }
 
-  async function syncDeepgramManagedLlms(silent = false) {
-    try {
-      let models = null;
-      if (!serverlessCloudMode) {
-        try {
-          const r = await fetch('/api/deepgram/llm-models');
-          if (r.ok && (r.headers.get('content-type') || '').includes('application/json')) {
-            const j = await r.json();
-            if (j?.ok && Array.isArray(j.models) && j.models.length > 0) models = j.models;
-          }
-        } catch {}
-      }
-      if (!models) {
-        const directRes = await fetch('https://agent.deepgram.com/v1/agent/settings/think/models', {
-          headers: { Accept: 'application/json' },
-        });
-        if (directRes.ok) {
-          const dj = await directRes.json();
-          if (Array.isArray(dj?.models) && dj.models.length > 0) models = dj.models;
+  async function syncLlmCatalog(silent = false) {
+    // The catalog ships with the console; the saved state is brought in line with it.
+    if (S) {
+      const wasDirty = isDirty();
+      const changed = enforceSupportedLlms(S);
+      if (changed && !wasDirty) {
+        if (serverlessCloudMode) {
+          snap = comparableSnapshot(S);
+          try {
+            window.localStorage?.setItem(CLOUD_STATE_KEY, JSON.stringify(S));
+          } catch {}
+        } else {
+          persistDraftLocally();
         }
       }
-      if (Array.isArray(models) && models.length > 0) {
-        deepgramManagedLlms = models
-          .filter((m) => m && m.id && m.provider)
-          .map((m) => ({ id: String(m.id), name: String(m.name || m.id), provider: String(m.provider) }));
-        if (S) {
-          const wasDirty = isDirty();
-          const changed = enforceDeepgramOnlyLlms(S);
-          if (changed && !wasDirty) {
-            if (serverlessCloudMode) {
-              snap = comparableSnapshot(S);
-              try {
-                window.localStorage?.setItem(CLOUD_STATE_KEY, JSON.stringify(S));
-              } catch {}
-            } else {
-              // Keep the persisted baseline intact. The migration stays an
-              // unsaved draft until the operator explicitly saves it.
-              persistDraftLocally();
-            }
-          }
-        }
-        if (!silent) {
-          llmSyncNotice = `✓ Live synced ${deepgramManagedLlms.length} official Deepgram-Managed LLM models`;
-        }
-        return true;
-      }
-    } catch {}
-    if (!silent) {
-      llmSyncNotice = `✓ Using ${deepgramManagedLlms.length} verified Deepgram-Managed LLM models`;
     }
-    return false;
+    if (!silent) llmSyncNotice = `✓ ${llmCatalog.length} language models available (Gemini first; OpenAI and Groq optional)`;
+    return true;
   }
 
   // ==================== MMA DIGITAL LAB — HOUSE IDENTITY & APPEARANCE ====================
@@ -591,9 +550,9 @@
   const NAV_ITEMS = [
     { key: 'dashboard', icon: 'dashboard', label: 'Dashboard', sub: 'Executive Command & Overview', group: 'Overview' },
     { key: 'agents', icon: 'agents', label: 'Agents', sub: 'Personas, voice & barge-in', group: 'Studio Builder' },
-    { key: 'plugins', icon: 'plugins', label: 'Plug-ins', sub: 'STT, Deepgram LLMs & TTS', group: 'Studio Builder' },
+    { key: 'plugins', icon: 'plugins', label: 'Plug-ins', sub: 'Speech service & Gemini', group: 'Studio Builder' },
     { key: 'campaigns', icon: 'campaigns', label: 'Campaigns', sub: 'Dialer Rules & Transfers', group: 'Studio Builder' },
-    { key: 'voice', icon: 'voice', label: 'Voice Lab', sub: 'Flux v2 & Aura voices, cloning later', group: 'Studio Builder' },
+    { key: 'voice', icon: 'voice', label: 'Voice Lab', sub: 'Self-hosted voices & cloning', group: 'Studio Builder' },
     { key: 'test', icon: 'test', label: 'Live Bot', sub: 'Browser voice test', group: 'Live & Operations' },
     { key: 'vici', icon: 'vici', label: 'Vici Bridge', sub: 'SIP & AudioSocket', group: 'Live & Operations' },
     { key: 'wallboard', icon: 'wallboard', label: 'Wallboard', sub: 'KPIs & Stereo Recordings', group: 'Live & Operations' },
@@ -906,7 +865,6 @@
   function buildCloudSecretsStatus() {
     const sec = readCloudSecrets();
     const keys = [
-      'DEEPGRAM_API_KEY',
       'SPEECH_SERVICE_URL',
       'SPEECH_SERVICE_API_KEY',
       'ELEVENLABS_API_KEY',
@@ -932,22 +890,13 @@
     return out;
   }
 
-  // Bootstrap #dgkey=... URL hash privately into localStorage (never sent over HTTP)
-  (() => {
-    try {
-      const h = String(window.location.hash || '');
-      if (h.includes('dgkey=')) {
-        const params = new URLSearchParams(h.replace(/^#/, ''));
-        const k = params.get('dgkey');
-        if (k && k.trim().length > 10) {
-          writeCloudSecrets({ DEEPGRAM_API_KEY: k.trim() });
-          window.history?.replaceState(null, '', window.location.pathname + window.location.search);
-        }
-      }
-    } catch {}
-  })();
-
-  const VOICE_AGENT_STT_MODELS = ['nova-3', 'flux-general-en', 'flux-general-multi'];
+  const SPEECH_STT_MODELS = ['large-v3-turbo', 'whisper-1'];
+  // Same defaults as DEFAULT_SERVICES in src/defaults.ts: own speech service + Google Gemini.
+  const DEFAULT_SERVICES_CLIENT = {
+    stt: { providerId: 's_local', model: 'large-v3-turbo' },
+    llm: { providerId: 'l3', model: 'gemini-2.5-flash' },
+    tts: { providerId: 't_local', model: 'af_heart' },
+  };
   function defaultSelfIntroForClient(id, name) {
     return window.VacPersona.defaultSelfIntro(id, name);
   }
@@ -978,10 +927,12 @@
       const provider = (state.providers || []).find((p) => p.kind === kind && p.id === selection.providerId);
       const models =
         kind === 'stt'
-          ? VOICE_AGENT_STT_MODELS
+          ? provider
+            ? (provider.models || '').split(',').map((x) => x.trim()).filter(Boolean)
+            : []
           : kind === 'llm'
             ? provider
-              ? dgLlmModelIdsForType(provider.type)
+              ? llmModelIdsForType(provider.type)
               : []
             : provider
               ? (provider.models || '')
@@ -992,8 +943,8 @@
       if (
         kind === 'tts' &&
         provider &&
-        provider.type === 'deepgram' &&
-        /^(flux|aura)-/i.test(String(selection.model || '')) &&
+        provider.type === 'speech_service' &&
+        /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(String(selection.model || '')) &&
         !models.includes(String(selection.model || ''))
       ) {
         models.push(String(selection.model));
@@ -1004,27 +955,16 @@
         if (selection.providerId || selection.model) mutated = true;
         selection.providerId = '';
         selection.model = '';
+        const def = DEFAULT_SERVICES_CLIENT[kind];
+        const defProv = (state.providers || []).find((p) => p.kind === kind && p.id === def.providerId);
+        if (defProv) {
+          selection.providerId = def.providerId;
+          selection.model = def.model;
+          mutated = true;
+        }
       }
     }
 
-    // Deepgram Voice Agent listen models: Nova-3 baseline plus Flux v2.
-    // The built-in Local Speech Service (speech_service) is a separate STT
-    // engine, not a Voice Agent listen provider: converting it to Deepgram made
-    // every page load look like an unsaved provider change (operators' saves
-    // were then refused as a credential-routing change) and re-added a second
-    // provider with the same id.
-    const sttProviders = (state.providers || []).filter((p) => p.kind === 'stt' && p.type !== 'speech_service');
-    for (const provider of sttProviders) {
-      if (provider.type !== 'deepgram') {
-        provider.type = 'deepgram';
-        mutated = true;
-      }
-      const allowed = VOICE_AGENT_STT_MODELS.join(',');
-      if (provider.models !== allowed) {
-        provider.models = allowed;
-        mutated = true;
-      }
-    }
     for (const agent of state.agents) {
       if (!agent.stt || typeof agent.stt !== 'object') {
         agent.stt = { keyterms: '', eot: 0.55, eager: 0.35, eotms: 2000, smartFormat: false };
@@ -1224,7 +1164,7 @@
           allowGeneralQa: true,
           selfIntro: window.VacPersona.migrateLegacySelfIntro(ag.behavior?.selfIntro, ag.id, ag.name),
         };
-        // Upgrade sluggish v2.4/v2.5 defaults to ultra-low latency & expressive Flux v2 prosody
+        // Upgrade sluggish v2.4/v2.5 defaults to lower latency
         if (ag.stt && ag.stt.eot >= 0.65 && ag.stt.eotms >= 2000) {
           ag.stt.eot = 0.55;
           ag.stt.eager = 0.35;
@@ -1922,7 +1862,7 @@
         agentName: ctx.agentName,
         campaignId: null,
         greetingId: snapshot.greetingId || null,
-        upstreamMode: 'deepgram',
+        upstreamMode: 'own',
         startedAt: ctx.startedAt,
         endedAt: new Date().toISOString(),
         durationMs: snapshot.durationMs,
@@ -2050,7 +1990,7 @@
     simTransport: 'sip_rtp',
     simScenario: 'medicare_qualified_xfer',
     simCampaignId: '',
-    simUpstream: 'deepgram',
+    simUpstream: 'own',
     simError: null,
     webhookTests: {},
   };
@@ -2083,15 +2023,6 @@
         ...(reqList.length > 0 ? { required: reqList } : {}),
       },
     };
-  };
-
-  const isValidFluxSpeed = (spd) => {
-    if (!Number.isFinite(spd) || spd < 0.5 || spd > 1.5) return false;
-    return Math.abs(spd * 20 - Math.round(spd * 20)) < 1e-6;
-  };
-  const normalizeFluxSpeed = (spd) => {
-    const safe = Number.isFinite(Number(spd)) ? Number(spd) : 1;
-    return Math.round(Math.min(1.5, Math.max(0.5, safe)) * 20) / 20;
   };
 
   const A = () => S.agents.find((x) => x.id === cur.a) || S.agents[0];
@@ -2200,7 +2131,7 @@
     }
     if (discardBtn) discardBtn.disabled = !dirty || manualSaveInFlight;
 
-    const dgKey = secretsStatus?.DEEPGRAM_API_KEY?.configured;
+    const dgKey = Boolean(secretsStatus?.GEMINI_API_KEY?.configured);
     const btnKeys = document.getElementById('btn-keys');
     if (btnKeys) {
       let badge = btnKeys.querySelector('.keys-state');
@@ -2211,7 +2142,7 @@
       }
       badge.className = `keys-state ${dgKey ? 'ok' : 'wn'}`;
       badge.textContent = dgKey ? '' : '!';
-      badge.title = dgKey ? 'DEEPGRAM_API_KEY configured' : 'DEEPGRAM_API_KEY missing';
+      badge.title = dgKey ? 'Gemini key saved' : 'Gemini key missing: add it in API Keys';
     }
 
     const btnNewTab = document.getElementById('btn-newtab');
@@ -2228,7 +2159,7 @@
     // Live calls always pass an explicit campaign. For preview, fall back to
     // the simulator selection, then the bot's first assigned campaign, so the
     // composed prompt truthfully includes that campaign's rules (mirrors the
-    // backend buildDeepgramSettings fallback).
+    // backend buildAgentSettings fallback).
     const linkedCampaign = campaign
       ? campaignHasAgent(campaign, agent.id)
         ? campaign
@@ -2241,54 +2172,14 @@
       .map((s) => s.trim())
       .filter(Boolean);
     const rawSttModel = String(S.services?.stt?.model || '').trim();
-    const sttModel = isSpeechServiceStt
-      ? spModels.includes(rawSttModel)
-        ? rawSttModel
-        : ''
-      : VOICE_AGENT_STT_MODELS.includes(rawSttModel)
-        ? rawSttModel
-        : '';
-    const isFluxListen = !isSpeechServiceStt && sttModel.startsWith('flux-');
-    const listenProvider = {
-      type: sttModel ? (isSpeechServiceStt ? 'speech_service' : sp.type === 'deepgram' ? 'deepgram' : '') : '',
-      model: sttModel,
-    };
-    if (isFluxListen) {
-      listenProvider.version = 'v2';
-      listenProvider.eot_threshold = Number(agent.stt.eot);
-      listenProvider.eager_eot_threshold = Number(agent.stt.eager);
-      listenProvider.eot_timeout_ms = Math.round(Number(agent.stt.eotms));
-      if (sttModel === 'flux-general-multi' && agent.language) {
-        listenProvider.language_hints = agent.language
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-      }
-      const kt = (agent.stt.keyterms || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (kt.length) listenProvider.keyterms = kt;
-    }
+    const sttModel = isSpeechServiceStt && spModels.includes(rawSttModel) ? rawSttModel : '';
+    const listenProvider = { type: sttModel ? 'speech_service' : '', model: sttModel };
     const spEx = parseJsonObject(sp.extra);
     if (spEx.ok) Object.assign(listenProvider, spEx.value);
-    listenProvider.type = sttModel ? (isSpeechServiceStt ? 'speech_service' : sp.type === 'deepgram' ? 'deepgram' : '') : '';
+    listenProvider.type = sttModel ? 'speech_service' : '';
     listenProvider.model = sttModel;
     delete listenProvider.language;
     delete listenProvider.smart_format;
-    if (!isFluxListen) {
-      delete listenProvider.version;
-      delete listenProvider.eot_threshold;
-      delete listenProvider.eager_eot_threshold;
-      delete listenProvider.eot_timeout_ms;
-      delete listenProvider.language_hints;
-      delete listenProvider.keyterms;
-    } else {
-      listenProvider.version = 'v2';
-      if (sttModel !== 'flux-general-multi') {
-        delete listenProvider.language_hints;
-      }
-    }
     const listen = { provider: listenProvider };
     if (isSpeechServiceStt && (sp.endpoint || '').trim()) {
       const sh = parseJsonObject(sp.headers);
@@ -2336,35 +2227,23 @@
 
     const ttsModel = String(S.services?.tts?.model || '').trim();
     const speakProvider = { type: tp.type || '' };
-    const mk = tp.type === 'deepgram' || tp.type === 'open_ai' || tp.type === 'speech_service' ? 'model' : tp.mk || 'model_id';
-    if (tp.type && ttsModel && tp.type !== 'aws_polly') speakProvider[mk] = ttsModel;
-    if (tp.type === 'deepgram' && ttsModel) {
-      // Voice Agent speak provider: exactly {type, version, model}.
-      speakProvider.version = ttsModel.startsWith('flux') ? 'v2' : 'v1';
-    } else if (tp.type === 'cartesia') {
-      speakProvider.speed = Number(agent.tts.speed);
+    if (tp.type === 'speech_service' && ttsModel) {
+      speakProvider.model = /^clone:/.test(ttsModel) ? 'chatterbox' : 'kokoro';
+      speakProvider.voice = ttsModel;
+    } else if (tp.type && ttsModel) {
+      speakProvider[tp.mk || 'model_id'] = ttsModel;
     }
     const tpEx = parseJsonObject(tp.extra);
-    if (tpEx.ok && tp.type !== 'deepgram') {
-      const copy = { ...tpEx.value };
-      Object.assign(speakProvider, copy);
-    }
+    if (tpEx.ok) Object.assign(speakProvider, tpEx.value);
     speakProvider.type = tp.type || '';
-    delete speakProvider.model;
-    delete speakProvider.model_id;
-    if (tp.type === 'deepgram') {
-      for (const k of Object.keys(speakProvider)) delete speakProvider[k];
-      speakProvider.type = ttsModel ? 'deepgram' : '';
-      if (ttsModel) {
-        speakProvider.version = ttsModel.startsWith('flux') ? 'v2' : 'v1';
-        speakProvider.model = ttsModel;
-      } else {
-        speakProvider.model = '';
-      }
-    } else if (tp.type && ttsModel && tp.type !== 'aws_polly') {
-      speakProvider[mk] = ttsModel;
-    }
     const speak = { provider: speakProvider };
+    if (tp.type === 'speech_service' && ttsModel) {
+      speak.style = {
+        speed: Math.min(4, Math.max(0.25, Number(agent.tts?.speed) || 1)),
+        exaggeration: Math.min(2, Math.max(0.25, Number(agent.tts?.expressiveness ?? 0.5))),
+        temperature: Math.min(1.5, Math.max(0.3, Number(agent.tts?.variation ?? 0.8))),
+      };
+    }
     if ((tp.endpoint || '').trim()) {
       const th = parseJsonObject(tp.headers);
       speak.endpoint = { url: tp.endpoint.trim(), headers: th.ok ? th.value : {} };
@@ -2413,25 +2292,14 @@
     push(Boolean(lp), 'One global LLM provider is selected in Plug-Ins');
     push(Boolean(tp), 'One global TTS provider is selected in Plug-Ins');
 
-    const isLocalStt = Boolean(sp && sp.type === 'speech_service');
     const spAllowedStt = sp
       ? (sp.models || '')
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-    push(
-      Boolean(sp && (sp.type === 'deepgram' || sp.type === 'speech_service')),
-      isLocalStt
-        ? 'Global STT provider is Local Speech Service (Faster-Whisper)'
-        : 'Global STT provider is Deepgram (required by Deepgram Voice Agent API)',
-    );
-    push(
-      Boolean(sp && (isLocalStt ? spAllowedStt.includes(sttModel) : VOICE_AGENT_STT_MODELS.includes(sttModel))),
-      isLocalStt
-        ? `Global STT model "${sttModel || 'not selected'}" is supported by Local Speech Service`
-        : `Global STT model "${sttModel || 'not selected'}" is supported by Voice Agent (Nova-3 or Flux v2)`,
-    );
+    push(Boolean(sp && sp.type === 'speech_service'), 'Listening (STT) is your self-hosted speech service');
+    push(Boolean(sp && spAllowedStt.includes(sttModel)), `Listening model "${sttModel || 'not selected'}" is supported by the speech service`);
     push((agent.greeting || '').trim().length > 10, 'Greeting is set (> 10 chars)');
     const promptOk = (agent.prompt || '').trim().length > 0 && agent.prompt.length <= 25000;
     push(promptOk, 'System prompt within 25,000-character managed limit');
@@ -2441,31 +2309,15 @@
       else if (r.callWillFail) push(false, `On “${campaign.name}”, the call prompt is over 25,000 characters with the opening — calls cannot start`);
     }
 
-    if (sttModel.startsWith('flux')) {
-      const eot = Number(agent.stt.eot);
-      const eager = Number(agent.stt.eager);
-      const eotms = Number(agent.stt.eotms);
-      push(eot >= 0.5 && eot <= 1.0, `Flux STT eot_threshold (${eot}) in 0.5–1.0`);
-      push(eager >= 0.3 && eager <= 0.9, `Flux STT eager_eot_threshold (${eager}) in 0.3–0.9`);
-      push(eager <= eot, `eager_eot_threshold (${eager}) ≤ eot_threshold (${eot})`);
-      push(Number.isInteger(eotms) && eotms >= 500, `eot_timeout_ms (${eotms}) is integer ≥ 500`);
-      push(!agent.stt.smartFormat, 'smart_format disabled on Flux v2 STT');
-    }
-
     push(
-      Boolean(lp && DG_LLM_PROVIDER_TYPES.includes(lp.type) && !(lp.endpoint || '').trim()),
-      `Selected global LLM provider (${lp?.name || 'none'}) is natively managed by Deepgram (no BYO endpoint)`,
+      Boolean(lp && LLM_PROVIDER_TYPES.includes(lp.type)),
+      `Thinking model provider (${lp?.name || 'none'}) is Google Gemini, OpenAI or Groq`,
     );
     push(
-      Boolean(lp && dgLlmModelIdsForType(lp.type).includes(llmModel)),
-      `Selected global LLM model "${llmModel || 'not selected'}" belongs to the chosen Deepgram provider`,
+      Boolean(lp && llmModelIdsForType(lp.type).includes(llmModel)),
+      `Selected model "${llmModel || 'not selected'}" belongs to ${lp?.name || 'the chosen provider'}`,
     );
-
-    const ttsNeedsEp = Boolean(tp && !['deepgram', 'cartesia'].includes(tp.type));
-    push(
-      Boolean(tp && (!ttsNeedsEp || (tp.endpoint || '').trim())),
-      `TTS endpoint configured where required (${tp?.type || 'no provider'})`,
-    );
+    push(Boolean(tp && tp.type === 'speech_service'), 'Voice (TTS) is your self-hosted speech service');
     const tpModelList = tp
       ? (tp.models || '')
           .split(',')
@@ -2476,30 +2328,9 @@
       tp &&
         ttsModel &&
         (tpModelList.includes(ttsModel) ||
-          (tp.type === 'deepgram' && /^(flux|aura)-/i.test(ttsModel)) ||
           (tp.type === 'speech_service' && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(ttsModel))),
     );
-    push(ttsModelBelongs, `Selected global TTS model "${ttsModel || 'not selected'}" belongs to the chosen provider`);
-
-    if (tp?.type === 'deepgram') {
-      const isFluxOrAura = Boolean(ttsModel.startsWith('flux-') || ttsModel.startsWith('aura-'));
-      const speakVersion = ttsModel.startsWith('flux-') ? 'v2' : 'v1';
-      push(isFluxOrAura, `Deepgram speak model "${ttsModel || 'not selected'}" is a recognized Flux/Aura voice`);
-      push(
-        isFluxOrAura,
-        `Speak provider sends only {type:"deepgram", version:"${speakVersion}", model:"${ttsModel || '…'}"}`,
-        !isFluxOrAura,
-      );
-      if (ttsModel.startsWith('flux-')) {
-        const spd = Number(agent.tts.speed);
-        push(isValidFluxSpeed(spd), `Flux TTS speed (${spd}) is in 0.5–1.5 (0.05 increments)`);
-        const expr = Number(agent.tts.expr);
-        push(Number.isInteger(expr) && expr >= -2 && expr <= 2, `Flux TTS expressivity (${expr}) is an integer in -2..+2`);
-      } else if (ttsModel.startsWith('aura-')) {
-        const spd = Number(agent.tts.speed);
-        push(spd >= 0.7 && spd <= 1.5, `Aura TTS speed (${spd}) is within 0.7–1.5`);
-      }
-    }
+    push(ttsModelBelongs, `Selected voice "${ttsModel || 'not selected'}" belongs to the speech service`);
 
     const hasPlaceholder = Boolean(tp && ((tp.endpoint || '').includes('{voice_id}') || (tp.extra || '').includes('"VOICE_ID"')));
     push(!hasPlaceholder, 'No unreplaced {voice_id} or VOICE_ID placeholder in TTS config', true);
@@ -2788,7 +2619,7 @@
       `; === Call Lifecycle Executed by Bridge Server ===`,
       `; 1. On Connect: Extracts 20-char caller_code & lead_id from VICIdial CALLERID(name) (VmmddhhmmssLLLLLLLLL)`,
       `; 2. Hydrate: GET ${nonAgentUrl}?function=lead_all_info (fallback: lead_field_info) &user=${v.apiUser}&source=${v.source}`,
-      `; 3. Converse: Opens Deepgram Voice Agent WebSocket (8000 Hz) with hydrated lead prompt + any enabled campaign notice`,
+      `; 3. Converse: Connects to the own voice engine (speech service + Gemini, 8000 Hz) with hydrated lead prompt + any enabled campaign notice`,
       `; 4. Transfer: Saves AI qualification notes via update_lead, then GET ${agentApiUrl}?function=ra_call_control&stage=INGROUPTRANSFER|EXTENSIONTRANSFER`,
       `; 5. Dispo/DNC: Updates status via ${nonAgentUrl} (update_lead + add_dnc_phone) & releases Remote Agent via ${agentApiUrl} (stage=HANGUP)`,
       ``,
@@ -2796,7 +2627,8 @@
       `PORT=533`,
       `# Set HOST explicitly for remote access after configuring authentication`,
       `HOST=127.0.0.1`,
-      `DEEPGRAM_API_KEY=***`,
+      `GEMINI_API_KEY=***`,
+      `SPEECH_SERVICE_URL=http://127.0.0.1:8000`,
       `VICI_API_PASS=***`,
       `AMI_SECRET=***`,
       `VICI_SIP_PASSWORD=*** # registration/hybrid only`,
@@ -2846,7 +2678,7 @@
     "a.behavior.vocalGestures": "Lets the bot use short natural reactions such as 'Mm-hmm'. Off means it answers plainly.",
     "a.behavior.allowGeneralQa": "On: the bot answers off-topic questions briefly, then returns to the call. Off: it politely stays on topic.",
     "a.behavior.selfIntro": "What the bot says about itself when a caller asks who it is or what it does.",
-    "a.behavior.bargeIn": "What happens when the caller talks over the bot: stop at once (local detection plus Deepgram), stop when Deepgram says so, or finish the sentence first.",
+    "a.behavior.bargeIn": "What happens when the caller talks over the bot: stop at once (local detection plus the voice engine), stop when the voice engine says so, or finish the sentence first.",
     "a.behavior.bargeInSensitivityPct": "How easily caller sound interrupts the bot. Higher stops the bot sooner but reacts to background noise more. 0 to 100.",
     "a.behavior.latencyProfile": "How long replies run: ultra gives one or two short sentences, balanced two or three, detailed three to five.",
     "a.flow.waitForHello": "The bot lets the caller say hello first before it speaks. Off: it speaks after a short pause.",
@@ -2871,14 +2703,12 @@
     "a.flow.voiceDelivery": "How the bot should sound: pace, warmth, pauses, sentence length. Leave blank to restore the default.",
     "a.stt.eot": "How sure the system must be that the caller has finished before the bot replies. Higher waits longer and interrupts less. 0.5 to 1.0.",
     "a.stt.eager": "Lets the bot start preparing a reply early. Lower starts sooner but may be wasted if the caller keeps talking. 0.3 to 0.9.",
-    "a.stt.eotms": "The most silence, in milliseconds, before the caller's turn is treated as finished.",
     "a.stt.keyterms": "Words or phrases the listener should favour, such as product, company or person names, separated by commas.",
     "a.llm.temp": "How varied the replies are. Lower is steadier and more predictable, higher is more varied. 0 to 2.",
     "a.llm.reasoning": "How much the model thinks before answering. Higher can be more careful but slower. Only some models use it.",
     "a.tts.voice": "This bot's own voice. Leave on the global voice to use the one set in Plug-Ins. Copies of a bot get a different voice automatically.",
-    "a.tts.speed": "Speaking speed for Flux voices. 1.0 is normal. Aura voices ignore this.",
-    "a.tts.expr": "How lively a Flux voice sounds. 0 is its tuned default, plus is livelier, minus is flatter. Aura voices ignore this.",
-    "a.tts.expressiveness": "Emotion strength for self-hosted voices. About 0.5 sounds natural, 0.7 and above is more expressive.",
+    "a.tts.speed": "Speaking speed. 1.0 is normal.",
+        "a.tts.expressiveness": "Emotion strength for self-hosted voices. About 0.5 sounds natural, 0.7 and above is more expressive.",
     "a.tts.variation": "How much a self-hosted voice varies from line to line. Higher is livelier and less repetitive.",
     "a.audio.inEnc": "Format of the caller audio arriving from the dialer. Must match the dialer's setting.",
     "a.audio.inRate": "Sample rate of the caller audio, in Hz. Phone lines are 8000.",
@@ -2965,9 +2795,9 @@
   const providersByKind = (kind) => S.providers.filter((p) => p.kind === kind).map((p) => [p.id, p.name]);
 
   const SUPPORTED_PROVIDER_TYPES = {
-    stt: ['deepgram', 'speech_service'],
-    llm: ['open_ai', 'anthropic', 'google', 'groq', 'nvidia'],
-    tts: ['deepgram', 'speech_service', 'eleven_labs'],
+    stt: ['speech_service'],
+    llm: ['google', 'open_ai', 'groq'],
+    tts: ['speech_service'],
   };
   const isSupportedProvider = (p) => (SUPPORTED_PROVIDER_TYPES[p.kind] || []).includes(p.type);
   const supportedProvidersByKind = (kind) =>
@@ -2976,9 +2806,8 @@
     const p = prov(id);
     if (!p) return [];
     if (p.kind === 'llm') {
-      return dgLlmModelIdsForType(p.type);
+      return llmModelIdsForType(p.type);
     }
-    if (p.kind === 'stt' && p.type !== 'speech_service') return VOICE_AGENT_STT_MODELS;
     return (p.models || '')
       .split(',')
       .map((s) => s.trim())
@@ -2987,7 +2816,7 @@
   const llmSelectOptionsForProvider = (id) => {
     const p = prov(id);
     if (!p) return [];
-    return dgLlmEntriesForType(p.type).map((m) => [m.id, `${m.name} (${m.id})`]);
+    return llmEntriesForType(p.type).map((m) => [m.id, `${m.name} (${m.id})`]);
   };
 
   function globalServiceProvider(kind) {
@@ -3000,10 +2829,9 @@
     const p = globalServiceProvider(kind);
     if (!p) return placeholder;
     if (kind === 'stt') {
-      const sttIds = p.type === 'speech_service' ? modelsForProvider(p.id) : VOICE_AGENT_STT_MODELS;
-      return placeholder.concat(sttIds.map((id) => [id, id]));
+      return placeholder.concat(modelsForProvider(p.id).map((id) => [id, id]));
     }
-    if (kind === 'llm') return placeholder.concat(dgLlmEntriesForType(p.type).map((m) => [m.id, `${m.name} (${m.id})`]));
+    if (kind === 'llm') return placeholder.concat(llmEntriesForType(p.type).map((m) => [m.id, `${m.name} (${m.id})`]));
     return placeholder.concat(modelsForProvider(p.id).map((id) => [id, id]));
   }
 
@@ -3034,15 +2862,15 @@
 
     return `<div class="card" id="local-speech-card" style="border:1px solid var(--accent-soft,rgba(56,189,248,.35))">
    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
-    <h2 style="margin:0"> Self-Hosted Speech Service — Local Voice (TTS)</h2>
+    <h2 style="margin:0"> Self-Hosted Speech Service — Listening (STT) &amp; Voice (TTS)</h2>
     <div style="display:flex;gap:6px;flex-wrap:wrap">
-     <span class="pill ${localSttSelected ? 'er' : isLocalActive ? 'ok' : ''}">${localSttSelected ? 'STT is local — set it to Deepgram' : isLocalActive ? 'Local voice active' : 'Not selected'}</span>
+     <span class="pill ${localSttSelected && isLocalActive ? 'ok' : isLocalActive ? 'wn' : ''}">${localSttSelected && isLocalActive ? 'Active: listening and voice' : isLocalActive ? 'Voice active' : 'Not selected'}</span>
      <span class="pill">${urlConfigured ? 'URL Configured' : 'Auto Port:8000'}</span>
      <span class="pill ${keyConfigured ? 'ok' : 'wn'}">${keyConfigured ? `Key ${esc(secretsStatus.SPEECH_SERVICE_API_KEY.masked)}` : 'Auth Key Optional/Dev'}</span>
     </div>
    </div>
    <div class="note" style="margin-bottom:10px">
-    Use your self-hosted Kokoro voice for the bots. Calls and Live Bot run on Deepgram Voice Agent: <b>it speaks with your local voice, listens with Deepgram (Nova-3/Flux) and thinks with your selected Deepgram LLM</b>. For calls, Deepgram reaches the voice through the speech provider's public HTTPS address.
+    Calls and Live Bot run on your own voice engine: <b>your speech service listens (Faster-Whisper) and speaks (Kokoro or a cloned voice), and Google Gemini thinks</b>. No outside speech provider is used. OpenAI, Groq and ElevenLabs are optional extras you can add later.
    </div>
    <div class="row r3">
     <div>
@@ -3062,7 +2890,7 @@
     </div>
    </div>
    <div class="bar" style="margin-top:10px;margin-bottom:4px">
-    <button class="b" id="btn-ss-activate" ${localSpeechUi.busy ? 'disabled' : ''}> Use Local Voice (keep Deepgram STT + LLM)</button>
+    <button class="b" id="btn-ss-activate" ${localSpeechUi.busy ? 'disabled' : ''}> Use Speech Service (listen + speak)</button>
     <button class="g" id="btn-ss-test" ${localSpeechUi.busy ? 'disabled' : ''}>${serverlessCloudMode ? ' Test Remote TTS' : ' Test Round-Trip (TTS → STT)'}</button>
     <button class="g" id="btn-ss-probe" ${localSpeechUi.busy ? 'disabled' : ''}> Check /readyz Status</button>
    </div>
@@ -3081,7 +2909,7 @@
 
   function renderGlobalServiceRouting() {
     const kinds = [
-      ['llm', 'LLM — Think', supportedProvidersByKind('llm')],
+      ['llm', 'Language model — Think (Gemini)', supportedProvidersByKind('llm')],
       ['stt', 'STT — Listen', supportedProvidersByKind('stt')],
       ['tts', 'TTS — Speak', supportedProvidersByKind('tts')],
     ];
@@ -3089,7 +2917,7 @@
     return `${renderLocalSpeechOneClickCard()}
   <div class="card global-services-card">
    <h2>Service Selection <button class="g" id="sync-llm" style="font-size:11px;padding:3px 8px;text-transform:none">↻ Refresh model list</button></h2>
-   <div class="note">Pick one provider and one model for each service, then press <b>Save &amp; verify</b> — Local speech can be configured above for standalone tests, but is not supported for Live Bot conversations.</div>
+   <div class="note">Defaults are already chosen: your speech service for listening and speaking, and Google Gemini for thinking. Change a model here only if you need to, then press <b>Save &amp; verify</b>.</div>
    <div class="row r3">${kinds
      .map(
        ([kind, label, providers]) => `
@@ -3108,13 +2936,13 @@
            .join(', ')}</b>. Live sessions stay blocked until all three are saved.</div>`
        : '<div class="note ok" style="margin-top:10px">✓ All three services have a saved provider and model.</div>'
    }
-   <div class="note" style="margin-top:6px">Live Bot requires a supported <b>Deepgram Voice Agent</b> configuration and <code>DEEPGRAM_API_KEY</code>. Local speech is available for standalone service testing only.</div>
+   <div class="note" style="margin-top:6px">Live Bot and phone calls need the speech service running and a Gemini key saved in API Keys (use <b>Check Gemini key</b> there to be sure Google accepts it).</div>
   </div>`;
   }
 
-  // Same rule as the server's pickDistinctFemaleVoice: female English, Flux first, an unused one if any is left.
+  // Same rule as the server's pickDistinctFemaleVoice: female English, featured first, an unused one if any is left.
   function pickFemaleVoiceFromCatalog(voices, taken) {
-    const family = (v) => (v.family === 'flux-v2' ? 0 : v.family === 'aura-2' ? 10 : 20) + (v.featured ? 0 : 5);
+    const family = (v) => (v.featured ? 0 : 5);
     const list = voices
       .filter((v) => v.gender === 'feminine' && (v.primaryLanguage === 'en' || (v.languages || []).some((l) => /^en/i.test(l))))
       .sort((x, y) => family(x) - family(y) || String(x.id).localeCompare(String(y.id)));
@@ -3127,8 +2955,7 @@
   function botVoiceOptions(agent) {
     const globalModel = S.services?.tts?.model || 'not selected';
     const opts = [['', `Use global voice (${globalModel})`]];
-    const isDeepgram = globalServiceProvider('tts')?.type === 'deepgram';
-    if (!isDeepgram) return opts;
+    if (globalServiceProvider('tts')?.type !== 'speech_service') return opts;
     if (!voiceCatalog.loaded && !voiceCatalog.loading) {
       ensureVoiceCatalogLoaded().then(() => {
         if (voiceCatalog.loaded && tab === 'agents') render();
@@ -3142,16 +2969,17 @@
     return opts;
   }
 
-  const renderSelectorBar = (kind) => {
+  // manage=false renders only the dropdown (Voice Lab, Live Bot); New/Duplicate/Delete live in their own section.
+  const renderSelectorBar = (kind, manage = true) => {
     const arr = kind === 'a' ? S.agents : S.campaigns;
     const locked = sim.active || sim.connecting || sim.recordingSaving;
     return `<div class="bar">
    <select aria-label="${kind === 'a' ? 'Select agent' : 'Select campaign'}" id="sel-${kind}" ${locked ? 'disabled title="Finish the browser test before switching agent"' : ''}>
     ${arr.map((x) => `<option value="${esc(x.id)}" ${x.id === cur[kind] ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
    </select>
-   <button class="g" id="new-${kind}" ${locked ? 'disabled' : ''}>+ New</button>
+   ${manage ? `<button class="g" id="new-${kind}" ${locked ? 'disabled' : ''}>+ New</button>
    <button class="g" id="dup-${kind}" ${locked || !arr.length ? 'disabled' : ''}>Duplicate</button>
-   <button class="g danger" id="del-${kind}" ${arr.length <= 1 || locked ? 'disabled title="At least one required"' : ''}>Delete</button>
+   <button class="g danger" id="del-${kind}" ${arr.length <= 1 || locked ? 'disabled title="At least one required"' : ''}>Delete</button>` : ''}
   </div>`;
   };
 
@@ -3695,9 +3523,8 @@
   }
 
   function effectiveSimulatorMode() {
-    // Only a local listener (STT) blocks Deepgram Voice Agent; a local voice
-    // (TTS) is spoken through Deepgram, so that configuration runs as 'deepgram'.
-    return globalServiceProvider('stt')?.type === 'speech_service' ? 'speech_service' : 'deepgram';
+    // Live Bot always runs on the own voice engine (speech service + language model).
+    return 'own';
   }
 
   async function startLiveCall(withMic = true) {
@@ -3755,16 +3582,9 @@
     }
 
     const mode = effectiveSimulatorMode();
-    if (mode !== 'deepgram') {
-      sim.lastError =
-        'Listening (STT) is set to the local speech service, but Deepgram Voice Agent only listens with Deepgram models. Set STT to Deepgram Nova-3 or Flux on Plug-Ins; your local voice and Deepgram LLM keep working.';
-      sim.statusText = 'Set STT to Deepgram';
-      render();
-      return;
-    }
-    if (serverlessCloudMode && !readCloudSecrets().DEEPGRAM_API_KEY) {
-      sim.lastError = 'Add a Deepgram API key in API Keys before starting a browser test.';
-      sim.statusText = 'Deepgram key needed';
+    if (serverlessCloudMode) {
+      sim.lastError = 'Live Bot needs the running console server (it hosts the speech service connection). Open the console from your server address to talk to a bot.';
+      sim.statusText = 'Console server needed';
       render();
       return;
     }
@@ -3870,12 +3690,6 @@
 
     const linkedCamp = simulatorCampaign(A().id);
 
-    // ---- SERVERLESS CLOUD DIRECT MODE (GitHub Pages / Vercel / Static Host) ----
-    if (serverlessCloudMode) {
-      startDirectBrowserSimulatorSession(mode, A(), linkedCamp, attemptId);
-      return;
-    }
-
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = vacWithWsAuth(`${wsProto}//${window.location.host}/ws/simulator`);
 
@@ -3925,7 +3739,7 @@
       }
 
       if (msg.type === 'session_connecting') {
-        sim.statusText = 'Handshaking with Deepgram Voice Agent API…';
+        sim.statusText = 'Connecting to the voice engine…';
         sim.selectedGreeting = msg.greeting || null;
         sim.sessionSettings = msg.settings;
         renderSimulatorDomOnly();
@@ -3937,7 +3751,7 @@
         sim.callId = msg.callId || '';
         sim.selectedGreeting = msg.greeting || null;
         sim.sessionSettings = msg.settings;
-        sim.statusText = 'Connected to Deepgram — browser test';
+        sim.statusText = 'Connected — browser test';
         try {
           startPreparedRecording();
         } catch (err) {
@@ -3957,7 +3771,7 @@
       } else if (msg.type === 'barge_in') {
         if ((A()?.behavior?.bargeIn || 'instant') !== 'off') {
           if (Date.now() - sim.lastLocalBargeInAt > 500) {
-            triggerInstantBargeIn(msg.source === 'client_vad' ? 'Instant Mic VAD' : 'Deepgram VAD');
+            triggerInstantBargeIn(msg.source === 'client_vad' ? 'Instant Mic VAD' : 'Voice engine VAD');
           } else {
             flushSimulatorSpeakerQueue();
             sim.bargeInSuppressAudio = true;
@@ -4046,402 +3860,6 @@
           });
         }
         finishSimulatorSession('connection_closed');
-      }
-    };
-  }
-
-  async function startDirectBrowserSimulatorSession(mode, agent, camp, attemptId) {
-    const dgKey = readCloudSecrets().DEEPGRAM_API_KEY || '';
-    if (mode === 'deepgram' && !dgKey) {
-      sim.connecting = false;
-      sim.lastError = 'Click " API Keys" in the side panel and paste your DEEPGRAM_API_KEY to talk live with Deepgram STT + TTS.';
-      cleanupSimulatorMedia();
-      if (tab === 'test') render();
-      return;
-    }
-
-    if (agent.randomGreetingEnabled !== false) {
-      const rows = await ensureGreetingCatalogLoaded();
-      if (attemptId !== sim.sessionAttemptId || !sim.connecting) return;
-      const selected = await selectStaticGreeting(agent.id, rows, agent.greeting);
-      if (attemptId !== sim.sessionAttemptId || !sim.connecting) return;
-      sim.selectedGreeting = selected.row || null;
-      if (!sim.selectedGreeting) {
-        sim.events.push({
-          kind: 'msg',
-          role: 'system',
-          content: 'Greeting library unavailable; the configured campaign opening will be used after the one-second listen.',
-        });
-      } else if (selected.storageWarning) {
-        sim.events.push({
-          kind: 'msg',
-          role: 'system',
-          content: 'Greeting rotation storage is unavailable; the no-repeat cycle lasts only in this tab.',
-        });
-      }
-      renderSimulatorDomOnly();
-    }
-    const settings = buildSettings(agent, sim.selectedGreeting?.greeting_text || '');
-    if (agent.acceptViciCalls) {
-      const vars = {
-        lead_id: String(sim.lead?.lead_id || '').trim(),
-        first_name: String(sim.lead?.first_name || '').trim(),
-        phone_number: String(sim.lead?.phone_number || '').trim(),
-        state: String(sim.lead?.state || '').trim(),
-        age: String(sim.lead?.age || '').trim(),
-        campaign_id: String(camp?.viciCampaign || '').trim(),
-      };
-      const hydrate = (text) =>
-        String(text || '').replace(
-          /\{\{\s*(lead_id|first_name|phone_number|state|age|campaign_id)\s*\}\}/gi,
-          (_match, key) => vars[String(key).toLowerCase()] ?? '',
-        );
-      settings.agent.greeting = hydrate(settings.agent.greeting);
-      settings.agent.think.prompt = hydrate(settings.agent.think.prompt);
-    }
-    settings.audio = {
-      input: { encoding: 'linear16', sample_rate: sim.sampleRateIn },
-      output: { encoding: 'linear16', sample_rate: sim.sampleRateOut, container: 'none' },
-    };
-    if (Array.isArray(settings.agent?.think?.functions)) {
-      settings.agent.think.functions = settings.agent.think.functions.map((f) => {
-        const clone = { ...f };
-        delete clone.endpoint;
-        clone.defer_until_eot = true;
-        return clone;
-      });
-    }
-    const leadLines = [
-      sim.lead?.lead_id ? `- lead_id: ${sim.lead.lead_id}` : '',
-      sim.lead?.first_name ? `- first_name: ${sim.lead.first_name}` : '',
-      sim.lead?.state ? `- state: ${sim.lead.state}` : '',
-      sim.lead?.age ? `- listed_age: ${sim.lead.age}` : '',
-    ].filter(Boolean);
-    if (leadLines.length && settings.agent?.think?.prompt) {
-      settings.agent.think.prompt += `\n\n=== BROWSER TEST LEAD (not a live VICIdial call) ===\n${leadLines.join('\n')}`;
-    }
-    const testConstraints =
-      '\n\n[Browser test constraints] This is not a live VICIdial call. A transfer, disposition or do-not-call update cannot be completed here. Never claim one succeeded when the tool reports it was not executed. Be truthful about being an AI assistant if asked.';
-    if (settings.agent.think.prompt.length + testConstraints.length > 25000) {
-      sim.lastError = 'The agent prompt is too long to add browser-test safety context. Shorten it before starting a test.';
-      finishSimulatorSession('prompt_too_long');
-      return;
-    }
-    settings.agent.think.prompt += testConstraints;
-    sim.sessionSettings = settings;
-    let prepared;
-    try {
-      prepared = window.VacOpening.prepareDelayedOpening(settings);
-    } catch (err) {
-      sim.lastError = err.message || 'Could not prepare the opening.';
-      finishSimulatorSession('opening_settings_error');
-      return;
-    }
-
-    const dgWs = new WebSocket('wss://agent.deepgram.com/v1/agent/converse', ['token', dgKey]);
-    dgWs.binaryType = 'arraybuffer';
-    let settingsApplied = false;
-    let lastMicSendAt = 0;
-    let lastUserTurnAt = 0;
-    let awaitingFirstAudio = false;
-    const ttfbArr = [];
-    let silenceTimer = null;
-    let keepAliveTimer = null;
-    let endRequested = false;
-    let pendingEndId = null;
-    const conversationMemory = window.VacPersona.createConversationMemory();
-    const cancelledFunctionIds = new Set();
-    let endTimer = null;
-    const openingGate = window.VacOpening.createOpeningGate({
-      greeting: prepared.greeting,
-      sendOpening(message) {
-        if (attemptId === sim.sessionAttemptId && dgWs.readyState === WebSocket.OPEN) {
-          dgWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
-        }
-      },
-      onSendError() {
-        sim.events.push({
-          kind: 'msg',
-          role: 'system',
-          content: 'The configured opening could not be sent to Deepgram. Check the provider connection.',
-        });
-        renderSimFeedDom();
-      },
-      playAudio(chunk) {
-        if (awaitingFirstAudio && lastUserTurnAt > 0) {
-          awaitingFirstAudio = false;
-          const ttfb = Date.now() - lastUserTurnAt;
-          ttfbArr.push(ttfb);
-          sim.lastTtfbMs = ttfb;
-          sim.avgTtfbMs = Math.round(ttfbArr.reduce((a, b) => a + b, 0) / ttfbArr.length);
-          updateSimKpisDom();
-        }
-        enqueuePcm16Playback(chunk);
-      },
-      onOverflow() {
-        sim.events.push({ kind: 'msg', role: 'system', content: 'Early provider audio exceeded the opening buffer and was dropped.' });
-        renderSimFeedDom();
-      },
-    });
-    const connectTimer = setTimeout(() => {
-      if (attemptId === sim.sessionAttemptId && !settingsApplied) {
-        sim.lastError = 'Deepgram did not confirm the session settings in time.';
-        endDirect('upstream_timeout');
-      }
-    }, 15000);
-
-    // Wrap dgWs so startMicCapture's sim.ws.send(pcmBuf) only transmits after SettingsApplied
-    sim.ws = {
-      get readyState() {
-        return dgWs.readyState;
-      },
-      _directDg: true,
-      send(payload) {
-        if (dgWs.readyState !== WebSocket.OPEN) return;
-        if (typeof payload === 'string') {
-          dgWs.send(payload);
-        } else if (settingsApplied) {
-          lastMicSendAt = Date.now();
-          dgWs.send(payload);
-        }
-      },
-      injectText(text) {
-        if (dgWs.readyState === WebSocket.OPEN && settingsApplied) {
-          openingGate.userTurn();
-          lastUserTurnAt = Date.now();
-          awaitingFirstAudio = true;
-          dgWs.send(JSON.stringify({ type: 'InjectUserMessage', content: text }));
-        }
-      },
-      markUserStarted() {
-        openingGate.userStarted();
-      },
-      close() {
-        endDirect('user_hangup');
-      },
-    };
-
-    const endDirect = (reason) => {
-      openingGate.cancel();
-      if (silenceTimer) {
-        clearInterval(silenceTimer);
-        silenceTimer = null;
-      }
-      if (keepAliveTimer) {
-        clearInterval(keepAliveTimer);
-        keepAliveTimer = null;
-      }
-      if (endTimer) {
-        clearTimeout(endTimer);
-        endTimer = null;
-      }
-      clearTimeout(connectTimer);
-      try {
-        if (dgWs.readyState === WebSocket.OPEN || dgWs.readyState === WebSocket.CONNECTING) dgWs.close(1000, reason);
-      } catch {}
-      finishSimulatorSession(reason, reason === 'bot_end_call');
-    };
-
-    dgWs.onmessage = (ev) => {
-      if (attemptId !== sim.sessionAttemptId) return;
-      if (ev.data instanceof ArrayBuffer) {
-        openingGate.audio(ev.data);
-        return;
-      }
-
-      let msg;
-      try {
-        msg = JSON.parse(ev.data);
-      } catch {
-        return;
-      }
-
-      if (msg.type === 'Welcome') {
-        sim.statusText = 'Sending Agent Settings to Deepgram…';
-        updateSimStatusDom();
-        dgWs.send(JSON.stringify(prepared.settings));
-      } else if (msg.type === 'SettingsApplied') {
-        if (settingsApplied) return;
-        settingsApplied = true;
-        openingGate.start();
-        clearTimeout(connectTimer);
-        sim.connecting = false;
-        sim.active = true;
-        sim.startedAtMs = Date.now();
-        sim.callId = `static_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-        sim.statusText = 'Live on Deepgram Voice Agent API (Direct Browser WSS)';
-        try {
-          startPreparedRecording();
-        } catch (err) {
-          sim.lastError = `Audio recording could not start: ${err.message || err}. The browser test was ended.`;
-          if (sim.recording) sim.recording.error = sim.lastError;
-          sim.events.push({ kind: 'msg', role: 'system', content: sim.lastError });
-          endDirect('recording_error');
-          return;
-        }
-        if (sim.durationTimer) clearInterval(sim.durationTimer);
-        sim.durationTimer = setInterval(() => {
-          sim.elapsedSec = Math.floor((Date.now() - sim.startedAtMs) / 1000);
-          const durEl = document.getElementById('sim-kpi-dur');
-          if (durEl) durEl.textContent = formatDuration(sim.elapsedSec);
-        }, 1000);
-        const zeroFrame = new ArrayBuffer(Math.floor(sim.sampleRateIn * 0.05) * 2);
-        silenceTimer = setInterval(() => {
-          if (dgWs.readyState === WebSocket.OPEN && Date.now() - lastMicSendAt > 250) {
-            dgWs.send(zeroFrame);
-          }
-        }, 50);
-        keepAliveTimer = setInterval(() => {
-          if (dgWs.readyState === WebSocket.OPEN) {
-            dgWs.send(JSON.stringify({ type: 'KeepAlive' }));
-          }
-        }, 5000);
-        if (tab === 'test') render();
-      } else if (msg.type === 'UserStartedSpeaking') {
-        openingGate.userStarted();
-        if ((agent.behavior?.bargeIn || 'instant') !== 'off') {
-          if (Date.now() - sim.lastLocalBargeInAt > 500) {
-            triggerInstantBargeIn('Deepgram VAD');
-          } else {
-            flushSimulatorSpeakerQueue();
-            sim.bargeInSuppressAudio = true;
-          }
-        }
-      } else if (msg.type === 'AgentThinking') {
-        sim.bargeInSuppressAudio = false;
-        sim.agentState = 'thinking';
-        sim.statusText = 'LLM Thinking…';
-        updateSimStatusDom();
-      } else if (msg.type === 'AgentStartedSpeaking') {
-        sim.bargeInSuppressAudio = false;
-        sim.agentState = 'speaking';
-        sim.statusText = 'Bot Speaking…';
-        updateSimStatusDom();
-        updatePersonaStageDom();
-      } else if (msg.type === 'AgentAudioDone') {
-        openingGate.afterRelease(() => {
-          if (attemptId !== sim.sessionAttemptId) return;
-          if (endRequested) {
-            endDirect('bot_end_call');
-            return;
-          }
-          sim.agentState = 'listening';
-          sim.statusText = 'Listening for Caller…';
-          updateSimStatusDom();
-          updatePersonaStageDom();
-        });
-      } else if (msg.type === 'ConversationText') {
-        sim.bargeInSuppressAudio = false;
-        if (msg.role === 'user') {
-          conversationMemory.addUserText(msg.content);
-        } else {
-          conversationMemory.addAssistantText(msg.content);
-        }
-        if (msg.role === 'user') {
-          openingGate.userTurn();
-          sim.turns += 1;
-          lastUserTurnAt = Date.now();
-          awaitingFirstAudio = true;
-        }
-        sim.events.push({ kind: 'msg', role: msg.role, content: msg.content });
-        renderSimFeedDom();
-        updateSimKpisDom();
-      } else if (msg.type === 'FunctionCallRequest') {
-        const list = Array.isArray(msg.functions) ? msg.functions : [msg];
-        for (const fn of list) {
-          if (cancelledFunctionIds.has(fn.id)) continue;
-          if (fn.client_side === false) {
-            sim.events.push({ kind: 'fn', id: fn.id, name: fn.name, status: 'server_side', args: {} });
-            renderSimFeedDom();
-            continue;
-          }
-          let args = {};
-          try {
-            args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments || '{}') : fn.arguments || {};
-          } catch {}
-          const enabled = agent.fnIds?.some((id) => S.functions.find((f) => f.id === id)?.name === fn.name);
-          let resp;
-          if (!enabled) {
-            resp = { ok: false, error: 'Function is not enabled for this agent.' };
-          } else if (fn.name === 'set_disposition' || fn.name === 'transfer_to_live_agent') {
-            if (fn.name === 'transfer_to_live_agent') {
-              const sanitized = conversationMemory.sanitizeTransferArgs(args);
-              args = sanitized.args;
-              const blockers = conversationMemory.qualificationBlockers(simulatorCampaign(agent.id));
-              resp = {
-                ok: false,
-                simulated: true,
-                ...(sanitized.omitted.length ? { omitted_unverified_fields: sanitized.omitted } : {}),
-                ...(sanitized.corrected.length ? { corrected_fields: sanitized.corrected } : {}),
-                error: blockers.length
-                  ? `Transfer blocked: ${blockers.join(' ')} No transfer was simulated.`
-                  : 'Browser tests have no VICIdial call. No record or transfer was changed.',
-              };
-            } else {
-              resp = { ok: false, simulated: true, error: 'Browser tests have no VICIdial call. No record or transfer was changed.' };
-            }
-          } else if (fn.name === 'end_call') {
-            resp = { ok: true, action: 'end_browser_test_after_speech' };
-            endRequested = true;
-            pendingEndId = fn.id;
-            if (endTimer) clearTimeout(endTimer);
-            endTimer = setTimeout(() => endDirect('bot_end_call'), 9000);
-          } else {
-            resp = { ok: false, error: 'Custom webhooks require the authenticated console backend and explicit consent.' };
-          }
-          sim.events.push({
-            kind: 'fn',
-            id: fn.id,
-            name: fn.name,
-            args,
-            status: resp.simulated ? 'simulated' : resp.ok ? 'completed' : 'failed',
-            response: resp,
-          });
-          renderSimFeedDom();
-          updateSimKpisDom();
-          if (dgWs.readyState === WebSocket.OPEN) {
-            dgWs.send(
-              JSON.stringify({
-                type: 'FunctionCallResponse',
-                id: fn.id,
-                name: fn.name,
-                content: JSON.stringify(resp),
-                ...(fn.thought_signature ? { thought_signature: fn.thought_signature } : {}),
-              }),
-            );
-          }
-        }
-      } else if (msg.type === 'FunctionCallCancelled') {
-        const cancelledId = String(msg.id || msg.function_call_id || '');
-        if (cancelledId) cancelledFunctionIds.add(cancelledId);
-        if (endRequested && cancelledId === pendingEndId) {
-          endRequested = false;
-          pendingEndId = null;
-          if (endTimer) clearTimeout(endTimer);
-          endTimer = null;
-        }
-        sim.events.push({ kind: 'fn', id: msg.id, name: msg.name || 'function', status: 'cancelled', args: {} });
-        renderSimFeedDom();
-      } else if (msg.type === 'Warning' || msg.type === 'InjectionRefused') {
-        sim.events.push({ kind: 'msg', role: 'system', content: `Warning: ${msg.description || msg.message || msg.type}` });
-        renderSimFeedDom();
-      } else if (msg.type === 'Error') {
-        sim.lastError = `[${msg.code || 'DG_ERR'}] ${msg.description || msg.message || 'Deepgram error'}`;
-        endDirect('deepgram_error');
-      }
-    };
-
-    dgWs.onerror = () => {
-      if (attemptId !== sim.sessionAttemptId) return;
-      if (!sim.lastError)
-        sim.lastError = 'Direct WebSocket connection to wss://agent.deepgram.com failed — verify DEEPGRAM_API_KEY in API Keys.';
-      endDirect('ws_error');
-    };
-    dgWs.onclose = (event) => {
-      if (attemptId !== sim.sessionAttemptId || sim.drainTimer) return;
-      if (sim.active || sim.connecting) {
-        if (!sim.lastError) sim.lastError = `Deepgram connection closed (${event.code}${event.reason ? `: ${event.reason}` : ''}).`;
-        endDirect('disconnected');
       }
     };
   }
@@ -5235,17 +4653,17 @@
     voiceCatalog.error = '';
     if (tab === 'voice') renderVoiceCatalogSection();
     try {
-      const url = serverlessCloudMode ? './voices-static.json' : force ? '/api/deepgram/voices?refresh=1' : '/api/deepgram/voices';
+      const url = serverlessCloudMode ? './voices-static.json' : '/api/voices';
       const res = await fetch(url);
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to load voices');
       voiceCatalog.voices = data.voices || [];
       voiceCatalog.facets = data.facets || { families: [], languages: [], accents: [] };
       voiceCatalog.source = data.source || (serverlessCloudMode ? 'static-catalog' : 'api');
-      voiceCatalog.authenticated = serverlessCloudMode ? Boolean(secretsStatus?.DEEPGRAM_API_KEY?.configured) : Boolean(data.authenticated);
+      voiceCatalog.authenticated = true;
       voiceCatalog.loaded = true;
     } catch (err) {
-      voiceCatalog.error = err.message || 'Unable to fetch Deepgram voice catalog';
+      voiceCatalog.error = err.message || 'Unable to load the voice list';
     } finally {
       voiceCatalog.loading = false;
       if (tab === 'voice') renderVoiceCatalogSection();
@@ -5276,7 +4694,7 @@
     if (!container) return;
 
     if (voiceCatalog.loading) {
-      container.innerHTML = `<div class="note">Loading live Deepgram Flux v2 &amp; Aura-2 voice catalog from backend…</div>`;
+      container.innerHTML = `<div class="note">Loading voices…</div>`;
       return;
     }
     if (voiceCatalog.error) {
@@ -5285,8 +4703,6 @@
     }
 
     const a = A();
-    const list = filteredVoices();
-    const countLabel = `Showing ${list.length} of ${voiceCatalog.voices.length} real Deepgram voices`;
     const localTtsProv = S.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service');
     const allLocalVoices = localTtsProv
       ? (localTtsProv.models || '')
@@ -5304,8 +4720,7 @@
         pretty: isClone ? `Cloned Voice (${vid.slice(6, 12)})` : vid.replace(/^[ab][fm]_/, '').replace(/^\w/, (c) => c.toUpperCase()),
       };
     };
-    // The same filters apply to the self-hosted voices: a Deepgram model family
-    // hides them, and search / language / accent / gender narrow them down.
+    // Search, language, accent and gender filters narrow the self-hosted voices.
     const lf = voiceCatalog.filters;
     const lq = (lf.q || '').trim().toLowerCase();
     const showLocal = !lf.family || lf.family === 'local';
@@ -5328,7 +4743,7 @@
     <div class="bar" style="justify-content:space-between;margin-bottom:8px">
      <div>
       <b>Self-Hosted Local Speech Service Voices (showing ${localVoices.length} of ${allLocalVoices.length} Kokoro-82M &amp; Cloned Voices)</b>
-      <div class="note" style="margin-top:2px">Zero per-minute cloud cost — click <b>Speak Text</b> to hear it or <b>✓ Use This Voice</b> to make it every bot's voice. Listening stays on Deepgram and your LLM is unchanged.</div>
+      <div class="note" style="margin-top:2px">Zero per-minute cloud cost — click <b>Speak Text</b> to hear it or <b>✓ Use This Voice</b> to make it every bot's voice. Listening and your language model are unchanged.</div>
      </div>
      <span class="pill ${isLocalTtsActive ? 'ok' : ''}">${isLocalTtsActive ? `● Active (${esc(S.services?.tts?.model)})` : '○ Available'}</span>
     </div>
@@ -5367,57 +4782,7 @@
 
     container.innerHTML = `
    ${localVoicesSectionHtml}
-   <div class="bar" style="justify-content:space-between;margin-bottom:6px">
-    <span class="note" style="margin:0">${esc(countLabel)} (${voiceCatalog.source === 'deepgram_live_api' ? 'Live Deepgram /v1 & /v2 API' : 'Offline Fallback'})</span>
-    <span class="pill ${secretsStatus?.DEEPGRAM_API_KEY?.configured ? 'ok' : 'wn'}">
-     ${secretsStatus?.DEEPGRAM_API_KEY?.configured ? '✓ DEEPGRAM_API_KEY configured (connection not confirmed)' : '! Samples require network access — add DEEPGRAM_API_KEY for custom text TTS'}
-    </span>
-   </div>
-   <div class="voice-grid">
-    ${list
-      .map((v) => {
-        const isAssigned = globalServiceProvider('tts')?.type === 'deepgram' && S.services?.tts?.model === v.id;
-        const famLabel = v.family === 'flux-v2' ? 'Flux v2' : v.family === 'aura-2' ? 'Aura-2 v1' : 'Aura v1';
-        const initials = esc((v.displayName || 'V').slice(0, 2).toUpperCase());
-        return `<div class="vcard ${isAssigned ? 'active' : ''}">
-       <div class="vcard-top">
-        <div class="vavatar">${initials}</div>
-        <div class="vmeta">
-         <div class="vtitle">
-          <span>${esc(v.displayName)}</span>
-          <span class="pill">${famLabel}</span>
-          ${v.featured ? '<span class="pill ok">★ Featured</span>' : ''}
-         </div>
-         <div class="vid">${esc(v.id)} · ${esc(v.accent)} · ${esc(v.gender)}</div>
-        </div>
-       </div>
-       <div class="vtags">
-        ${(v.tags || [])
-          .slice(0, 4)
-          .map((tg) => `<span class="vtag">${esc(tg)}</span>`)
-          .join('')}
-        ${(v.useCases || [])
-          .slice(0, 2)
-          .map((uc) => `<span class="vtag" style="color:var(--ac)">${esc(uc)}</span>`)
-          .join('')}
-       </div>
-       <div class="vcard-actions">
-        ${
-          v.sampleUrl
-            ? `<button class="g" data-vsample="${esc(v.sampleUrl)}" data-vlabel="${esc(v.displayName)} (${esc(v.id)})">▶ Sample</button>`
-            : ''
-        }
-        <button class="g" data-vsynth="${esc(v.id)}" data-vlabel="${esc(v.displayName)} (${esc(v.id)})"> Speak Text</button>
-        ${
-          isAssigned
-            ? '<span class="pill ok">✓ Active Voice (saved)</span>'
-            : `<button class="b" data-vselect="${esc(v.id)}" data-vlabel="${esc(v.displayName)} (${esc(v.id)})">✓ Use This Voice</button>`
-        }
-       </div>
-      </div>`;
-      })
-      .join('')}
-   </div>
+   ${localVoicesSectionHtml ? '' : '<div class="note">No self-hosted voices are listed yet. Open Plug-ins, check the speech service and press <b>Check /readyz Status</b>.</div>'}
   `;
   }
 
@@ -5691,7 +5056,7 @@
     const sttModel = S?.services?.stt?.model || '';
     const llmModel = S?.services?.llm?.model || '';
     const ttsModel = S?.services?.tts?.model || '';
-    const dgConfigured = Boolean(secretsStatus?.DEEPGRAM_API_KEY?.configured ?? srv?.inventory?.deepgramConfigured ?? false);
+    const dgConfigured = Boolean(secretsStatus?.GEMINI_API_KEY?.configured);
 
     const usersCount = Number(srv?.inventory?.registeredUsers ?? 0);
     const authRequired = srv?.inventory?.authEnforced === true;
@@ -5707,7 +5072,7 @@
     const grade = score === 100 ? 'S+' : score >= 90 ? 'A+' : score >= 80 ? 'A' : score >= 70 ? 'B' : score >= 60 ? 'C' : 'D';
     const agentChecks = agents.flatMap((agent) => validateAgentLocal(agent));
     const campaignChecks = campaigns.flatMap((campaign) => validateCampaignLocal(campaign));
-    const isPipelineCheck = (item) => /global|plug-in json|voice agent|nova|flux stt/i.test(item[2]);
+    const isPipelineCheck = (item) => /global|plug-in json|voice agent|nova|speech service|listening|thinking model/i.test(item[2]);
     const isSafetyCheck = (item) => /disclosure|DNC|compliance|disposition/i.test(item[2]);
     const passed = (checks) => checks.filter((item) => (item.level || item[0]) === 'ok').length;
     const pipelineChecks = agentChecks.filter(isPipelineCheck);
@@ -6283,7 +5648,7 @@
       </div>
      </div>
      <div class="ready-leds" role="list" aria-label="Live readiness indicators">
-      <span class="ready-led ${secretsStatus?.DEEPGRAM_API_KEY?.configured ? 'ok' : 'wn'}" role="listitem">${DECK_ICONS.key}<b>Providers</b><i aria-hidden="true"></i></span>
+      <span class="ready-led ${secretsStatus?.GEMINI_API_KEY?.configured ? 'ok' : 'wn'}" role="listitem">${DECK_ICONS.key}<b>Providers</b><i aria-hidden="true"></i></span>
       <span class="ready-led ${T.agents.length ? 'ok' : 'er'}" role="listitem">${DECK_ICONS.bot}<b>Bots</b><i aria-hidden="true"></i></span>
       <span class="ready-led ${T.campaigns.length ? 'ok' : 'wn'}" role="listitem">${DECK_ICONS.campaign}<b>Campaigns</b><i aria-hidden="true"></i></span>
       <span class="ready-led ${T.viciActive ? 'ok' : 'idle'}" role="listitem">${DECK_ICONS.phone}<b>Telephony</b><i aria-hidden="true"></i></span>
@@ -6552,10 +5917,10 @@
     if (isLib) provider = 'elevenlabs';
     const live = vclone.data?.liveVoiceId;
     return group.voices.map((v) => `<div class="vclone-row">
-      <div class="vclone-name"><b>${esc(v.name)}</b>${provider === 'elevenlabs' && live === v.id ? ' <span class="pill ok">Live on calls</span>' : ''}<small>${v.description ? `${esc(v.description)} · ` : ''}${esc(v.id)}${v.durationSec ? ` · ${Math.round(v.durationSec)} s sample` : ''}</small></div>
+      <div class="vclone-name"><b>${esc(v.name)}</b><small>${v.description ? `${esc(v.description)} · ` : ''}${esc(v.id)}${v.durationSec ? ` · ${Math.round(v.durationSec)} s sample` : ''}</small></div>
       <div class="vclone-actions">
         <button class="g" type="button" data-vclone-preview="${esc(provider)}|${esc(v.id)}" ${vclone.busy ? 'disabled' : ''}>▶ Preview</button>
-        ${provider === 'elevenlabs' && live !== v.id ? `<button class="b" type="button" data-vclone-use="${esc(v.id)}" data-vclone-name="${esc(v.name)}" ${vclone.busy ? 'disabled' : ''}>Use for live calls</button>` : ''}
+        ${provider === 'selfhosted' ? `<button class="b" type="button" data-vselect="clone:${esc(v.id)}" data-vprov="speech_service" data-vlabel="${esc(v.name)}">Use for live calls</button>` : ''}
         ${isLib || (provider === 'elevenlabs' && live === v.id) ? '' : `<button class="g danger" type="button" data-vclone-del="${esc(provider)}|${esc(v.id)}" data-vclone-name="${esc(v.name)}" ${vclone.busy ? 'disabled' : ''}>Delete</button>`}
       </div>
     </div>`).join('');
@@ -6601,69 +5966,18 @@
       </div>
       <div class="vclone-list">
        <div class="fld"><label for="vc-preview-text">Preview text</label><input id="vc-preview-text" maxlength="300" value="${esc(vclone.previewText)}"></div>
-       ${renderLiveVoiceFeel()}
-       <h3>Your cloned ElevenLabs voices <small>(live calls)</small></h3>
+       <h3>Your cloned ElevenLabs voices <small>(preview only, optional)</small></h3>
        ${vclone.error ? `<div class="note er">${esc(vclone.error)}</div>` : cloneRows(d?.elevenlabs, 'elevenlabs')}
-       <h3>Ready-made ElevenLabs voices <small>(live calls)</small></h3>
-       <div class="note" style="margin-top:0">Preview a few warm, natural voices and press <b>Use for live calls</b> on the one that fits your bot best.</div>
+       <h3>Ready-made ElevenLabs voices <small>(preview only, optional)</small></h3>
+       <div class="note" style="margin-top:0">Preview warm, natural voices here. Phone calls speak with your self-hosted voices; clone a voice under <b>Self-hosted voices</b> to use it on calls.</div>
        <div class="vclone-lib">${vclone.error ? '' : cloneRows(d?.elevenlabsLibrary, 'library')}</div>
        <h3>Self-hosted voices <small>(previews)</small></h3>
        ${vclone.error ? '' : cloneRows(d?.selfhosted, 'selfhosted')}
        <audio id="vc-preview-audio" controls hidden></audio>
-       <div class="note">“Use for live calls” switches the shared call voice for every bot to that ElevenLabs voice (Deepgram speaks through ElevenLabs with your key). Pick a Deepgram voice below to switch back.</div>
+       <div class="note">“Use for live calls” on a self-hosted cloned voice makes it the shared call voice for every bot. ElevenLabs voices are for previews only.</div>
       </div>
      </div>
     </div>`;
-  }
-
-  // How the live-call voice sounds: expressiveness preset + ElevenLabs model.
-  function renderLiveVoiceFeel() {
-    const d = vclone.data;
-    const presets = Array.isArray(d?.presets) && d.presets.length ? d.presets : [{ id: 'warm', label: 'Warm & expressive' }, { id: 'balanced', label: 'Balanced' }, { id: 'steady', label: 'Steady & calm' }];
-    const live = d?.liveVoiceId;
-    const model = d?.liveModel || vclone.model;
-    return `<div class="vclone-feel">
-      <h3>Live-call voice feel</h3>
-      <div class="row">
-       <div class="fld"><label for="vc-preset">Expressiveness</label>
-        <select id="vc-preset">${presets.map((p) => `<option value="${esc(p.id)}" ${vclone.preset === p.id ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></div>
-       <div class="fld"><label for="vc-model">ElevenLabs engine</label>
-        <select id="vc-model">
-         <option value="eleven_flash_v2_5" ${model === 'eleven_flash_v2_5' ? 'selected' : ''}>Flash — fastest replies</option>
-         <option value="eleven_turbo_v2_5" ${model === 'eleven_turbo_v2_5' ? 'selected' : ''}>Turbo — richer emotion</option>
-        </select></div>
-      </div>
-      <div class="note" style="margin-top:4px">${live
-        ? `Applies to the voice live on calls now. <button class="b" type="button" id="vc-apply-feel" ${vclone.busy ? 'disabled' : ''}>${vclone.busy === 'feel' ? 'Applying…' : 'Apply to live voice'}</button>`
-        : 'Live calls use a Deepgram voice right now. Press <b>Use for live calls</b> on an ElevenLabs voice below; these settings are applied with it.'}</div>
-    </div>`;
-  }
-
-  async function applyLiveVoiceFeel() {
-    readCloneForm();
-    const live = vclone.data?.liveVoiceId;
-    if (!live) return;
-    const name = [...(vclone.data?.elevenlabs?.voices || []), ...(vclone.data?.elevenlabsLibrary?.voices || [])].find((v) => v.id === live)?.name || 'ElevenLabs voice';
-    vclone.busy = 'feel'; repaintVoiceClone();
-    try {
-      const res = await fetch('./api/voice-clone/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: live, name, preset: vclone.preset, model: vclone.model }) });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || `Server answered ${res.status}`);
-      const st = await fetch('./api/state', { cache: 'no-store' }).then((r) => r.json());
-      if (st?.state) { S = st.state; snap = comparableSnapshot(S); }
-      vclone.busy = '';
-      await loadVoiceClones(true);
-      setCloneMsg(`✓ Live voice now ${esc(name)} — ${esc(vclone.preset)} feel on ${esc(vclone.model)}. The next call uses it.`, 'ok');
-    } catch (err) { vclone.busy = ''; setCloneMsg(esc(err instanceof Error ? err.message : String(err)), 'er'); }
-  }
-
-  function setCloneMsg(msg, level = '') { vclone.msg = msg; vclone.msgLevel = level; repaintVoiceClone(); }
-
-  function setCloneSample(blob, name) {
-    if (vclone.sampleUrl) URL.revokeObjectURL(vclone.sampleUrl);
-    vclone.sample = blob; vclone.sampleName = name; vclone.sampleType = blob.type || 'application/octet-stream';
-    vclone.sampleUrl = URL.createObjectURL(blob);
-    repaintVoiceClone();
   }
 
   async function toggleCloneRecording() {
@@ -6725,23 +6039,6 @@
       vclone.busy = ''; repaintVoiceClone();
       const audio = document.getElementById('vc-preview-audio');
       if (audio) { audio.hidden = false; audio.src = url; audio.play().catch(() => {}); }
-    } catch (err) { vclone.busy = ''; setCloneMsg(esc(err instanceof Error ? err.message : String(err)), 'er'); }
-  }
-
-  async function useClonedVoice(id, name) {
-    if (!window.confirm(`Make “${name}” the voice of live calls for every bot?\n\nCalls will speak through ElevenLabs using your API key, with the expressiveness and engine chosen above.`)) return;
-    vclone.busy = 'use'; repaintVoiceClone();
-    try {
-      readCloneForm();
-      const res = await fetch('./api/voice-clone/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, name, preset: vclone.preset, model: vclone.model }) });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || `Server answered ${res.status}`);
-      const st = await fetch('./api/state', { cache: 'no-store' }).then((r) => r.json());
-      if (st?.state) { S = st.state; snap = comparableSnapshot(S); }
-      vclone.busy = '';
-      setCloneMsg(`✓ “${esc(name)}” is now the live-call voice. The next call uses it — no restart needed.`, 'ok');
-      await loadVoiceClones(true);
-      render();
     } catch (err) { vclone.busy = ''; setCloneMsg(esc(err instanceof Error ? err.message : String(err)), 'er'); }
   }
 
@@ -6819,8 +6116,8 @@
 
      <div class="row r3">
       ${F(' Barge-In Interruption Mode', 'a.behavior.bargeIn', 'sel', [
-        ['instant', 'Local Mic VAD + Deepgram'],
-        ['server', ' Deepgram Server VAD Only'],
+        ['instant', 'Local mic detection + voice engine'],
+        ['server', ' Voice engine only'],
         ['off', ' Disabled (Finish Speaking First)'],
       ])}
       ${F('️ Barge-In Sensitivity (%)', 'a.behavior.bargeInSensitivityPct', 'number', [], 'min="0" max="100" step="5"')}
@@ -6848,7 +6145,7 @@
      ${F('Default skills set: human conversation craft, spoken delivery and a steady persona (on for every bot by default)', 'a.flow.defaultSkillsEnabled', 'chk')}
      ${F('Natural voice delivery: intonation, pace, tone, phrasing and word length (on for every bot by default)', 'a.flow.voiceDeliveryEnabled', 'chk')}
      ${F('Voice delivery guidance (leave blank to restore the default)', 'a.flow.voiceDelivery', 'ta', [], 'style="min-height:150px"')}
-     <div class="note">The voice engine turns these words and punctuation into pitch and timing. For stronger rise and fall, use a Flux voice with expressivity +1 (Voice Lab), or raise Emotion intensity for a self-hosted voice. Speed sets the overall pace.</div>
+     <div class="note">The voice engine turns these words and punctuation into pitch and timing. For stronger rise and fall, raise Emotion intensity (cloned voices) or try another voice in the Voice Lab. Speed sets the overall pace.</div>
 
      <h2>Speech-to-Text (Listen)</h2>
      <div class="note">Global STT: <b>${esc(globalServiceProvider('stt')?.name || 'Not selected')}</b> · <code>${esc(S.services?.stt?.model || 'not selected')}</code> (Plug-Ins)</div>
@@ -6859,14 +6156,13 @@
      <div class="row r3">
       ${F('eot_threshold (0.5–1.0)', 'a.stt.eot', 'number', [], 'min="0.5" max="1.0" step="0.05"')}
       ${F('eager_eot (0.3–0.9)', 'a.stt.eager', 'number', [], 'min="0.3" max="0.9" step="0.05"')}
-      ${F('eot_timeout_ms', 'a.stt.eotms', 'number', [], 'min="500" max="15000" step="100"')}
      </div>
 
-     <h2>Language Model (Think — Deepgram Managed)</h2>
+     <h2>Language Model (Think — Google Gemini)</h2>
      <div class="note">Global LLM: <b>${esc(globalServiceProvider('llm')?.name || 'Not selected')}</b> · <code>${esc(S.services?.llm?.model || 'not selected')}</code> (Plug-Ins)</div>
      <div class="row">
       ${F('Temperature (0–2)', 'a.llm.temp', 'number', [], 'min="0" max="2" step="0.05"')}
-      ${F('Reasoning (gpt-5*)', 'a.llm.reasoning', 'sel', ['low', 'medium', 'high'])}
+      ${F('Reasoning (OpenAI gpt-5* only, optional)', 'a.llm.reasoning', 'sel', ['low', 'medium', 'high'])}
      </div>
 
      <h2>Text-to-Speech (Speak) <a class="g" href="${esc(sectionHref('voice', { agentId: a.id }))}" data-t="voice" style="font-size:11px;padding:3px 8px;text-transform:none"> Open Real Voice Lab →</a></h2>
@@ -6924,7 +6220,7 @@
     </div>
 
     <div class="card sticky">
-     <h2>Deepgram Settings Preview</h2>
+     <h2>Voice Engine Settings Preview</h2>
      <div class="note">The preview uses the selected campaign’s rules and disposition enum. On a live call, the bot listens for 1 second, then speaks the configured opening if the caller is silent. An early caller turn takes priority; silence alone never ends the call.</div>
      <pre id="pv"></pre>
      <h2>Quick Agent Pre-Flight</h2>
@@ -7007,12 +6303,12 @@
       const defaultPreview = voiceCatalog.previewText || buildSettings(a).agent.greeting || a.greeting;
       voiceCatalog.previewText = defaultPreview;
 
-      const langs = voiceCatalog.facets.languages.length ? voiceCatalog.facets.languages : ['en', 'es', 'fr', 'de', 'ja', 'it', 'nl'];
+      const langs = voiceCatalog.facets.languages.length ? voiceCatalog.facets.languages : ['en'];
       const accents = voiceCatalog.facets.accents || [];
 
       m.innerHTML = `
     <div class="card">
-     ${renderSelectorBar('a')}
+     ${renderSelectorBar('a', false)}
      <div class="voice-workbench">
       <div>
        <h2>Real TTS Voice Workbench</h2>
@@ -7021,20 +6317,13 @@
         <span class="pill ok">Model: <code>${esc(S.services?.tts?.model || 'not selected')}</code></span>
        </div>
        <div class="row">
-        ${F('Speaking speed, Flux voices (0.5–1.5; used on calls and in preview)', 'a.tts.speed', 'number', [], 'min="0.5" max="1.5" step="0.05"')}
-        ${F('Expressivity, Flux voices (−2 flat to +2 lively; used on calls and in preview)', 'a.tts.expr', 'sel', [
-          [-2, '-2 (Calmest)'],
-          [-1, '-1 (Calm)'],
-          [0, '0 (Default)'],
-          [1, '+1 (Animated)'],
-          [2, '+2 (Expressive)'],
-        ])}
+        ${F('Speaking speed (0.5–1.5; used on calls and in preview)', 'a.tts.speed', 'number', [], 'min="0.5" max="1.5" step="0.05"')}
        </div>
        <div class="row">
         ${F('Emotion intensity, self-hosted voices (0.25–2: 0.5 natural, 0.7+ more expressive)', 'a.tts.expressiveness', 'number', [], 'min="0.25" max="2" step="0.05"')}
         ${F('Delivery variation, self-hosted voices (0.3–1.5: higher is livelier and less repetitive)', 'a.tts.variation', 'number', [], 'min="0.3" max="1.5" step="0.05"')}
        </div>
-       <div class="note">Self-hosted voices run on your own speech server (Chatterbox). Speed applies to them too. Deepgram reaches the server through the speech provider's public HTTPS address in Plug-Ins.</div>
+       <div class="note">Voices run on your own speech service (Kokoro stock voices, Chatterbox for cloned voices). Emotion and variation apply to cloned voices; speed applies to all.</div>
        <label for="vt">Greeting / Script to Synthesize</label>
        <textarea id="vt">${esc(voiceCatalog.previewText)}</textarea>
        <div class="bar" style="margin-top:10px;margin-bottom:4px">
@@ -7043,34 +6332,31 @@
         <button class="g" id="btn-os-fallback" title="Offline browser SpeechSynthesis fallback">Browser OS Voice</button>
         <button class="g" id="btn-stop-audio">■ Stop</button>
        </div>
-       <div class="note" id="vs">${esc(voiceCatalog.playingLabel || 'Pick any Deepgram voice below to play its studio sample or synthesize your greeting.')}</div>
+       <div class="note" id="vs">${esc(voiceCatalog.playingLabel || 'Pick a voice below, or press Synthesize to hear your greeting in the active voice.')}</div>
        <audio id="voice-audio" controls ${voiceCatalog.previewAudioUrl ? `src="${esc(voiceCatalog.previewAudioUrl)}"` : ''}></audio>
       </div>
       <div>
        <h2>Active Agent <code>agent.speak</code> Payload</h2>
        <pre id="pv">${esc(JSON.stringify(settingsSpeak, null, 2))}</pre>
        <div class="note">
-        Pick a voice below with <b>✓ Use This Voice</b> — it is saved immediately and becomes the shared TTS voice for every bot. <b>Speed and expressivity are sent on live calls for Flux voices</b> (Deepgram accepts them for Flux only; Aura voices ignore them). For a more human sound, pick a Flux voice and try expressivity +1.
+        Pick a voice below with <b>✓ Use This Voice</b> — it is saved immediately and becomes the shared TTS voice for every bot. <b>Speed, emotion and variation are sent on live calls</b> Cloned voices follow emotion and variation; speed applies to every voice.
        </div>
       </div>
      </div>
 
      ${renderVoiceClonePanel()}
 
-     <h2>Deepgram Real Voice Catalog (Flux v2 &amp; Aura-2) <button class="g" id="btn-refresh-voices" style="font-size:11px;padding:3px 8px;text-transform:none">↻ Refresh from Deepgram API</button></h2>
+     <h2>Voice Catalog (self-hosted Kokoro &amp; cloned voices) <button class="g" id="btn-refresh-voices" style="font-size:11px;padding:3px 8px;text-transform:none">↻ Refresh</button></h2>
      <div class="row r4" style="margin-bottom:10px">
       <div>
-       <label for="vf-q">Search name, model, trait, use-case</label>
-       <input id="vf-q" placeholder="e.g. Haley, British, empathetic, financial…" value="${esc(voiceCatalog.filters.q)}">
+       <label for="vf-q">Search name, accent or trait</label>
+       <input id="vf-q" placeholder="e.g. Heart, British, feminine…" value="${esc(voiceCatalog.filters.q)}">
       </div>
       <div>
-       <label for="vf-family">Model Family</label>
+       <label for="vf-family">Voice type</label>
        <select id="vf-family">
-        <option value="">All Families (Flux + Aura + Self-Hosted)</option>
-        <option value="flux-v2" ${voiceCatalog.filters.family === 'flux-v2' ? 'selected' : ''}>Flux TTS (v2 — Turn-Based)</option>
-        <option value="aura-2" ${voiceCatalog.filters.family === 'aura-2' ? 'selected' : ''}>Aura-2 (v1)</option>
-        <option value="aura-1" ${voiceCatalog.filters.family === 'aura-1' ? 'selected' : ''}>Aura-1 (v1)</option>
-        <option value="local" ${voiceCatalog.filters.family === 'local' ? 'selected' : ''}>Self-Hosted (Kokoro &amp; Clones)</option>
+        <option value="">All voices</option>
+        <option value="local" ${voiceCatalog.filters.family === 'local' ? 'selected' : ''}>Self-hosted (Kokoro &amp; clones)</option>
        </select>
       </div>
       <div>
@@ -7106,7 +6392,7 @@
       // Read scenarios without mutating S (fixes fake dirty-state bug)
       const scenarios = S.tests[a.id] || [];
       const curMode = effectiveSimulatorMode();
-      const hasDgKey = Boolean(secretsStatus?.DEEPGRAM_API_KEY?.configured);
+      const hasGeminiKey = Boolean(secretsStatus?.GEMINI_API_KEY?.configured);
       const simCampaigns = campaignsForAgent(a.id);
       // An agent that belongs to exactly one campaign tests with it automatically; its campaign, persona, voice and
       // intro all come from the agent's saved settings.
@@ -7135,7 +6421,7 @@
 
       m.innerHTML = `
     <div class="card">
-     ${renderSelectorBar('a')}
+     ${renderSelectorBar('a', false)}
 
      <div class="sim-header">
       <h2 style="margin:0">️ Live Bot — Browser Voice Test</h2>
@@ -7178,7 +6464,7 @@
          <div class="bar" style="justify-content:space-between;margin-bottom:4px">
           <b class="er">✗ Live Call Error</b>
           <div class="bar" style="margin:0">
-           <button class="g" id="btn-sim-diag" style="font-size:11.5px;padding:3px 8px"> Diagnose Deepgram Key</button>
+           <button class="g" id="btn-sim-diag" style="font-size:11.5px;padding:3px 8px"> Check Gemini key</button>
            <button class="g" id="btn-dismiss-err" style="font-size:11.5px;padding:3px 8px">Dismiss</button>
           </div>
          </div>
@@ -7188,9 +6474,9 @@
      }
 
      ${
-       !hasDgKey && curMode === 'deepgram'
+       !hasGeminiKey
          ? `<div class="t" style="border-left:3px solid var(--wn)">
-         <b>DEEPGRAM_API_KEY not set yet</b> — add it in <b> API Keys</b> to connect to Deepgram Voice Agent. No scripted response is substituted when it is missing.
+         <b>Gemini key not saved yet</b> — add it in <b> API Keys</b> so the bot can think. No scripted response is substituted when it is missing.
         </div>`
          : ''
      }
@@ -7203,7 +6489,7 @@
           <a class="g" href="${esc(window.location.href)}" target="_blank" rel="noopener" style="text-decoration:none;padding:4px 10px;border-radius:7px;border:1px solid var(--bd);font-size:11.5px;color:var(--tx)">↗ Open in Full Browser Tab (Full Mic)</a>
          </div>
          <div class="note" style="margin-top:2px">
-          • <b> Start Call (Speaker + Text)</b> streams <b>real live Deepgram Voice Agent audio</b> right inside this preview window and lets you talk via instant text/scenario buttons.<br>
+          • <b> Start Call (Speaker + Text)</b> streams <b>real live voice engine audio</b> right inside this preview window and lets you talk via instant text/scenario buttons.<br>
           • For physical <b>️ Microphone</b> input, browsers often block mic access inside embedded iframes — click <b>↗ Open in Full Browser Tab</b> above if mic permission is denied here.
          </div>
         </div>`
@@ -7214,38 +6500,21 @@
        sim.diagResult
          ? `<div class="t" style="border-left:3px solid ${sim.diagResult.ok ? 'var(--ok)' : 'var(--er)'}">
          <div class="bar" style="justify-content:space-between;margin-bottom:4px">
-          <b>${sim.diagResult.ok ? '✓ Deepgram Live Connection Verified' : '⚠ Deepgram Connection Diagnostic'}</b>
+          <b>${sim.diagResult.ok ? '✓ Gemini key accepted' : '⚠ Gemini key problem'}</b>
           <button class="g" id="btn-dismiss-diag" style="font-size:11px;padding:2px 8px">Hide</button>
          </div>
-         <div style="font-size:12px;line-height:1.55">
-          <div>1. <b>REST Auth (<code>/v1/projects</code>):</b> ${
-            sim.diagResult.restAuth?.ok
-              ? `<span class="ok">✓ Authenticated (${esc(sim.diagResult.restAuth.projectName || 'OK')})</span>`
-              : `<span class="er">✗ ${esc(sim.diagResult.restAuth?.error || 'Failed')}</span>`
-          }</div>
-          <div>2. <b>Flux v2 TTS (<code>/v2/speak</code>):</b> ${
-            sim.diagResult.ttsSpeak?.ok
-              ? `<span class="ok">✓ Synthesized audio (${sim.diagResult.ttsSpeak.bytes} bytes)</span>`
-              : `<span class="er">✗ ${esc(sim.diagResult.ttsSpeak?.error || 'Failed')}</span>`
-          }</div>
-          <div>3. <b>Voice Agent WS (<code>wss://agent.deepgram.com/v1/agent/converse</code>):</b> ${
-            sim.diagResult.voiceAgentWs?.ok
-              ? `<span class="ok">✓ Welcome + SettingsApplied (${sim.diagResult.voiceAgentWs.latencyMs} ms)</span>`
-              : `<span class="er">✗ ${esc(sim.diagResult.voiceAgentWs?.error || 'Failed')}</span>`
-          }</div>
-         </div>
+         <div style="font-size:12px;line-height:1.55">${esc(sim.diagResult.message || '')}</div>
         </div>`
          : ''
      }
 
      <div class="t" style="border-left:3px solid var(--ac)">
-      <b>Deepgram browser test, not a telephone call.</b> After the provider confirms the session, microphone audio and typed messages are sent to Deepgram. This may incur provider charges. Transfers, dispositions and DNC updates are <b>not executed</b> here; test them on a properly configured VICIdial call instead. An enabled custom webhook can perform real external actions.
-      ${curMode === 'speech_service' ? '<div class="wn" style="margin-top:6px">Listening (STT) is set to the local speech service. Deepgram Voice Agent only listens with Deepgram models: set STT to Deepgram Nova-3 or Flux in Plug-Ins. Your local voice and Deepgram LLM keep working.</div>' : ''}
+      <b>Browser test, not a telephone call.</b> After the voice engine confirms the session, microphone audio goes to your speech service and the words go to Gemini. Gemini use may be billed by Google. Transfers, dispositions and DNC updates are <b>not executed</b> here; test them on a properly configured VICIdial call instead. An enabled custom webhook can perform real external actions.
      </div>
      <div class="row">
       <div>
        <label>Upstream</label>
-       <div class="note">Deepgram Voice Agent · ${hasDgKey ? 'key configured; connection not yet verified' : 'key not configured'}</div>
+       <div class="note">Own voice engine · speech service + Gemini · ${hasGeminiKey ? 'Gemini key saved' : 'Gemini key missing'}</div>
       </div>
       <div>
        <label for="sim-bw">Audio Stream Bandwidth</label>
@@ -7316,8 +6585,8 @@
         !sim.active && !sim.connecting
           ? `
          <button class="b" id="btn-call-mic" ${sim.recordingSaving ? 'disabled' : ''} aria-describedby="sim-call-setup"> Start Live Mic Call</button>
-         <button class="g" id="btn-call-nomic" ${sim.recordingSaving ? 'disabled' : ''} aria-describedby="sim-call-setup" title="Connect live Deepgram speaker audio + text utterance injection without requesting microphone"> Start Call (Speaker + Text)</button>
-         ${hasDgKey ? `<button class="g" id="btn-sim-diag" ${sim.diagRunning ? 'disabled' : ''}>${sim.diagRunning ? '⏳ Testing Deepgram…' : ' Test Deepgram Connection'}</button>` : ''}
+         <button class="g" id="btn-call-nomic" ${sim.recordingSaving ? 'disabled' : ''} aria-describedby="sim-call-setup" title="Connect live speaker audio + text utterance injection without requesting microphone"> Start Call (Speaker + Text)</button>
+         ${hasGeminiKey ? `<button class="g" id="btn-sim-diag" ${sim.diagRunning ? 'disabled' : ''}>${sim.diagRunning ? '⏳ Checking…' : ' Check Gemini key'}</button>` : ''}
         `
           : `
          <button class="g" id="btn-sim-mute" ${!sim.micEnabled ? 'disabled' : ''}>${sim.muted ? ' Mic Muted (Click to Unmute)' : '️ Mic Live (Click to Mute)'}</button>
@@ -7486,7 +6755,7 @@
      <div class="t" style="margin-top:10px;border-left:3px solid var(--ac)">
       <label style="margin-top:0">Hardware-Loopback ViciBox Call Simulator (Real Binary SIP/RTP &amp; AudioSocket)</label>
       <div class="note" style="margin-top:2px;margin-bottom:8px">
-       ${serverlessCloudMode ? 'Unavailable on a static site; a running bridge server is required.' : 'Sends a local SIP/RTP or AudioSocket test through the bridge with synthetic caller data and a mock VICIdial API. Mock API successes do not change VICIdial. Deepgram mode uses the provider; mock AI mode uses scripted output. Custom webhooks may still have real effects. The test temporarily changes shared bridge/provider routing: run only on an isolated instance with no live calls.'}
+       ${serverlessCloudMode ? 'Unavailable on a static site; a running bridge server is required.' : 'Sends a local SIP/RTP or AudioSocket test through the bridge with synthetic caller data and a mock VICIdial API. Mock API successes do not change VICIdial. Own engine mode uses your speech service and Gemini; mock AI mode uses scripted output. Custom webhooks may still have real effects. The test temporarily changes shared bridge/provider routing: run only on an isolated instance with no live calls.'}
       </div>
       <div class="row r3">
        <div>
@@ -7512,7 +6781,7 @@
        <div>
         <label for="vsim-upstream">AI Upstream Engine</label>
         <select id="vsim-upstream" ${viciMon.simRunning ? 'disabled' : ''}>
-         <option value="deepgram" ${viciMon.simUpstream === 'deepgram' ? 'selected' : ''}>Live Deepgram Cloud (8 kHz Real Audio)</option>
+         <option value="own" ${viciMon.simUpstream === 'own' ? 'selected' : ''}>Own voice engine (speech service + Gemini, 8 kHz)</option>
          <option value="mock_ai" ${viciMon.simUpstream === 'mock_ai' ? 'selected' : ''}>Fast Local Mock AI (&lt; 0.5s Protocol Check)</option>
         </select>
        </div>
@@ -7641,7 +6910,7 @@
       ${F('Backup transfer: ask the dialer over SIP (REFER) if API and AMI fail', 'v.sipReferFallback', 'chk')}
      </div>
      <div class="note">
-      Passwords (<code>VICI_API_PASS</code>, <code>AMI_SECRET</code>, <code>DEEPGRAM_API_KEY</code>) live exclusively in the server <code>.env</code> file — click <b> API Keys</b> in the side panel to manage them safely.
+      Passwords (<code>VICI_API_PASS</code>, <code>AMI_SECRET</code>, <code>GEMINI_API_KEY</code>) live exclusively in the server <code>.env</code> file — click <b> API Keys</b> in the side panel to manage them safely.
      </div>
     </div>
     <div class="card sticky">
@@ -7678,15 +6947,9 @@
        const fmtDay = (d) => esc(d.day);
        const rows = (u.days || []).map((d) => `<tr><td>${fmtDay(d)}</td><td>${d.connections}</td><td><b>${d.hours} h</b>${d.openHours ? ` <small>(${d.openHours} h still open)</small>` : ''}</td><td>${d.phoneHours} h</td><td>${d.simulatorHours} h</td><td>${d.longestMinutes} min</td></tr>`).join('');
        const stuck = (u.openNow || []).filter((c) => c.minutes >= 15);
-       const cr = u.credit;
-       const creditBadge = cr && cr.available && typeof cr.totalAmount === 'number'
-         ? `<span class="pill ok" style="margin-left:8px" title="Live Deepgram project credit balance${cr.projectName ? ` (${esc(cr.projectName)})` : ''}">Credit: $${cr.totalAmount.toFixed(2)} ${esc((cr.units || 'usd').toUpperCase())}</span>`
-         : cr && cr.note
-           ? `<span class="pill wn" style="margin-left:8px" title="${esc(cr.note)}">Credit: unavailable</span>`
-           : '';
+       const cr = null;
        return `<div class="card" style="margin:10px 0">
-        <h3 style="margin:0 0 4px">Deepgram agent usage <span class="pill" title="Deepgram bills agent time for as long as a connection stays open, even when nobody is talking. This counts every connection this console opens, from open to close, in UTC days.">?</span>${creditBadge}</h3>
-        ${cr && !cr.available && cr.note ? `<p class="note" style="margin:2px 0 6px">${esc(cr.note)}</p>` : ''}
+        <h3 style="margin:0 0 4px">Voice engine usage <span class="pill" title="How long each voice engine connection stayed open. This counts every connection this console opens, from open to close, in UTC days.">?</span></h3>
         ${u.empty ? '<p class="note">Counting started with this version, so there is nothing to show yet.</p>' : `<table class="tbl"><thead><tr><th>Day (UTC)</th><th>Connections</th><th>Total</th><th>Phone calls</th><th>Simulator</th><th>Longest</th></tr></thead><tbody>${rows}</tbody></table>`}
         ${stuck.length ? `<p class="note" style="color:var(--er,#c0392b)">Open for 15 minutes or more right now: ${stuck.map((c) => `${esc(c.source === 'simulator' ? 'simulator' : 'phone call')} ${esc(c.ref)} (${c.minutes} min)`).join(', ')}</p>` : ''}
        </div>`;
@@ -8161,7 +7424,7 @@
           mig3 = true;
         }
       }
-      const mig1 = enforceDeepgramOnlyLlms(S);
+      const mig1 = enforceSupportedLlms(S);
       const mig2 = upgradeRealtimeAgentFeatures(S, shippedState);
       if (mig1 || mig2 || mig3) {
         try {
@@ -8176,7 +7439,7 @@
         if (draftBelongsToTab(draft)) {
           if (draft.state && draft.baseSnapshot === snap && comparableSnapshot(draft.state) !== snap) {
             S = draft.state;
-            enforceDeepgramOnlyLlms(S);
+            enforceSupportedLlms(S);
             upgradeRealtimeAgentFeatures(S);
           } else {
             clearLocalDraft();
@@ -8186,7 +7449,7 @@
       renderLinkedView();
       updateHeaderStatus();
       startLivePill();
-      syncDeepgramManagedLlms(true).then((ok) => {
+      syncLlmCatalog(true).then((ok) => {
         if (ok) render();
       });
       return;
@@ -8202,7 +7465,7 @@
       cmdDeckState.serverTelemetry = data.telemetry;
     }
     syncPublicDemoButton(data.publicDemoUrl || data.telemetry?.runtime?.publicDemoUrl || null);
-    enforceDeepgramOnlyLlms(S);
+    enforceSupportedLlms(S);
     upgradeRealtimeAgentFeatures(S);
     snap = serverStateSnapshot;
     revisions = data.revisions || [];
@@ -8225,7 +7488,7 @@
           )
         ) {
           S = draft.state;
-          enforceDeepgramOnlyLlms(S);
+          enforceSupportedLlms(S);
           upgradeRealtimeAgentFeatures(S);
           snap = serverSnapshot;
           persistDraftLocally();
@@ -8358,7 +7621,7 @@
     stopAllAudio();
     const vs = document.getElementById('vs');
     const audioEl = document.getElementById('voice-audio');
-    const proxied = serverlessCloudMode ? sampleUrl : `/api/deepgram/sample?url=${encodeURIComponent(sampleUrl)}`;
+    const proxied = sampleUrl;
     voiceCatalog.previewAudioUrl = proxied;
     if (vs) vs.textContent = `Loading studio sample: ${label}…`;
     if (audioEl) {
@@ -8388,7 +7651,7 @@
     const vs = document.getElementById('vs');
     const audioEl = document.getElementById('voice-audio');
 
-    const providerType = providerOverride || (modelOverride ? 'deepgram' : tp.type);
+    const providerType = providerOverride || (modelOverride ? 'speech_service' : tp.type);
     const model = modelOverride || S.services?.tts?.model || '';
     const label = labelOverride || `${providerType}:${model}`;
     if (!model) {
@@ -8441,33 +7704,7 @@
             throw new Error('Enter your Speech Service URL on Plug-Ins to synthesize from Kokoro.');
           }
         } else {
-          const dgKey = readCloudSecrets().DEEPGRAM_API_KEY || '';
-          if (!dgKey) {
-            throw new Error('Click " API Keys" in the side panel and save your DEEPGRAM_API_KEY first.');
-          }
-          const isFlux = String(model).startsWith('flux-');
-          const params = new URLSearchParams({
-            model: String(model),
-            encoding: 'linear16',
-            sample_rate: '24000',
-            container: 'wav',
-          });
-          const spd = Number(a.tts.speed);
-          if (spd && spd !== 1) params.set('speed', String(spd));
-          if (isFlux && Number.isFinite(Number(a.tts.expr))) {
-            params.set('expressivity', String(Math.round(Number(a.tts.expr))));
-          }
-          const dgEndpoint = isFlux
-            ? `https://api.deepgram.com/v2/speak?${params.toString()}`
-            : `https://api.deepgram.com/v1/speak?${params.toString()}`;
-          res = await fetch(dgEndpoint, {
-            method: 'POST',
-            headers: {
-              Authorization: `Token ${dgKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ text }),
-          });
+          throw new Error('Only the self-hosted speech service can speak. Select it on Plug-ins.');
         }
       } else {
         res = await fetch('/api/tts/preview', {
@@ -8478,7 +7715,6 @@
             model,
             text,
             speed: Number(a.tts.speed),
-            expressivity: Number(a.tts.expr),
             voiceId,
           }),
         });
@@ -8486,7 +7722,7 @@
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.err_msg || errData.error || `Deepgram HTTP ${res.status}`);
+        throw new Error(errData.err_msg || errData.error || `Voice preview failed (HTTP ${res.status})`);
       }
 
       const blob = await res.blob();
@@ -8565,9 +7801,8 @@
       ${fld('aw-energy', 'Energy (1 calm … 5 lively)', inp('aw-energy', '', 'type="range" min="1" max="5" step="1" value="3"'))}</div>
      <h4>3. Voice</h4>
      ${fld('aw-voice', 'Voice', `<select id="aw-voice">${wizardVoiceOptions('')}</select>`)}
-     <div class="row r3">${fld('aw-speed', 'Speed (0.5 slow … 1.5 fast)', inp('aw-speed', '', 'type="number" min="0.5" max="1.5" step="0.05" value="1"'))}
-      ${fld('aw-expr', 'Expressivity (Flux voices)', sel('aw-expr', [[-2, '-2 Calmest'], [-1, '-1 Calm'], [0, '0 Default'], [1, '+1 Animated'], [2, '+2 Expressive']], 0))}
-      ${fld('aw-emotion', 'Emotion strength (self-hosted)', inp('aw-emotion', '', 'type="number" min="0.25" max="2" step="0.05" value="0.5"'))}</div>
+     <div class="row">${fld('aw-speed', 'Speed (0.5 slow … 1.5 fast)', inp('aw-speed', '', 'type="number" min="0.5" max="1.5" step="0.05" value="1"'))}
+      ${fld('aw-emotion', 'Emotion strength (cloned voices)', inp('aw-emotion', '', 'type="number" min="0.25" max="2" step="0.05" value="0.5"'))}</div>
      ${fld('aw-variation', 'Delivery variation (self-hosted, 0.3 steady … 1.5 lively)', inp('aw-variation', '', 'type="number" min="0.3" max="1.5" step="0.05" value="0.8"'))}
      <div class="note">There is no pitch control in the voice engines used here. To sound higher or lower, pick a different voice.</div>
      <h4>4. Opening and introduction</h4>
@@ -8625,7 +7860,7 @@
     clone.injectCampaignDisclosure = Boolean(wizardEl('aw-notice')?.checked);
     clone.behavior = { ...(clone.behavior || {}), expressionStyle: val('aw-tone') || 'warm_empathetic', vocalGestures: Boolean(wizardEl('aw-gestures')?.checked), allowGeneralQa: Boolean(wizardEl('aw-qa')?.checked), selfIntro: val('aw-selfIntro') };
     clone.flow = { ...(clone.flow || {}), introLine: val('aw-intro'), defaultSkillsEnabled: Boolean(wizardEl('aw-skills')?.checked) };
-    clone.tts = { ...(clone.tts || {}), voice: val('aw-voice'), speed: num('aw-speed', 1, 0.5, 1.5), expr: num('aw-expr', 0, -2, 2), expressiveness: num('aw-emotion', 0.5, 0.25, 2), variation: num('aw-variation', 0.8, 0.3, 1.5) };
+    clone.tts = { ...(clone.tts || {}), voice: val('aw-voice'), speed: num('aw-speed', 1, 0.5, 1.5), expressiveness: num('aw-emotion', 0.5, 0.25, 2), variation: num('aw-variation', 0.8, 0.3, 1.5) };
     clone.profile = {
       role: val('aw-role'), company: val('aw-company'), age: val('aw-age'), gender: val('aw-gender'),
       toneNotes: val('aw-toneNotes'), accent: val('aw-accent'),
@@ -8649,12 +7884,12 @@
     msg.textContent = '';
 
     const keySpecs = [
-      ['DEEPGRAM_API_KEY', 'Deepgram Universal API Key (powers Deepgram STT, all Deepgram-Managed LLMs, TTS & Voice Agent)'],
-      ['SPEECH_SERVICE_URL', 'Local Speech Service URL (e.g. http://127.0.0.1:8000 for Faster-Whisper + Kokoro)'],
-      ['SPEECH_SERVICE_API_KEY', 'Local Speech Service API Key (Bearer / X-API-Key secret from speech-service.env)'],
-      ['ELEVENLABS_API_KEY', 'ElevenLabs API Key (optional — for BYO ElevenLabs TTS)'],
-      ['CARTESIA_API_KEY', 'Cartesia API Key (optional — for BYO Cartesia TTS)'],
-      ['GEMINI_API_KEY', 'Google Gemini API Key (for the own voice engine: set the thinking model provider to Google)'],
+      ['GEMINI_API_KEY', 'Google Gemini API Key (required: the bots think with Gemini. Get it at aistudio.google.com/apikey)'],
+      ['SPEECH_SERVICE_URL', 'Speech Service URL (listening and speaking, e.g. http://127.0.0.1:8000)'],
+      ['SPEECH_SERVICE_API_KEY', 'Speech Service API Key (Bearer / X-API-Key secret from speech-service.env, if you set one)'],
+      ['OPENAI_API_KEY', 'OpenAI API Key (optional — only if you choose an OpenAI model)'],
+      ['GROQ_API_KEY', 'Groq API Key (optional — only if you choose a Groq model)'],
+      ['ELEVENLABS_API_KEY', 'ElevenLabs API Key (optional — only for the Voice Lab ElevenLabs tools)'],
       ['VICI_API_PASS', 'VICIdial API Password (User 6666 pass on ViciBox)'],
       ['AMI_SECRET', 'Asterisk AMI Secret (cron pass in /etc/asterisk/manager.conf)'],
       ['CUSTOM_WEBHOOK_SECRET', 'Custom CRM / Webhook Secret (usable as {{CUSTOM_WEBHOOK_SECRET}} in Function headers)'],
@@ -8677,20 +7912,6 @@
     modal.hidden = false;
   }
 
-  function formatDeepgramDiagSummary(diag) {
-    if (!diag) return '';
-    const r1 = diag.restAuth?.ok
-      ? `✓ REST Auth (/v1/projects: ${diag.restAuth.projectName || 'OK'})`
-      : `✗ REST Auth: ${diag.restAuth?.error || 'Failed'}`;
-    const r2 = diag.ttsSpeak?.ok
-      ? `✓ Flux v2 TTS (/v2/speak: ${diag.ttsSpeak.bytes} bytes)`
-      : `✗ Flux v2 TTS: ${diag.ttsSpeak?.error || 'Failed'}`;
-    const r3 = diag.voiceAgentWs?.ok
-      ? `✓ Voice Agent WS (SettingsApplied in ${diag.voiceAgentWs.latencyMs}ms)`
-      : `✗ Voice Agent WS: ${diag.voiceAgentWs?.error || 'Failed'}`;
-    return `${r1}\n${r2}\n${r3}`;
-  }
-
   async function saveKeysModal() {
     const inputs = document.querySelectorAll('[data-secret]');
     const payload = {};
@@ -8702,28 +7923,18 @@
     const msg = document.getElementById('keys-msg');
     if (Object.keys(payload).length === 0) {
       msg.className = 'note wn';
-      msg.textContent = 'Paste at least one key above before clicking Save, or click " Test Deepgram" to verify the currently saved key.';
+      msg.textContent = 'Paste at least one key above before clicking Save, or click "Check Gemini key" to test the key that is already saved.';
       return;
     }
 
     msg.className = 'note';
-    msg.textContent = payload.DEEPGRAM_API_KEY
-      ? '⏳ Saving to server.env & running live 3-step Deepgram Auth + TTS + Voice Agent WS verification…'
-      : '⏳ Saving to server.env…';
+    msg.textContent = payload.GEMINI_API_KEY ? '⏳ Saving and asking Google whether it accepts the Gemini key…' : '⏳ Saving to server.env…';
 
     if (serverlessCloudMode) {
       writeCloudSecrets(payload);
       secretsStatus = buildCloudSecretsStatus();
-      if (payload.DEEPGRAM_API_KEY) {
-        const vRes = await verifyDeepgramDirectInBrowser(payload.DEEPGRAM_API_KEY);
-        sim.diagResult = vRes.diagnostic || null;
-        sim.lastError = null;
-        msg.className = vRes.ok ? 'note ok' : 'note wn';
-        msg.textContent = `${vRes.ok ? '✓ Deepgram Key Verified & Saved!' : '⚠ Key Saved (check diagnostic below):'}\n${formatDeepgramDiagSummary(vRes.diagnostic)}`;
-      } else {
-        msg.className = 'note ok';
-        msg.textContent = '✓ Saved in Browser Cloud Storage!';
-      }
+      msg.className = 'note ok';
+      msg.textContent = '✓ Saved in Browser Cloud Storage! (This static copy cannot place calls; keys for calls are saved on your console server.)';
       updateHeaderStatus();
       if (tab === 'voice') renderVoiceCatalogSection();
       if (tab === 'test' && !sim.active) render();
@@ -8741,31 +7952,27 @@
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        const extra = data.deepgramDiagnostic ? `\n${formatDeepgramDiagSummary(data.deepgramDiagnostic)}` : '';
-        throw new Error(`${data.error || 'Failed to save keys'}${extra}`);
+        secretsStatus = data.secrets || secretsStatus;
+        throw new Error(data.error || 'Failed to save keys');
       }
 
       secretsStatus = data.secrets || {};
       writeTabSessionSecrets(payload);
+      if (secretsStatus?.GEMINI_API_KEY?.configured) sim.lastError = null;
 
-      if (payload.DEEPGRAM_API_KEY || secretsStatus?.DEEPGRAM_API_KEY?.configured) {
-        sim.lastError = null;
-      }
-      if (data.deepgramDiagnostic) {
-        sim.diagResult = data.deepgramDiagnostic;
-      }
-
-      const wsWarn = data.deepgramDiagnostic && !data.deepgramDiagnostic.voiceAgentWs?.ok;
-      msg.className = wsWarn ? 'note wn' : 'note ok';
-      msg.textContent = data.deepgramDiagnostic
-        ? `${data.deepgramVerified ? '✓ Deepgram Key Saved & Fully Verified!' : '⚠ Key Saved (see Voice Agent WS notice below):'}\n${formatDeepgramDiagSummary(data.deepgramDiagnostic)}`
-        : '✓ Saved to server.env!';
+      const unchecked = payload.GEMINI_API_KEY && !data.geminiVerified;
+      msg.className = unchecked ? 'note wn' : 'note ok';
+      msg.textContent = data.geminiVerified
+        ? '✓ Saved. Google accepted the Gemini key.'
+        : unchecked
+          ? '✓ Saved, but Google could not be reached to check the Gemini key just now. Press "Check Gemini key" in a minute.'
+          : '✓ Saved to server.env!';
 
       updateHeaderStatus();
       if (tab === 'voice') renderVoiceCatalogSection();
       if (tab === 'test' && !sim.active) render();
 
-      if (!wsWarn) {
+      if (!unchecked) {
         setTimeout(() => {
           document.getElementById('keys-modal').hidden = true;
         }, 1200);
@@ -8776,136 +7983,38 @@
     }
   }
 
-  async function verifyDeepgramDirectInBrowser(rawKey) {
-    const key = String(rawKey || '')
-      .trim()
-      .replace(/^(Token|Bearer)\s+/i, '');
-    if (!key) {
-      return {
-        ok: false,
-        error: 'No DEEPGRAM_API_KEY configured — click API Keys and paste your Deepgram key.',
-        diagnostic: {
-          restAuth: { ok: false, error: 'Missing API key' },
-          ttsSpeak: { ok: false, error: 'Skipped' },
-          voiceAgentWs: { ok: false, error: 'Skipped' },
-        },
-      };
-    }
-
-    const diag = {
-      restAuth: { ok: false, projectName: 'Deepgram Direct Browser Auth' },
-      ttsSpeak: { ok: false, bytes: 0 },
-      voiceAgentWs: { ok: false, latencyMs: 0 },
-    };
-
-    try {
-      const ttsRes = await fetch(
-        'https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=linear16&sample_rate=24000&container=wav',
-        {
-          method: 'POST',
-          headers: { Authorization: `Token ${key}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: 'Connection verified.' }),
-        },
-      );
-      if (ttsRes.ok) {
-        const buf = await ttsRes.arrayBuffer();
-        diag.restAuth = { ok: true, projectName: 'Authenticated via Deepgram Direct CORS' };
-        diag.ttsSpeak = { ok: true, bytes: buf.byteLength };
-      } else {
-        const ej = await ttsRes.json().catch(() => ({}));
-        const errMsg = ej.err_msg || ej.message || `HTTP ${ttsRes.status}`;
-        diag.restAuth = { ok: false, error: errMsg };
-        diag.ttsSpeak = { ok: false, error: errMsg };
-      }
-    } catch (e) {
-      diag.ttsSpeak = { ok: false, error: e.message || 'TTS request failed' };
-    }
-
-    await new Promise((resolve) => {
-      const t0 = Date.now();
-      let settled = false;
-      const done = (resObj) => {
-        if (settled) return;
-        settled = true;
-        diag.voiceAgentWs = resObj;
-        resolve();
-      };
-      try {
-        const ws = new WebSocket('wss://agent.deepgram.com/v1/agent/converse', ['token', key]);
-        const timer = setTimeout(() => {
-          try {
-            ws.close();
-          } catch {}
-          done({ ok: false, error: 'Voice Agent WS timeout (6s)' });
-        }, 6000);
-        ws.onmessage = (ev) => {
-          if (typeof ev.data !== 'string') return;
-          try {
-            const m = JSON.parse(ev.data);
-            if (m.type === 'Welcome') {
-              const testSet = buildSettings(A());
-              delete testSet.agent.greeting;
-              ws.send(JSON.stringify(testSet));
-            } else if (m.type === 'SettingsApplied') {
-              clearTimeout(timer);
-              try {
-                ws.close(1000, 'verified');
-              } catch {}
-              done({ ok: true, latencyMs: Date.now() - t0 });
-            } else if (m.type === 'Error') {
-              clearTimeout(timer);
-              try {
-                ws.close();
-              } catch {}
-              done({ ok: false, error: m.description || m.message || m.code || 'Settings rejected' });
-            }
-          } catch {}
-        };
-        ws.onerror = () => {
-          clearTimeout(timer);
-          done({ ok: false, error: 'WebSocket auth rejected — check DEEPGRAM_API_KEY' });
-        };
-      } catch (e) {
-        done({ ok: false, error: e.message });
-      }
-    });
-
-    return {
-      ok: Boolean(diag.ttsSpeak.ok && diag.voiceAgentWs.ok),
-      diagnostic: diag,
-    };
-  }
-
-  async function testDeepgramModalOrBanner(inModal = false) {
-    const dgInput = document.querySelector('[data-secret="DEEPGRAM_API_KEY"]');
-    const typedKey = inModal && dgInput && dgInput.value.trim() ? dgInput.value.trim() : undefined;
+  async function checkGeminiKeyFromUi(inModal = false) {
+    const input = document.querySelector('[data-secret="GEMINI_API_KEY"]');
+    const typedKey = inModal && input && input.value.trim() ? input.value.trim() : undefined;
     const msg = document.getElementById('keys-msg');
+    if (serverlessCloudMode) {
+      if (inModal && msg) {
+        msg.className = 'note wn';
+        msg.textContent = 'The key check runs on your console server. Open the console from your server address to test it.';
+      }
+      return;
+    }
     if (inModal && msg) {
       msg.className = 'note';
-      msg.textContent = '⏳ Testing Deepgram Auth, Flux v2 TTS, and Voice Agent WebSocket handshake…';
+      msg.textContent = '⏳ Asking Google whether it accepts the Gemini key…';
     }
     sim.diagRunning = true;
     if (tab === 'test' && !sim.active && !inModal) render();
-
     try {
-      let data;
-      if (serverlessCloudMode) {
-        const activeKey = typedKey || readCloudSecrets().DEEPGRAM_API_KEY || '';
-        data = await verifyDeepgramDirectInBrowser(activeKey);
-      } else {
-        const res = await fetch('/api/deepgram/verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(typedKey ? { apiKey: typedKey } : {}),
-        });
-        data = await res.json();
-      }
-      sim.diagResult = data.diagnostic || null;
+      const res = await fetch('/api/gemini/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(typedKey ? { apiKey: typedKey } : {}),
+      });
+      const data = await res.json();
+      if (data.secrets) secretsStatus = data.secrets;
+      sim.diagResult = { ok: Boolean(data.ok), message: data.ok ? 'Google accepted the Gemini key.' : data.check?.error || data.error || 'Google did not accept the key.' };
       if (inModal && msg) {
         msg.className = data.ok ? 'note ok' : 'note er';
-        msg.textContent = data.diagnostic ? formatDeepgramDiagSummary(data.diagnostic) : `✗ ${data.error || 'Verification failed'}`;
+        msg.textContent = data.ok ? '✓ Google accepted the Gemini key.' : `✗ ${sim.diagResult.message}`;
       }
     } catch (err) {
+      sim.diagResult = { ok: false, message: err.message };
       if (inModal && msg) {
         msg.className = 'note er';
         msg.textContent = `✗ ${err.message}`;
@@ -8918,9 +8027,8 @@
 
   async function clearAllSavedKeys() {
     const emptyPayload = {
-      DEEPGRAM_API_KEY: '',
       ELEVENLABS_API_KEY: '',
-      CARTESIA_API_KEY: '',
+      OPENAI_API_KEY: '',
       GROQ_API_KEY: '',
       GEMINI_API_KEY: '',
       VICI_API_PASS: '',
@@ -9202,16 +8310,16 @@
       if (!ag) return;
       if (!Array.isArray(ag.linePersonas)) ag.linePersonas = [];
       const presets = [
-        { name: 'Jessica', voice: 'aura-stella-en', personaStyle: 'Warm, gentle Oakland California local; patient and caring granddaughter tone.' },
-        { name: 'Emma', voice: 'aura-asteria-en', personaStyle: 'Bright, friendly, reassuring; clear and steady cadence for older callers.' },
-        { name: 'Chloe', voice: 'aura-luna-en', personaStyle: 'Soft, calm, empathetic; unhurried and respectful listener.' },
-        { name: 'Sophia', voice: 'aura-athena-en', personaStyle: 'Confident, polite, warm; crisp pronunciation for benefits and zip codes.' },
-        { name: 'Hannah', voice: 'aura-hera-en', personaStyle: 'Kind, approachable, conversational; relaxed everyday warmth.' },
-        { name: 'Maya', voice: 'aura-2-thalia-en', personaStyle: 'Upbeat, natural, welcoming; keeps transitions smooth and concise.' },
-        { name: 'Rachel', voice: 'aura-2-andromeda-en', personaStyle: 'Gentle, attentive, trustworthy; soft reassuring phrasing.' },
-        { name: 'Lauren', voice: 'aura-2-helena-en', personaStyle: 'Polite, grounded, clear; respectful tone with natural warmth.' },
-        { name: 'Sarah', voice: 'aura-2-cora-en', personaStyle: 'Friendly, easygoing, empathetic; natural everyday contractions.' },
-        { name: 'Claire', voice: 'aura-2-aurora-en', personaStyle: 'Warm, cheerful, patient; crisp clarity on numbers and eligibility.' },
+        { name: 'Jessica', voice: 'af_heart', personaStyle: 'Warm, gentle Oakland California local; patient and caring granddaughter tone.' },
+        { name: 'Emma', voice: 'af_bella', personaStyle: 'Bright, friendly, reassuring; clear and steady cadence for older callers.' },
+        { name: 'Chloe', voice: 'af_nicole', personaStyle: 'Soft, calm, empathetic; unhurried and respectful listener.' },
+        { name: 'Sophia', voice: 'bf_emma', personaStyle: 'Confident, polite, warm; crisp pronunciation for benefits and zip codes.' },
+        { name: 'Hannah', voice: 'af_sarah', personaStyle: 'Kind, approachable, conversational; relaxed everyday warmth.' },
+        { name: 'Maya', voice: 'af_sky', personaStyle: 'Upbeat, natural, welcoming; keeps transitions smooth and concise.' },
+        { name: 'Rachel', voice: 'af_nova', personaStyle: 'Gentle, attentive, trustworthy; soft reassuring phrasing.' },
+        { name: 'Lauren', voice: 'af_river', personaStyle: 'Polite, grounded, clear; respectful tone with natural warmth.' },
+        { name: 'Sarah', voice: 'af_jessica', personaStyle: 'Friendly, easygoing, empathetic; natural everyday contractions.' },
+        { name: 'Claire', voice: 'af_kore', personaStyle: 'Warm, cheerful, patient; crisp clarity on numbers and eligibility.' },
       ];
       if (b.id === 'btn-lp-gen10') {
         const firstTok = String(ag.name || '').split(/[-—–(|]/)[0].trim().split(/\s+/)[0].replace(/[^A-Za-z']/g, '');
@@ -9389,13 +8497,13 @@
             const sLoc = S.providers.find((p) => p.kind === 'stt' && p.type === 'speech_service');
             const tLoc = S.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service');
             if (tLoc) {
-              // Deepgram Voice Agent speaks through the local voice but only
-              // listens with Deepgram models, so STT stays on (or returns to) Deepgram.
+              // The own voice engine listens and speaks through the speech service; Gemini thinks.
               S.services.tts = { providerId: tLoc.id, model: voiceVal || 'af_heart' };
-              const curStt = S.providers.find((p) => p.kind === 'stt' && p.id === S.services.stt?.providerId);
-              const dgStt = S.providers.find((p) => p.kind === 'stt' && p.type === 'deepgram');
-              if ((!curStt || curStt.type !== 'deepgram') && dgStt) S.services.stt = { providerId: dgStt.id, model: 'nova-3' };
-              if (!S.services.llm?.providerId) S.services.llm = { providerId: 'l1', model: 'gpt-4o-mini' };
+              if (sLoc) {
+                const sttModels = String(sLoc.models || '').split(',').map((m) => m.trim()).filter(Boolean);
+                S.services.stt = { providerId: sLoc.id, model: sttModels.includes('large-v3-turbo') ? 'large-v3-turbo' : sttModels[0] || 'large-v3-turbo' };
+              }
+              if (!S.services.llm?.providerId) S.services.llm = { ...DEFAULT_SERVICES_CLIENT.llm };
             }
             void sLoc;
             S.updatedAt = new Date().toISOString();
@@ -9404,7 +8512,7 @@
             } catch {}
             snap = comparableSnapshot(S);
             localSpeechUi.statusTone = 'ok';
-            localSpeechUi.statusText = `Saved local voice ${S.services.tts.model}. Listening stays on Deepgram ${S.services.stt.model} and your LLM is unchanged. Connectivity was not verified.`;
+            localSpeechUi.statusText = `Saved voice ${S.services.tts.model} with listening on ${S.services.stt.model}. Connectivity was not verified.`;
             updateHeaderStatus();
           }
         } else if (b.id === 'btn-ss-probe') {
@@ -9461,7 +8569,7 @@
             if (j.telemetry) cmdDeckState.serverTelemetry = j.telemetry;
             if (Array.isArray(j.revisions) && j.revisions[0]) latestRevisionId = j.revisions[0].id;
             localSpeechUi.statusTone = 'ok';
-            localSpeechUi.statusText = `✓ Saved local voice ${S.services.tts.model} (${j.diagnostic?.baseUrl}). Listening stays on Deepgram ${S.services.stt.model} and your LLM (${S.services.llm?.model || 'not set'}) is unchanged.`;
+            localSpeechUi.statusText = `✓ Saved local voice ${S.services.tts.model} (${j.diagnostic?.baseUrl}). Listening uses ${S.services.stt.model} and your language model (${S.services.llm?.model || 'not set'}) is unchanged.`;
             updateHeaderStatus();
           } else {
             localSpeechUi.statusTone = 'er';
@@ -9512,7 +8620,7 @@
       return;
     }
     if (b.id === 'keys-test') {
-      await testDeepgramModalOrBanner(true);
+      await checkGeminiKeyFromUi(true);
       return;
     }
     if (b.id === 'keys-clear') {
@@ -9520,7 +8628,7 @@
       return;
     }
     if (b.id === 'btn-sim-diag') {
-      await testDeepgramModalOrBanner(false);
+      await checkGeminiKeyFromUi(false);
       return;
     }
     if (b.id === 'btn-dismiss-err') {
@@ -9881,9 +8989,9 @@
 
     if (b.id === 'sync-llm') {
       b.disabled = true;
-      b.textContent = 'Syncing Deepgram LLMs…';
+      b.textContent = 'Refreshing…';
       try {
-        await syncDeepgramManagedLlms(false);
+        await syncLlmCatalog(false);
         render();
       } finally {
         b.disabled = false;
@@ -9907,10 +9015,10 @@
     }
 
     if (d.vselect) {
-      // Select a Deepgram or Local Kokoro voice from the Voice Lab and persist it globally.
+      // Select a self-hosted (Kokoro or cloned) voice from the Voice Lab and persist it globally.
       const voiceId = String(d.vselect);
       const label = d.vlabel || voiceId;
-      const targetProvType = d.vprov || 'deepgram';
+      const targetProvType = d.vprov || 'speech_service';
       const ttsProv = S.providers.find((p) => p.kind === 'tts' && p.type === targetProvType) || S.providers.find((p) => p.kind === 'tts');
       if (!ttsProv) {
         alert('No TTS provider is configured. Reload the console and try again.');
@@ -9926,13 +9034,6 @@
       }
       S.services = S.services || {};
       S.services.tts = { providerId: ttsProv.id, model: voiceId };
-      // Picking a voice changes only the voice. Listening stays on Deepgram, which
-      // is the only STT Deepgram Voice Agent accepts (moved back there if it was local).
-      const curSttProv = S.providers.find((p) => p.kind === 'stt' && p.id === S.services.stt?.providerId);
-      if (!curSttProv || curSttProv.type !== 'deepgram') {
-        const dgStt = S.providers.find((p) => p.kind === 'stt' && p.type === 'deepgram');
-        if (dgStt) S.services.stt = { providerId: dgStt.id, model: 'nova-3' };
-      }
       const vs = document.getElementById('vs');
       if (vs) vs.textContent = `Saving ${label} as the active voice…`;
       await commitSave();
@@ -9947,10 +9048,8 @@
     }
 
     if (b.id === 'vc-rec') { await toggleCloneRecording(); return; }
-    if (b.id === 'vc-apply-feel') { await applyLiveVoiceFeel(); return; }
     if (b.id === 'vc-create') { await createClonedVoice(); return; }
     if (b.dataset.vclonePreview) { const [pv, id] = b.dataset.vclonePreview.split('|'); await previewClonedVoice(pv, id); return; }
-    if (b.dataset.vcloneUse) { await useClonedVoice(b.dataset.vcloneUse, b.dataset.vcloneName || 'Cloned voice'); return; }
     if (b.dataset.vcloneDel) { const [pv, id] = b.dataset.vcloneDel.split('|'); await deleteClonedVoice(pv, id, b.dataset.vcloneName || id); return; }
 
     if (b.id === 'btn-synth-active') {
@@ -10027,12 +9126,12 @@
         });
       } else {
         const kind = d.add;
-        const defaultType = kind === 'stt' ? 'deepgram' : kind === 'llm' ? 'open_ai' : 'deepgram';
-        const defaultModel = kind === 'stt' ? 'nova-3' : kind === 'llm' ? dgLlmModelIdsForType('open_ai').join(',') : 'flux-kit-en';
+        const defaultType = kind === 'llm' ? 'google' : 'speech_service';
+        const defaultModel = kind === 'stt' ? 'large-v3-turbo' : kind === 'llm' ? llmModelIdsForType('google').join(',') : 'af_heart';
         S.providers.push({
           id: uid(kind),
           kind,
-          name: kind === 'llm' ? 'OpenAI (Deepgram Managed)' : `New ${kind.toUpperCase()} Plug-in`,
+          name: kind === 'llm' ? 'Google Gemini' : `New ${kind.toUpperCase()} Plug-in`,
           type: defaultType,
           models: defaultModel,
           endpoint: '',
@@ -10159,7 +9258,7 @@
         clone.name = `${currentObj.name} (Copy)`;
         if (clone.profile) clone.profile = { ...clone.profile, locked: false, campaignId: '' };
         // A copy should not sound like the original: ask for a female voice no other bot uses.
-        if (globalServiceProvider('tts')?.type === 'deepgram') {
+        if (globalServiceProvider('tts')?.type === 'speech_service') {
           const taken = arr.map((x) => x.tts?.voice || S.services?.tts?.model || '').filter(Boolean);
           let picked = '';
           if (!serverlessCloudMode) {
@@ -10308,7 +9407,7 @@
       if (serverlessCloudMode) {
         S = nextState;
         clearLocalDraft(true);
-        enforceDeepgramOnlyLlms(S);
+        enforceSupportedLlms(S);
         S.updatedAt = new Date().toISOString();
         try {
           window.localStorage?.setItem(CLOUD_STATE_KEY, JSON.stringify(S));
@@ -10327,7 +9426,7 @@
       if (!res.ok || !data.ok) throw new Error(data.error || 'Import failed');
       S = data.state;
       clearLocalDraft(true);
-      enforceDeepgramOnlyLlms(S);
+      enforceSupportedLlms(S);
       snap = comparableSnapshot(S);
       revisions = data.revisions || [];
       latestRevisionId = data.revisionId;
@@ -10479,7 +9578,7 @@
     }
 
     if (t.tagName === 'SELECT' && t.dataset.p) {
-      const numericSelectPaths = new Set(['a.tts.expr', 'a.audio.inRate', 'a.audio.outRate']);
+      const numericSelectPaths = new Set(['a.audio.inRate', 'a.audio.outRate']);
       const val = numericSelectPaths.has(t.dataset.p) ? Number(t.value) : t.value;
       setPath(t.dataset.p, val);
 
@@ -10491,11 +9590,11 @@
       if (provTypeMatch) {
         const pObj = S.providers[Number(provTypeMatch[1])];
         if (pObj && pObj.kind === 'llm') {
-          pObj.models = dgLlmModelIdsForType(pObj.type).join(',');
+          pObj.models = llmModelIdsForType(pObj.type).join(',');
           pObj.endpoint = '';
           pObj.headers = '{}';
           pObj.extra = '{}';
-          enforceDeepgramOnlyLlms(S);
+          enforceSupportedLlms(S);
         }
       }
       render();

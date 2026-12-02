@@ -12,13 +12,13 @@ exports.resolveProviderPlaceholder = resolveProviderPlaceholder;
 exports.interpolateProviderPlaceholders = interpolateProviderPlaceholders;
 exports.getSecretsStatus = getSecretsStatus;
 exports.updateSecrets = updateSecrets;
-exports.verifyDeepgramConnection = verifyDeepgramConnection;
+exports.verifyGeminiKey = verifyGeminiKey;
+exports.geminiKeyAdvice = geminiKeyAdvice;
 const dns_1 = __importDefault(require("dns"));
 const fs_1 = __importDefault(require("fs"));
 const net_1 = __importDefault(require("net"));
 const path_1 = __importDefault(require("path"));
 const dotenv_1 = __importDefault(require("dotenv"));
-const ws_1 = __importDefault(require("ws"));
 dns_1.default.setDefaultResultOrder('ipv4first');
 if (typeof net_1.default.setDefaultAutoSelectFamily === 'function') {
     net_1.default.setDefaultAutoSelectFamily(false);
@@ -28,7 +28,6 @@ const ENV_PATH = process.env.VAC_ENV_FILE
     ? path_1.default.resolve(process.env.VAC_ENV_FILE)
     : path_1.default.resolve(__dirname, '..', '.env');
 exports.MANAGED_SECRET_KEYS = [
-    'DEEPGRAM_API_KEY',
     'SPEECH_SERVICE_URL',
     'SPEECH_SERVICE_API_KEY',
     'ELEVENLABS_API_KEY',
@@ -89,7 +88,6 @@ function maskSecret(val) {
  * {{AMI_SECRET}} here would let them exfiltrate those secrets to a provider.
  */
 exports.PROVIDER_PLACEHOLDER_KEYS = [
-    'DEEPGRAM_API_KEY',
     'SPEECH_SERVICE_URL',
     'SPEECH_SERVICE_API_KEY',
     'ELEVENLABS_API_KEY',
@@ -197,171 +195,34 @@ function updateSecrets(updates) {
     }
 }
 /**
- * Verifies DEEPGRAM_API_KEY against:
- * 1) Authenticated REST `/v1/projects` (catches 401 invalid keys immediately; accepts 403 scoped keys)
- * 2) Live TTS `/v2/speak` synthesis
- * 3) Live Voice Agent WebSocket `wss://agent.deepgram.com/v1/agent/converse` (`Welcome` -> `Settings` -> `SettingsApplied`)
+ * Asks Google whether a Gemini key is accepted (lists models, which costs nothing). A key Google refuses (400/401/403)
+ * is reported at once, so a wrong paste is caught when it is saved instead of on the first call.
  */
-async function verifyDeepgramConnection(explicitKey) {
-    const apiKey = sanitizeSecretValue(explicitKey ?? getSecret('DEEPGRAM_API_KEY'));
-    if (!apiKey) {
-        const skipped = { ok: false, error: 'Skipped (no key)' };
-        return {
-            ok: false,
-            restAuth: { ok: false, error: 'DEEPGRAM_API_KEY is empty' },
-            ttsSpeak: skipped,
-            voiceAgentWs: skipped,
-            agentWebSocket: skipped,
-        };
-    }
-    const result = {
-        ok: false,
-        restAuth: { ok: false },
-        ttsSpeak: { ok: false },
-        voiceAgentWs: { ok: false },
-        agentWebSocket: { ok: false },
-    };
-    // 1. Authenticated REST check (/v1/projects)
+async function verifyGeminiKey(explicitKey) {
+    const apiKey = sanitizeSecretValue(explicitKey ?? getSecret('GEMINI_API_KEY'));
+    if (!apiKey)
+        return { ok: false, reached: false, error: 'GEMINI_API_KEY is empty' };
     try {
-        const res = await fetch('https://api.deepgram.com/v1/projects', {
-            headers: { Authorization: `Token ${apiKey}`, Accept: 'application/json' },
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/models', {
+            headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
             signal: AbortSignal.timeout(10000),
         });
-        if (res.status === 401) {
-            const txt = await res.text();
-            result.restAuth = {
-                ok: false,
-                status: 401,
-                error: `HTTP 401: ${txt.slice(0, 180)}`,
-            };
-            return result;
+        if (res.ok)
+            return { ok: true, reached: true, status: res.status };
+        if ([400, 401, 403].includes(res.status)) {
+            return { ok: false, reached: true, status: res.status, error: geminiKeyAdvice(apiKey) };
         }
-        else if (res.status === 403) {
-            // Valid key with restricted scopes (e.g. Usage/Voice Agent without projects:read)
-            result.restAuth = { ok: true, status: 200, projectName: 'Scoped Key (Valid Auth)' };
-        }
-        else if (!res.ok) {
-            const txt = await res.text();
-            result.restAuth = {
-                ok: false,
-                status: res.status,
-                error: `HTTP ${res.status}: ${txt.slice(0, 180)}`,
-            };
-            return result;
-        }
-        else {
-            const data = await res.json();
-            const firstProj = Array.isArray(data?.projects) ? data.projects[0]?.name : undefined;
-            result.restAuth = { ok: true, status: 200, projectName: firstProj || 'Verified' };
-        }
+        return { ok: false, reached: true, status: res.status, error: `Google answered HTTP ${res.status}.` };
     }
     catch (err) {
-        result.restAuth = { ok: false, error: err?.message || 'Network error reaching api.deepgram.com' };
-        return result;
+        return { ok: false, reached: false, error: `Could not reach Google to check the key: ${err?.message || 'network error'}` };
     }
-    // 2. TTS synthesis check (/v2/speak)
-    try {
-        const ttsRes = await fetch('https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3', {
-            method: 'POST',
-            headers: {
-                Authorization: `Token ${apiKey}`,
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ text: 'Connection verified.' }),
-            signal: AbortSignal.timeout(10000),
-        });
-        if (!ttsRes.ok) {
-            const txt = await ttsRes.text();
-            result.ttsSpeak = { ok: false, status: ttsRes.status, error: `HTTP ${ttsRes.status}: ${txt.slice(0, 180)}` };
-        }
-        else {
-            const buf = await ttsRes.arrayBuffer();
-            result.ttsSpeak = { ok: true, status: 200, bytes: buf.byteLength };
-        }
+}
+/** Plain-words explanation for a Gemini key Google refused. */
+function geminiKeyAdvice(apiKey) {
+    const key = sanitizeSecretValue(apiKey);
+    if (key && !/^AIza[0-9A-Za-z_-]{30,}$/.test(key)) {
+        return 'Google rejected this Gemini key, and it does not look like one (Gemini keys start with "AIza" and have no spaces). Copy the key again from aistudio.google.com/apikey.';
     }
-    catch (err) {
-        result.ttsSpeak = { ok: false, error: err?.message || 'TTS request failed' };
-    }
-    // 3. Voice Agent WebSocket handshake check
-    const agentUrl = (process.env.DEEPGRAM_AGENT_URL || '').trim() || 'wss://agent.deepgram.com/v1/agent/converse';
-    const wsStartedAt = Date.now();
-    const wsCheck = await new Promise((resolve) => {
-        let settled = false;
-        let requestId = '';
-        const done = (val) => {
-            if (settled)
-                return;
-            settled = true;
-            clearTimeout(timer);
-            try {
-                ws.close(1000, 'diagnostic_done');
-            }
-            catch { }
-            resolve(val);
-        };
-        const ws = new ws_1.default(agentUrl, {
-            headers: { Authorization: `Token ${apiKey}` },
-            family: 4,
-        });
-        const timer = setTimeout(() => {
-            done({ ok: false, error: 'Timed out waiting for Welcome / SettingsApplied from agent.deepgram.com' });
-        }, 9000);
-        ws.on('unexpected-response', (_req, res) => {
-            let body = '';
-            res.on('data', (chunk) => {
-                body += chunk.toString();
-            });
-            res.on('end', () => {
-                const dgErr = res.headers['dg-error'] ? ` (${res.headers['dg-error']})` : '';
-                done({
-                    ok: false,
-                    error: `HTTP ${res.statusCode}${dgErr}: ${body.slice(0, 200) || 'WebSocket upgrade rejected'}`,
-                });
-            });
-        });
-        ws.on('message', (raw, isBinary) => {
-            if (isBinary)
-                return;
-            try {
-                const msg = JSON.parse(raw.toString());
-                if (msg.type === 'Welcome') {
-                    requestId = msg.request_id || '';
-                    ws.send(JSON.stringify({
-                        type: 'Settings',
-                        audio: {
-                            input: { encoding: 'linear16', sample_rate: 16000 },
-                            output: { encoding: 'linear16', sample_rate: 24000, container: 'none' },
-                        },
-                        agent: {
-                            listen: { provider: { type: 'deepgram', model: 'nova-3' } },
-                            think: {
-                                provider: { type: 'open_ai', model: 'gpt-4o-mini', temperature: 0.7 },
-                                prompt: 'Diagnostic ping.',
-                            },
-                            speak: { provider: { type: 'deepgram', version: 'v2', model: 'flux-kit-en' } },
-                        },
-                    }));
-                }
-                else if (msg.type === 'SettingsApplied') {
-                    done({ ok: true, latencyMs: Math.max(1, Date.now() - wsStartedAt), requestId });
-                }
-                else if (msg.type === 'Error') {
-                    done({ ok: false, error: `${msg.code || 'Error'}: ${msg.description || JSON.stringify(msg)}` });
-                }
-            }
-            catch { }
-        });
-        ws.on('error', (err) => {
-            done({ ok: false, error: err.message });
-        });
-        ws.on('close', (code, reason) => {
-            if (!settled) {
-                done({ ok: false, error: `WebSocket closed early (${code} ${reason.toString()})` });
-            }
-        });
-    });
-    result.voiceAgentWs = wsCheck;
-    result.agentWebSocket = wsCheck;
-    result.ok = result.restAuth.ok && result.ttsSpeak.ok && result.voiceAgentWs.ok;
-    return result;
+    return 'Google rejected this Gemini key. Check it is the key from aistudio.google.com/apikey, that it is not deleted or restricted, and that the Gemini API is enabled for its project.';
 }

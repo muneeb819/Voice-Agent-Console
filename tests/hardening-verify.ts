@@ -148,14 +148,14 @@ async function main() {
       // Codex P1: switching the active provider is also a credential route.
       {
         const cur = getConsoleState();
-        const otherTts = cur.providers.find((p) => p.kind === 'tts' && p.id !== cur.services.tts.providerId && p.models.split(',')[0].trim());
-        assert.ok(otherTts, 'fixture has an alternative TTS provider');
-      if (otherTts) {
+        const otherLlm = cur.providers.find((p) => p.kind === 'llm' && p.id !== cur.services.llm.providerId && p.models.split(',')[0].trim());
+        assert.ok(otherLlm, 'fixture has an alternative LLM provider');
+      if (otherLlm) {
           const r5 = await fetch(`${base}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Cookie: operatorCookie },
-            body: JSON.stringify({ state: { ...cur, services: { ...cur.services, tts: { providerId: otherTts.id, model: otherTts.models.split(',')[0].trim() } } } }) });
+            body: JSON.stringify({ state: { ...cur, services: { ...cur.services, llm: { providerId: otherLlm.id, model: otherLlm.models.split(',')[0].trim() } } } }) });
           assert.equal(r5.status, 403, 'operator cannot activate a different provider');
         }
-        assert.ok(credentialRoutingChanges(cur, normalizeState({ ...cur, services: { ...cur.services, tts: { providerId: otherTts!.id, model: otherTts!.models.split(',')[0].trim() } } })).some((x) => /provider selection/.test(x)));
+        assert.ok(credentialRoutingChanges(cur, normalizeState({ ...cur, services: { ...cur.services, llm: { providerId: otherLlm!.id, model: otherLlm!.models.split(',')[0].trim() } } })).some((x) => /provider selection/.test(x)));
       }
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
@@ -174,12 +174,12 @@ async function main() {
   // ------------------------------------------- SIP-10/11/12 end-to-end on SIP
   const state = getConsoleState();
   const stt = state.providers.find((p) => p.kind === 'stt')!;
-  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai')!;
-  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
+  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google')!;
+  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: stt.id, model: 'nova-3' },
-    llm: { providerId: llm.id, model: 'gpt-4o-mini' },
-    tts: { providerId: tts.id, model: 'aura-2-thalia-en' },
+    stt: { providerId: stt.id, model: 'large-v3-turbo' },
+    llm: { providerId: llm.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: tts.id, model: 'af_heart' },
   };
   const campaign = state.campaigns[0];
   campaign.complianceRules = 'Reviewed hardening fixture rules: be truthful, avoid unsupported claims, and honor do-not-call requests immediately.';
@@ -212,7 +212,7 @@ async function main() {
     });
   });
   await new Promise<void>((r) => provider.listen(0, '127.0.0.1', r));
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(provider.address() as net.AddressInfo).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic-bridge-key';
   process.env.BRIDGE_ALLOWED_IPS = '127.0.0.1';
   process.env.BRIDGE_RTP_TIMEOUT_SEC = '1.5';

@@ -3,22 +3,20 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.isValidVoiceId = isValidVoiceId;
 exports.voiceFitsProvider = voiceFitsProvider;
 exports.pickDistinctFemaleVoice = pickDistinctFemaleVoice;
-/** Voice ids a bot may carry: Deepgram Flux/Aura, a cloned voice, or a local speech-service voice. */
-const VOICE_ID = /^(?:(?:flux|aura)-[a-z0-9-]+|clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/i;
+/** Voice ids a bot may carry: a cloned voice or a speech-service voice. */
+const VOICE_ID = /^(?:clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/i;
 function isValidVoiceId(value) {
     return typeof value === 'string' && VOICE_ID.test(value.trim());
 }
 /** Whether a voice id can be spoken by the given TTS provider type. */
 function voiceFitsProvider(voiceId, providerType) {
-    if (providerType === 'deepgram')
-        return /^(flux|aura)-/i.test(voiceId);
     if (providerType === 'speech_service')
         return /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/i.test(voiceId);
     return false;
 }
 /**
  * Choose a female English voice for a new bot that no other bot is using yet.
- * Natural-sounding Flux voices come first, then featured ones, so the result is stable and not random.
+ * Featured voices come first, so the result is stable and not random.
  * When all are taken, the least-used voice is reused.
  */
 function pickDistinctFemaleVoice(voices, taken) {
@@ -38,5 +36,5 @@ function pickDistinctFemaleVoice(voices, taken) {
     return { voice: leastUsed, reused: true };
 }
 function rank(v) {
-    return (v.family === 'flux-v2' ? 0 : v.family === 'aura-2' ? 10 : 20) + (v.featured ? 0 : 5);
+    return v.featured ? 0 : 5;
 }

@@ -60,7 +60,7 @@ async function main() {
       language: 'en',
       listen: { provider: { type: 'speech_service', model: 'whisper' } },
       think: { provider: { type: 'open_ai', model: 'gpt-4o-mini', temperature: 0.5 }, prompt: 'Be kind.', functions: [{ name: 'transfer', description: 'd', parameters: { type: 'object' } }] },
-      speak: { provider: { type: 'open_ai', model: 'kokoro', voice: 'af_heart' }, endpoint: { url: 'http://h/v1/audio/speech?speed=1.1&exaggeration=0.6' } },
+      speak: { provider: { type: 'speech_service', model: 'kokoro', voice: 'af_heart' }, style: { speed: 1.1, exaggeration: 0.6 } },
       greeting: 'Hello!',
       ...over,
     },
@@ -68,7 +68,7 @@ async function main() {
   const ok = parseSettings(base());
   assert.ok(ok.ok && ok.config.speed === 1.1 && ok.config.exaggeration === 0.6 && ok.config.tools.length === 1);
   assert.ok(!parseSettings(base({ listen: { provider: { type: 'deepgram', model: 'nova-3' } } })).ok, 'needs own listening');
-  assert.ok(!parseSettings(base({ speak: { provider: { type: 'deepgram', model: 'aura' } } })).ok, 'needs own voice');
+  assert.ok(!parseSettings(base({ speak: { provider: { type: 'open_ai', model: 'tts-1', voice: 'alloy' } } })).ok, 'needs own voice');
 
   // ---- full call through a real socket with fake STT / TTS / LLM
   let sttCb: any = null;
@@ -181,7 +181,7 @@ async function main() {
   const m2: any[] = [];
   ws2.on('message', (d, bin) => { if (!bin) m2.push(JSON.parse(d.toString())); });
   await new Promise((r) => ws2.once('open', r));
-  ws2.send(JSON.stringify(base({ listen: { provider: { type: 'deepgram', model: 'nova-3' } } })));
+  ws2.send(JSON.stringify(base({ listen: { provider: { type: 'open_ai', model: 'whisper-1' } } })));
   await wait(() => m2.some((m) => m.type === 'Error'), 'error for unsupported settings');
   assert.match(m2.find((m) => m.type === 'Error').description, /speech service/);
 

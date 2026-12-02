@@ -7,7 +7,7 @@ import { createDefaultState, normalizeState } from '../src/defaults';
 import { getConsoleState, getDb, saveConsoleState, selectGreetingLine } from '../src/db';
 import { createOpeningGate, greetingLineList, localizeGreeting, OPENING_DELAY_MS, wordCount } from '../src/opening';
 import { composeBehavioralPrompt, FLOW_DEFAULTS, TONE_MAP } from '../src/persona';
-import { buildDeepgramSettings, validateAgent } from '../src/settings-builder';
+import { buildAgentSettings, validateAgent } from '../src/settings-builder';
 import { createServerWithSimulator } from '../src/server';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -147,48 +147,39 @@ function settingsChecks() {
   const st = normalizeState(createDefaultState());
   const a = st.agents.find((x) => x.id === 'a_medicare')!;
   const c = st.campaigns.find((x) => x.agentIds.includes(a.id))!;
-  const tts = st.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
-  st.services.tts = { providerId: tts.id, model: 'flux-haley-en' };
-  a.tts.speed = 1.1; a.tts.expr = 1;
-  const s1 = buildDeepgramSettings(st, a, c, { openingLine: 'Good {timeOfDay}! How are you?' });
-  assert.equal(s1.agent.speak.provider.speed, 1.1);
-  assert.equal(s1.agent.speak.provider.expressivity, 1);
+  const tts = st.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
+  st.services.tts = { providerId: tts.id, model: 'af_heart' };
+  a.tts.speed = 1.1;
+  const s1 = buildAgentSettings(st, a, c, { openingLine: 'Good {timeOfDay}! How are you?' });
+  assert.equal(s1.agent.speak.provider.type, 'speech_service');
+  assert.equal(s1.agent.speak.provider.voice, 'af_heart');
+  assert.equal(s1.agent.speak.style.speed, 1.1);
   assert.match(s1.agent.greeting, /^Good (morning|afternoon|evening)! How are you\?$/, 'the greeting is the picked line alone');
-  a.tts.speed = 1; a.tts.expr = 0;
-  const s2 = buildDeepgramSettings(st, a, c, {});
-  assert.deepEqual(Object.keys(s2.agent.speak.provider).sort(), ['model', 'type', 'version'], 'defaults send nothing extra');
-  st.services.tts = { providerId: tts.id, model: 'aura-2-thalia-en' };
-  a.tts.speed = 1.2; a.tts.expr = 2;
-  const s3 = buildDeepgramSettings(st, a, c, {});
-  assert.equal(s3.agent.speak.provider.speed, undefined, 'Aura voices get no Flux-only fields');
+  a.tts.speed = 1;
+  const s2 = buildAgentSettings(st, a, c, {});
+  assert.deepEqual(Object.keys(s2.agent.speak.provider).sort(), ['model', 'type', 'voice'], 'the provider carries only type, model and voice');
+  assert.equal(s2.agent.speak.provider.model, 'kokoro');
 
-  // Self-hosted voice through Deepgram's OpenAI-compatible speak provider.
+  // A cloned voice is spoken by the same speech service through its Chatterbox model, with the bot's feel.
   const local = st.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
   assert.ok(local, 'a self-hosted voice provider exists');
   st.services.tts = { providerId: local.id, model: 'clone:' + 'a'.repeat(32) };
   a.tts.speed = 1.05; a.tts.expressiveness = 0.7; a.tts.variation = 0.9;
-  local.endpoint = 'https://54-79-152-235.sslip.io:8900/';
-  const s4 = buildDeepgramSettings(st, a, c, {});
-  assert.deepEqual(s4.agent.speak.provider, { type: 'open_ai', model: 'chatterbox', voice: 'clone:' + 'a'.repeat(32) });
-  assert.equal(s4.agent.speak.endpoint.url, 'https://54-79-152-235.sslip.io:8900/v1/audio/speech?speed=1.05&exaggeration=0.7&temperature=0.9');
-  assert.equal(s4.agent.speak.endpoint.headers.Authorization, 'Bearer {{SPEECH_SERVICE_API_KEY}}');
-  local.endpoint = 'http://127.0.0.1:8000';
-  const s5 = buildDeepgramSettings(st, a, c, {});
-  assert.equal(s5.agent.speak.endpoint.url, '', 'a private or plain-http address is never handed to Deepgram');
-  const items = validateAgent(st, a).map((i: any) => JSON.stringify(i));
-  assert.ok(items.some((i) => /Self-hosted voice on calls/.test(i) && /"level":"wn"/.test(i)), 'validation warns about the missing public HTTPS address');
+  const s4 = buildAgentSettings(st, a, c, {});
+  assert.deepEqual(s4.agent.speak.provider, { type: 'speech_service', model: 'chatterbox', voice: 'clone:' + 'a'.repeat(32) });
+  assert.deepEqual(s4.agent.speak.style, { speed: 1.05, exaggeration: 0.7, temperature: 0.9 });
+  assert.equal(s4.agent.speak.endpoint, undefined, 'no endpoint or key travels in the settings');
   st.services.tts = { providerId: local.id, model: 'af_heart' };
-  local.endpoint = 'https://voice.example.com';
-  assert.equal(buildDeepgramSettings(st, a, c, {}).agent.speak.provider.model, 'kokoro');
-  console.log('✓ Voice: Flux speed and expressivity sent on calls, self-hosted Chatterbox reached over HTTPS with the bot\'s expressiveness and variation, never a private address');
+  assert.equal(buildAgentSettings(st, a, c, {}).agent.speak.provider.model, 'kokoro');
+  console.log('✓ Voice: speed, expressiveness and variation travel with the settings; clones use Chatterbox, stock voices use Kokoro');
 }
 
 async function simulatorCheck() {
   const state = getConsoleState();
-  const stt = state.providers.find((p) => p.kind === 'stt' && p.type === 'deepgram')!;
-  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai')!;
-  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
-  state.services = { stt: { providerId: stt.id, model: 'nova-3' }, llm: { providerId: llm.id, model: 'gpt-4o-mini' }, tts: { providerId: tts.id, model: 'aura-2-thalia-en' } };
+  const stt = state.providers.find((p) => p.kind === 'stt' && p.type === 'speech_service')!;
+  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google')!;
+  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
+  state.services = { stt: { providerId: stt.id, model: 'large-v3-turbo' }, llm: { providerId: llm.id, model: 'gemini-2.5-flash' }, tts: { providerId: tts.id, model: 'af_heart' } };
   const agent = state.agents[0];
   const campaign = state.campaigns.find((c) => c.agentIds.includes(agent.id)) || state.campaigns[0];
   campaign.agentId = agent.id;
@@ -213,8 +204,8 @@ async function simulatorCheck() {
     });
   });
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
-  const oldUrl = process.env.DEEPGRAM_AGENT_URL, oldKey = process.env.DEEPGRAM_API_KEY;
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(upstream.address() as any).port}/agent`;
+  const oldUrl = process.env.VOICE_AGENT_URL, oldKey = process.env.DEEPGRAM_API_KEY;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(upstream.address() as any).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic';
   const { server } = createServerWithSimulator();
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -223,7 +214,7 @@ async function simulatorCheck() {
   client.on('message', (data, binary) => { if (!binary) events.push(JSON.parse(data.toString())); });
   try {
     await new Promise<void>((r, reject) => { client.once('open', () => r()); client.once('error', reject); });
-    client.send(JSON.stringify({ type: 'start', agentId: agent.id, campaignId: campaign.id, upstreamMode: 'deepgram' }));
+    client.send(JSON.stringify({ type: 'start', agentId: agent.id, campaignId: campaign.id, upstreamMode: 'own' }));
     await until(() => events.some((e) => e.type === 'session_started'), 'session_started');
     await until(() => injected.length >= 1, '"are you there?" after the wait');
     await wait(2000);
@@ -237,7 +228,7 @@ async function simulatorCheck() {
   } finally {
     client.terminate(); wss.clients.forEach((ws) => ws.terminate()); wss.close(); upstream.close();
     await new Promise<void>((r) => server.close(() => r()));
-    if (oldUrl === undefined) delete process.env.DEEPGRAM_AGENT_URL; else process.env.DEEPGRAM_AGENT_URL = oldUrl;
+    if (oldUrl === undefined) delete process.env.VOICE_AGENT_URL; else process.env.VOICE_AGENT_URL = oldUrl;
     if (oldKey === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = oldKey;
   }
 }

@@ -50,13 +50,14 @@ export interface DiagnosticInputs {
   botSleep: { sleeping: boolean };
   alerts: AlertRecord[];
   probes: {
-    deepgram(): Promise<ProbeResult>;
+    /** Is the self-hosted speech service up (listening and speaking)? */
+    speech(): Promise<ProbeResult>;
+    /** Does Google accept the saved Gemini key? */
+    gemini(): Promise<ProbeResult>;
     viciApi(): Promise<ProbeResult>;
     ami(): Promise<ProbeResult>;
     disk(): Promise<DiskResult>;
   };
-  /** True when the console runs its own voice engine (VOICE_ENGINE=own) instead of Deepgram's Voice Agent. */
-  ownEngine?: boolean;
   /** Set when OWN_LLM_BASE_URL points the thinking step at your own server. */
   ownLlmUrl?: boolean;
   now?: () => number;
@@ -68,34 +69,20 @@ export const PROBE_TIMEOUT_MS = 6000;
 const LOW_DISK_WARN = 500 * 1024 * 1024;
 const LOW_DISK_FAIL = 100 * 1024 * 1024;
 
-/**
- * Asks Deepgram whether it accepts the saved key, with its own request that is cancelled on timeout
- * (so a slow Deepgram never leaves work running after the scan finished).
- */
-export async function probeDeepgramKey(
-  apiKey: string,
+/** Asks the self-hosted speech service whether it is ready (its own readiness address; nothing is spoken). */
+export async function probeSpeechService(
+  baseUrl: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 5000
 ): Promise<ProbeResult> {
   try {
-    const res = await fetchImpl('https://api.deepgram.com/v1/models', {
-      headers: { Authorization: `Token ${apiKey}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (res.status === 401) return { ok: false, kind: 'auth', detail: 'Deepgram refused the saved key (401 Unauthorized).' };
-    if (res.status === 403) return { ok: true, detail: 'Deepgram accepted the key (it is limited in scope, which is fine for calls).' };
-    if (res.ok) return { ok: true, detail: 'Deepgram accepted the key.' };
-    return { ok: false, kind: 'unreachable', detail: `Deepgram answered with status ${res.status}, so the key could not be checked just now.` };
+    const res = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/readyz`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+    if (res.ok) return { ok: true, detail: 'The speech service is ready.' };
+    return { ok: false, kind: 'unreachable', detail: `The speech service answered with status ${res.status}.` };
   } catch (err: any) {
     const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-    return { ok: false, kind: 'unreachable', detail: timedOut ? 'Deepgram did not answer in time.' : `Could not reach Deepgram: ${String(err?.message || err).slice(0, 120)}` };
+    return { ok: false, kind: 'unreachable', detail: timedOut ? 'The speech service did not answer in time.' : `Could not reach the speech service: ${String(err?.message || err).slice(0, 120)}` };
   }
-}
-
-function deepgramAdvice(kind: ProbeResult['kind']): string {
-  if (kind === 'auth') return 'Paste a current Deepgram key in Settings and check the Deepgram account has credit, then scan again.';
-  if (kind === 'unreachable') return 'Deepgram could not be reached just now. The key may be fine: check the server\'s internet connection and scan again.';
-  return 'Scan again. If it keeps failing, check the key in Settings and the server\'s connection to Deepgram.';
 }
 
 async function bounded<T>(work: () => Promise<T>, fallback: T, ms = PROBE_TIMEOUT_MS): Promise<T> {
@@ -133,59 +120,62 @@ export async function runDiagnostics(input: DiagnosticInputs): Promise<Diagnosti
   const findings: DiagnosticFinding[] = [];
   const add = (f: DiagnosticFinding) => findings.push(f);
 
-  const own = Boolean(input.ownEngine);
-  const hasDeepgramKey = Boolean(secrets.DEEPGRAM_API_KEY?.configured);
+  const svc = state.services;
+  const provOf = (kind: 'stt' | 'tts' | 'llm', id?: string) => state.providers.find((p) => p.kind === kind && p.id === id);
+  const sttProv = provOf('stt', svc?.stt?.providerId);
+  const ttsProv = provOf('tts', svc?.tts?.providerId);
+  const llmProv = provOf('llm', svc?.llm?.providerId);
+  const llmKeyName = llmProv?.type === 'groq' ? 'GROQ_API_KEY' : llmProv?.type === 'google' ? 'GEMINI_API_KEY' : llmProv?.type === 'open_ai' ? 'OPENAI_API_KEY' : '';
+  const llmKeyOk = Boolean(input.ownLlmUrl) || Boolean(llmKeyName && secrets[llmKeyName]?.configured);
   const viciUrl = String(state.vici?.viciBaseUrl || '').trim();
   const amiConfigured = Boolean(String(state.vici?.amiHost || '').trim() && String(state.vici?.amiUser || '').trim());
 
   // Slow checks run side by side so the whole scan takes as long as the slowest one, not the sum.
-  const [dg, api, ami, disk] = await Promise.all([
-    hasDeepgramKey && !own ? bounded(probes.deepgram, { ok: false, detail: 'No answer from Deepgram within 6 seconds' }, limit) : Promise.resolve(null),
+  const [speech, gemini, api, ami, disk] = await Promise.all([
+    sttProv?.type === 'speech_service' || ttsProv?.type === 'speech_service'
+      ? bounded(probes.speech, { ok: false, detail: 'No answer from the speech service within 6 seconds', kind: 'unreachable' as const }, limit)
+      : Promise.resolve(null),
+    llmProv?.type === 'google' && llmKeyOk && !input.ownLlmUrl
+      ? bounded(probes.gemini, { ok: false, detail: 'No answer from Google within 6 seconds', kind: 'unreachable' as const }, limit)
+      : Promise.resolve(null),
     viciUrl ? bounded(probes.viciApi, { ok: false, detail: 'No answer from the dialer web server within 6 seconds' }, limit) : Promise.resolve(null),
     amiConfigured ? bounded(probes.ami, { ok: false, detail: 'No answer on the AMI port within 6 seconds' }, limit) : Promise.resolve(null),
     bounded(probes.disk, { writable: false, freeBytes: null } as DiskResult, limit),
   ]);
 
-  if (own) {
-    const svc = state.services;
-    const provOf = (kind: 'stt' | 'tts' | 'llm', id?: string) => state.providers.find((p) => p.kind === kind && p.id === id);
-    const stt = provOf('stt', svc?.stt?.providerId);
-    const tts = provOf('tts', svc?.tts?.providerId);
-    const llm = provOf('llm', svc?.llm?.providerId);
-    const problems: string[] = [];
-    if (!stt || stt.type !== 'speech_service') problems.push('listening is not set to your speech service');
-    if (!tts || tts.type !== 'speech_service') problems.push('the voice is not a self-hosted voice');
-    if (!input.ownLlmUrl) {
-      const key = llm?.type === 'groq' ? 'GROQ_API_KEY' : llm?.type === 'google' ? 'GEMINI_API_KEY' : llm?.type === 'open_ai' ? 'OPENAI_API_KEY' : '';
-      if (!key) problems.push('the thinking model must be OpenAI, Groq or Google Gemini (or set OWN_LLM_BASE_URL)');
-      else if (!secrets[key]?.configured) problems.push(`${key} is not saved`);
-    }
-    add(
-      problems.length
-        ? { id: 'engine.own', area: 'Setup', title: 'Own voice engine is ready', status: 'fail', detail: `The console runs its own voice engine, but ${problems.join('; ')}. Calls would end at once.`, suggestion: 'Fix these in Plug-ins and API Keys, or remove VOICE_ENGINE=own to go back to Deepgram.' }
-        : { id: 'engine.own', area: 'Setup', title: 'Own voice engine is ready', status: 'ok', detail: 'Calls use your speech service and your language model. Deepgram is not used.', suggestion: '' }
-    );
+  // Voice engine setup: speech service for listening and speaking, a language model for thinking.
+  const problems: string[] = [];
+  if (!sttProv || sttProv.type !== 'speech_service') problems.push('listening is not set to your speech service');
+  if (!ttsProv || ttsProv.type !== 'speech_service') problems.push('the voice is not a self-hosted voice');
+  if (!input.ownLlmUrl) {
+    if (!llmKeyName) problems.push('the thinking model must be Google Gemini, OpenAI or Groq (or set OWN_LLM_BASE_URL)');
+    else if (!secrets[llmKeyName]?.configured) problems.push(`${llmKeyName} is not saved`);
   }
-
-  // Keys
-  if (own) {
-    add({ id: 'keys.deepgram', area: 'Keys', title: 'Deepgram key saved', status: 'skipped', detail: 'Not needed: the own voice engine is on.', suggestion: '' });
-    add({ id: 'keys.deepgram_live', area: 'Keys', title: 'Deepgram accepts the key', status: 'skipped', detail: 'Not needed: the own voice engine is on.', suggestion: '' });
-  } else {
   add(
-    hasDeepgramKey
-      ? { id: 'keys.deepgram', area: 'Keys', title: 'Deepgram key saved', status: 'ok', detail: 'A Deepgram key is configured.', suggestion: '' }
-      : { id: 'keys.deepgram', area: 'Keys', title: 'Deepgram key saved', status: 'fail', detail: 'No Deepgram key is saved, so no bot can speak or listen.', suggestion: 'Open Settings, paste the Deepgram key and save.' }
+    problems.length
+      ? { id: 'engine.own', area: 'Setup', title: 'Voice engine is ready', status: 'fail', detail: `The voice engine is not ready: ${problems.join('; ')}. Calls would end at once.`, suggestion: 'Fix these in Plug-ins and API Keys, then scan again.' }
+      : { id: 'engine.own', area: 'Setup', title: 'Voice engine is ready', status: 'ok', detail: 'Calls use your speech service to listen and speak, and your language model to think.', suggestion: '' }
   );
-  if (dg) {
+
+  // Keys and services
+  add(
+    llmKeyOk
+      ? { id: 'keys.llm', area: 'Keys', title: 'Language model key saved', status: 'ok', detail: llmKeyName ? `${llmKeyName} is saved.` : 'Your own language model server is set.', suggestion: '' }
+      : { id: 'keys.llm', area: 'Keys', title: 'Language model key saved', status: 'fail', detail: 'No key is saved for the selected language model, so no bot can think.', suggestion: 'Open API Keys, paste the Gemini key and save.' }
+  );
+  if (gemini) {
     add(
-      dg.ok
-        ? { id: 'keys.deepgram_live', area: 'Keys', title: 'Deepgram accepts the key', status: 'ok', detail: dg.detail || 'Deepgram answered.', suggestion: '' }
-        : { id: 'keys.deepgram_live', area: 'Keys', title: 'Deepgram accepts the key', status: 'fail', detail: dg.detail || 'Deepgram did not accept the request.', suggestion: deepgramAdvice(dg.kind) }
+      gemini.ok
+        ? { id: 'keys.llm_live', area: 'Keys', title: 'Google accepts the Gemini key', status: 'ok', detail: gemini.detail || 'Google answered.', suggestion: '' }
+        : { id: 'keys.llm_live', area: 'Keys', title: 'Google accepts the Gemini key', status: 'fail', detail: gemini.detail || 'Google did not accept the request.', suggestion: gemini.kind === 'unreachable' ? 'Google could not be reached just now. The key may be fine: check the server\'s internet connection and scan again.' : 'Paste a fresh key from aistudio.google.com/apikey in API Keys and scan again.' }
     );
-  } else {
-    add({ id: 'keys.deepgram_live', area: 'Keys', title: 'Deepgram accepts the key', status: 'skipped', detail: 'Skipped because no key is saved.', suggestion: '' });
   }
+  if (speech) {
+    add(
+      speech.ok
+        ? { id: 'speech.service', area: 'Keys', title: 'Speech service is ready', status: 'ok', detail: speech.detail || 'The speech service answered.', suggestion: '' }
+        : { id: 'speech.service', area: 'Keys', title: 'Speech service is ready', status: 'fail', detail: speech.detail || 'The speech service did not answer.', suggestion: 'Start the speech service (docker compose up -d speech) or fix SPEECH_SERVICE_URL in API Keys, then scan again.' }
+    );
   }
 
   // Bots

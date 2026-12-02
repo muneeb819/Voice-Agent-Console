@@ -1,5 +1,5 @@
 # ViciBox Co-Located Production Go-Live Runbook
-**Unified Voice Agent Console + Deepgram Voice Agent API + Universal VICIdial Bridge (Step 4 Release)**
+**Unified Voice Agent Console + self-hosted speech service + Google Gemini + Universal VICIdial Bridge (Step 4 Release)**
 
 > **Legacy topology examples, not a verified deployment recipe.** The public IP addresses and dialplan values below describe an old environment and are not defaults or automatically trusted peers. Do not copy them or example credentials into production. Current installation requires Node.js 22.5+, defaults to loopback-only listeners and PBX peers, preserves an existing `.env`, and requires explicit proxy trust. Review the current [README](README.md), firewall/TLS configuration, and your own VICIdial/Asterisk setup; validate in staging before handling real calls.
 >
@@ -50,7 +50,7 @@ sudo nano /opt/voice-agent-console/.env
 
 Fill in:
 ```ini
-DEEPGRAM_API_KEY=<SET_LOCALLY_DO_NOT_COMMIT>
+GEMINI_API_KEY=<SET_LOCALLY_DO_NOT_COMMIT>
 VICI_API_PASS=your_vicidial_6666_user_password
 AMI_SECRET=<YOUR_ASTERISK_AMI_SECRET>
 ADMIN_PASSWORD=<YOUR_STRONG_CONSOLE_PASSWORD>
@@ -100,7 +100,7 @@ Log into **VICIdial Administration (`https://<VICIBOX_IP>/vicidial/admin.php`)**
 ### Step C — Add the Local AI Bridge Carrier (`AIBRIDGE`)
 Go to **Admin $\rightarrow$ Carriers $\rightarrow$ Add A New Carrier**:
 - **Carrier ID:** `AIBRIDGE`
-- **Carrier Name:** `Local Deepgram AI Voice Bridge`
+- **Carrier Name:** `Local AI Voice Bridge`
 - **Registration String:** *(leave blank)*
 - **Account Entry (Option A — Universal SIP/RTP for ALL ViciBox / Asterisk 13, 16, 18+):**
 ```ini
@@ -151,7 +151,7 @@ exten => _839X.,1,NoOp(VICIdial AI Bot SIP -> Ext ${EXTEN} | ViciCID: ${CALLERID
 1. Open `http://<VICIBOX_IP>:533` and sign in with `ADMIN_PASSWORD`.
 2. Open **`Dialer / Vici (Bridge)`** and click **🔌 Test ViciBox HTTP & AMI**:
    - Confirm **`✓ VERSION: 2.14-...`** on `/vicidial/non_agent_api.php` and **`✓ Pong`** on Asterisk AMI `:5038`.
-3. Click **📞 Simulate Full ViciBox Call** (`SIP + RTP G.711 μ-law` + `Live Deepgram Cloud`) to verify end-to-end 8 kHz audio + TTS + function execution.
+3. Click **📞 Simulate Full ViciBox Call** (`SIP + RTP G.711 μ-law` + `own voice engine`) to verify end-to-end 8 kHz audio + TTS + function execution.
 4. Only after integration is resumed and the setup is reviewed, place **1 manual test lead** (your cell phone) into list `1001` on campaign `FETEST`, set Remote Agent `9001` to **`ACTIVE`**, answer your phone, confirm you hear the configured opening and any required enabled notice, say *"Yes, I'm 64 in Florida and want a quote"*, and verify:
    - Your closer browser logged into `FE_CLOSERS` receives the live call + lead screen-pop with AI notes in `comments`!
    - Open **`Wallboard & QA`** in the Console to listen to the stereo `.wav` recording (`Left = Caller, Right = AI Bot`) and export CSV CDRs.

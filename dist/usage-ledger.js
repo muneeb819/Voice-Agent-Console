@@ -108,7 +108,7 @@ function append(record) {
         // Usage tracking must never break a call.
     }
 }
-/** Start timing a Deepgram connection. Counts from the moment the socket opens until it closes. */
+/** Start timing a voice engine connection. Counts from the moment the socket opens until it closes. */
 function trackAgentConnection(ws, source, ref) {
     const id = nextId++;
     let counted = false;

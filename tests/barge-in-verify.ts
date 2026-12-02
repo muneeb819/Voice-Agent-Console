@@ -110,9 +110,9 @@ async function liveBotE2E() {
   const state = getConsoleState();
   const prov = (k: string, ty?: string) => state.providers.find((p) => p.kind === k && (!ty || p.type === ty))!;
   state.services = {
-    stt: { providerId: prov('stt').id, model: 'nova-3' },
-    llm: { providerId: prov('llm', 'open_ai').id, model: 'gpt-4o-mini' },
-    tts: { providerId: prov('tts', 'deepgram').id, model: 'aura-2-thalia-en' },
+    stt: { providerId: prov('stt').id, model: 'large-v3-turbo' },
+    llm: { providerId: prov('llm', 'google').id, model: 'gemini-2.5-flash' },
+    tts: { providerId: prov('tts', 'speech_service').id, model: 'aura-2-thalia-en' },
   };
   const agent = state.agents[0];
   const campaign = state.campaigns.find((c) => c.agentId === agent.id)!;
@@ -136,7 +136,7 @@ async function liveBotE2E() {
   });
   await new Promise<void>((r) => dg.listen(0, '127.0.0.1', () => r()));
   process.env.DEEPGRAM_API_KEY = 'dg_test_barge';
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(dg.address() as any).port}/v1/agent/converse`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(dg.address() as any).port}/v1/agent/converse`;
   const { server } = createServerWithSimulator();
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const port = (server.address() as any).port;
@@ -149,13 +149,13 @@ async function liveBotE2E() {
     const client = new WebSocket(`ws://127.0.0.1:${port}/ws/simulator`);
     client.on('message', (d, bin) => { if (!bin) events.push(JSON.parse(d.toString())); });
     await new Promise<void>((r, j) => { client.once('open', () => r()); client.once('error', j); });
-    client.send(JSON.stringify({ type: 'start', upstreamMode: 'deepgram', agentId: agent.id, campaignId: campaign.id, bandwidth: 'wideband', lead: {} }));
+    client.send(JSON.stringify({ type: 'start', upstreamMode: 'own', agentId: agent.id, campaignId: campaign.id, bandwidth: 'wideband', lead: {} }));
     const frame = Buffer.alloc(640);
     for (let i = 0; i < 320; i += 1) frame.writeInt16LE(Math.round(Math.sin(i / 6) * amp * 32767), i * 2);
     for (let i = 0; i < 120; i += 1) { client.send(frame, { binary: true }); await new Promise((r) => setTimeout(r, 20)); }
     client.send(JSON.stringify({ type: 'stop' }));
     client.close();
-    return events.some((e) => e.type === 'barge_in' && e.source === 'deepgram_server');
+    return events.some((e) => e.type === 'barge_in' && e.source === 'voice_engine');
   };
   try {
     assert.equal(await session(10, 0.02), false, 'Live Bot 10%: quiet background does not interrupt');

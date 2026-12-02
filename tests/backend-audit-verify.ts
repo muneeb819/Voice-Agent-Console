@@ -27,7 +27,7 @@ async function listen(app: any): Promise<{ server: http.Server; base: string }> 
 
 async function main() {
   process.env.ADMIN_PASSWORD = 'audit-admin-password';
-  process.env.DEEPGRAM_API_KEY = 'dg-audit-key-1234567890';
+  process.env.GEMINI_API_KEY = 'gem-audit-key-1234567890';
   process.env.SPEECH_SERVICE_URL = 'http://127.0.0.1:8000';
   process.env.SPEECH_SERVICE_API_KEY = 'speech-audit-key';
   process.env.VICI_API_PASS = 'vici-audit-secret';
@@ -53,7 +53,7 @@ async function main() {
     for (const p of ['/api/secrets', '/api/SECRETS', '/api/secrets/', '/api/SECRETS/']) {
       assert.equal((await fetch(base + p, { headers: { Cookie: cookie } })).status, 403, p);
     }
-    assert.equal((await fetch(base + '/api/deepgram/verify', { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
+    assert.equal((await fetch(base + '/api/gemini/verify', { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
     assert.equal((await fetch(base + '/api/speech-service/status?url=http://127.0.0.1:9', { headers: { Cookie: cookie } })).status, 403);
     assert.equal((await fetch(base + '/api/state', { headers: { Cookie: cookie, 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
     assert.equal((await fetch(base + '/api/auth/logout', { method: 'POST', headers: { Cookie: cookie, 'Origin': 'https://attacker.example' } })).status, 403);
@@ -108,7 +108,7 @@ async function main() {
     prompt: '{{ADMIN_PASSWORD}} {{VICI_API_PASS}} {{AMI_SECRET}} {{CUSTOM_WEBHOOK_SECRET}} {{BRIDGE_ALLOWED_IPS}}',
     endpoint: '{{SPEECH_SERVICE_URL}}/v1/audio/speech',
     headers: 'Bearer {{SPEECH_SERVICE_API_KEY}}',
-    key: '{{DEEPGRAM_API_KEY}}',
+    key: '{{GEMINI_API_KEY}}',
     alias: '{{ELEVEN_KEY}}',
   });
   const providerText = JSON.stringify(provider);
@@ -117,12 +117,12 @@ async function main() {
   }
   assert.equal(provider.endpoint, 'http://127.0.0.1:8000/v1/audio/speech');
   assert.equal(provider.headers, 'Bearer speech-audit-key');
-  assert.equal(provider.key, 'dg-audit-key-1234567890');
+  assert.equal(provider.key, 'gem-audit-key-1234567890');
   assert.equal(provider.alias, '');
   // Reads available to viewer/operator accounts must not reveal any secret characters.
   assert.equal(maskSecret('audit-admin-password'), '••••••••');
   assert.equal(getSecretsStatus().ADMIN_PASSWORD.masked, '••••••••');
-  assert.equal(getSecretsStatus().DEEPGRAM_API_KEY.masked, '••••••••');
+  assert.equal(getSecretsStatus().GEMINI_API_KEY.masked, '••••••••');
   console.log('✓ Environment secret allowlist, AMI injection, speech URL and response-size guards');
 
   fs.mkdirSync(RECORDINGS_DIR, { recursive: true });

@@ -98,7 +98,7 @@ export interface SimulatorCallLogRecord {
   agentName: string;
   campaignId: string | null;
   greetingId?: string | null; // Selected for this session, not proof that audio was heard.
-  upstreamMode: 'deepgram' | 'sandbox' | 'speech_service';
+  upstreamMode: 'own' | 'deepgram' | 'sandbox' | 'speech_service'; // 'deepgram' only appears on call logs saved by older versions
   sampleRateIn: number;
   sampleRateOut: number;
   startedAt: string;

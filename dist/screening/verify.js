@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.runScreeningVerification = runScreeningVerification;
 // "Testing & Verification" for the console button: runs every recorded
 // scenario through the real screening engine, then checks the live pieces
-// (Deepgram, VICIdial API, Asterisk AMD dialplan, recent dispositions).
+// (speech service, VICIdial API, Asterisk AMD dialplan, recent dispositions).
 const ami_client_1 = require("../ami-client");
 const db_1 = require("../db");
 const env_store_1 = require("../env-store");
@@ -33,29 +33,26 @@ async function runScreeningVerification(opts = {}) {
     }
     // 2. Configuration.
     add('Configuration', 'Screening switch', (0, store_1.isScreeningEnabled)() ? 'pass' : 'warn', (0, store_1.isScreeningEnabled)() ? 'On: every bridge call is screened before the bot speaks' : 'Off: calls go straight to the bot');
-    add('Configuration', 'Deepgram key for screening', (0, env_store_1.getSecret)('DEEPGRAM_API_KEY') ? 'pass' : 'fail', (0, env_store_1.getSecret)('DEEPGRAM_API_KEY') ? 'Configured' : 'DEEPGRAM_API_KEY is missing; no person can be confirmed');
+    // Screening listens through the speech service; the live check below proves it answers.
     add('Configuration', 'Dispositions', 'pass', Object.entries(cfg.dispositions).map(([k, v]) => `${k}=${v}`).join(', '));
     add('Configuration', 'Signed native AMD results', cfg.eventSecret ? 'pass' : 'warn', cfg.eventSecret ? 'SCREENING_EVENT_SECRET set; unsigned AMD headers are ignored' : 'No SCREENING_EVENT_SECRET: AMD headers are trusted only because SIP comes from allow-listed dialer IPs');
     add('Configuration', 'Authorised test numbers', 'pass', `${cfg.testEndpoints.size} number(s) on the list`);
     if (opts.live !== false) {
-        // 3. Deepgram streaming recognition and probe voice.
-        if ((0, env_store_1.getSecret)('DEEPGRAM_API_KEY')) {
+        // 3. Speech-service streaming recognition and probe voice.
+        {
             const asrResult = await new Promise((resolve) => {
                 const timer = setTimeout(() => { s.close(); resolve({ ok: false, detail: 'No connection within 5 s' }); }, 5000);
-                const s = (0, asr_1.createDeepgramAsr)(cfg.asrModel, 4500)({
+                const s = (0, asr_1.createSpeechServiceAsr)(cfg.asrModel, 4500)({
                     onReady: () => { clearTimeout(timer); s.close(); resolve({ ok: true, detail: `Connected (model ${cfg.asrModel})` }); },
                     onTranscript: () => { },
                     onError: (m) => { clearTimeout(timer); s.close(); resolve({ ok: false, detail: m }); },
                 });
             });
-            add('Live services', 'Deepgram streaming recognition', asrResult.ok ? 'pass' : 'fail', asrResult.detail);
+            add('Live services', 'Speech-service streaming recognition', asrResult.ok ? 'pass' : 'fail', asrResult.detail);
             if (cfg.probeEnabled) {
-                const probe = await (0, asr_1.deepgramProbeAudio)(cfg.probeText, cfg.probeVoice);
+                const probe = await (0, asr_1.speechServiceProbeAudio)(cfg.probeText, cfg.probeVoice);
                 add('Live services', 'Probe voice', probe ? 'pass' : 'warn', probe ? `"${cfg.probeText}" ready (${(probe.length / 16000).toFixed(1)} s, ${cfg.probeVoice})` : 'Could not synthesise the probe; screening still runs without it');
             }
-        }
-        else {
-            add('Live services', 'Deepgram streaming recognition', 'skip', 'No Deepgram key');
         }
         // 4. VICIdial API (dispositions go through ra_call_control).
         const state = (0, db_1.getConsoleState)();

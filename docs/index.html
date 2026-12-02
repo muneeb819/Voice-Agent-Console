@@ -310,14 +310,14 @@
         </div>
         <div class="note" style="margin-bottom: 10px">
           Keys are automatically stripped of accidental quotes or
-          <code>Token</code>/<code>Bearer</code> prefixes and verified live against Deepgram's authenticated REST &amp; Voice Agent
-          WebSocket endpoints.
+          <code>Token</code>/<code>Bearer</code> prefixes. The Gemini key is checked with Google as soon as you save it.
+          Only the Gemini key and the speech service address are needed; every other key is optional.
         </div>
         <div id="keys-form"></div>
         <div class="note" id="keys-msg" style="white-space: pre-line"></div>
         <div class="bar" style="margin-top: 14px; justify-content: flex-end">
           <button class="g danger" id="keys-clear" type="button" style="margin-right: auto">Clear Keys</button>
-          <button class="g" id="keys-test" type="button">Test Deepgram</button>
+          <button class="g" id="keys-test" type="button">Check Gemini key</button>
           <button class="g" id="keys-close" type="button">Close</button>
           <button class="b" id="keys-save" type="button">Save &amp; Verify Keys</button>
         </div>
