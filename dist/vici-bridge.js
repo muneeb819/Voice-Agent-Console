@@ -470,6 +470,14 @@ class VicidialBridgeService {
                 rows.push({ agentId: agent.id, name: agent.name, status, calls: mine.length, lines: Number(agent.lines || 0), campaigns: [campaign.name] });
             }
         }
+        // A bot that is not in any campaign's phone pool (for example a freshly added Build-In Bot) still gets a row,
+        // so it is never invisible; it simply says it has no campaign yet.
+        for (const agent of state.agents) {
+            if (seen.has(agent.id) || agent.id === 'a_qa')
+                continue; // the QA reviewer never takes phone calls
+            seen.add(agent.id);
+            rows.push({ agentId: agent.id, name: agent.name, status: agent.active === false ? 'inactive' : 'idle', calls: 0, lines: Number(agent.lines || 0), campaigns: [] });
+        }
         return rows;
     }
     /** Calls a bot has right now: answered calls plus calls registered for it and not yet answered. */

@@ -202,7 +202,7 @@ async function run() {
   assert.equal(d.documentElement.dataset.theme, 'atelier');
   assert.match(d.getElementById('theme-studio-hero')!.textContent || '', /Moss & Paper/);
   assert.equal(d.querySelectorAll('#theme-studio-hero .theme-hero-palette span').length, 3, 'House palette is shown once');
-  assert.equal(d.querySelectorAll('#theme-swatch-grid [data-pick-theme]').length, 2, 'Two curated house editions');
+  assert.equal(d.querySelectorAll('#theme-swatch-grid [data-pick-theme]').length, 3, 'Three curated house editions');
   assert.equal(d.getElementById('theme-modal')!.hidden, false, 'Theme studio is open from the rail footer');
   click(d.querySelector('[data-pick-theme="botanic"]')!);
   assert.equal(d.documentElement.dataset.theme, 'botanic');

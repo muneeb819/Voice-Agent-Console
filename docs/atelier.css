@@ -204,6 +204,61 @@
   color-scheme: dark;
 }
 
+/* 06 — NIGHT MOSS
+   Deep forest ink, sage text and a soft brass thread. The same moss
+   family for night shifts; flat, matte, never neon. */
+:root[data-theme="nightmoss"] {
+  --bg: #121a15;
+  --sf: rgba(26, 38, 31, 0.92);
+  --sf-solid: #1a261f;
+  --sf2: rgba(34, 49, 40, 0.94);
+  --sf2-solid: #223128;
+  --input-bg: #17221b;
+  --code-bg: #0e1511;
+  --tx: #e9efe4;
+  --mu: #a9b8a6;
+  --text: var(--tx);
+  --text-dim: #bccab9;
+  --text-faint: #8a9a87;
+  --panel: var(--sf-solid);
+  --panel-soft: var(--sf);
+
+  --ac: #8fc29a;
+  --ac-2: #c2a86a;
+  --ac-3: #d28f6a;
+  --ac-hv: #a9d6b3;
+  --ac-on: #0f1a13;
+  --ac-grad: #8fc29a;
+  --ac-soft: rgba(143, 194, 154, 0.12);
+  --ac-glow: transparent;
+  --cyan: var(--ac);
+  --purple: var(--ac-2);
+
+  --bd: rgba(233, 239, 228, 0.14);
+  --bd-strong: rgba(143, 194, 154, 0.42);
+  --spec-top: rgba(240, 255, 245, 0.07);
+
+  --ok: #9fd0a8;
+  --ok-bg: rgba(159, 208, 168, 0.13);
+  --er: #e79a8b;
+  --er-bg: rgba(231, 154, 139, 0.13);
+  --wn: #e6c07b;
+  --wn-bg: rgba(230, 192, 123, 0.13);
+  --danger: var(--er);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 24px 50px -32px rgba(0, 0, 0, 0.8);
+  --shadow-float: 0 34px 80px -36px rgba(0, 0, 0, 0.9);
+  --header-bg: rgba(18, 27, 21, 0.96);
+  --nav-bg: #0b110d;
+  --nav-tx: #b9c8b6;
+  --nav-hover: #1a261f;
+  --nav-active: #8fc29a;
+  --nav-active-tx: #0f1a13;
+  --btn-hover: #e9efe4;
+  --btn-hover-text: #0f1a13;
+  color-scheme: dark;
+}
+
 /* 04 — GREENHOUSE INK
    Sage paper, deep forest, clay and a soft brass pin. Botanical, not clinical. */
 :root[data-theme="botanic"] {
@@ -1405,14 +1460,16 @@ body {
   color: var(--tx);
 }
 
-:root[data-theme="nocturne"] body {
+:root[data-theme="nocturne"] body,
+:root[data-theme="nightmoss"] body {
   background-image:
     repeating-linear-gradient(0deg, rgba(255, 245, 235, 0.018) 0 1px, transparent 1px 5px),
     repeating-linear-gradient(90deg, rgba(255, 245, 235, 0.012) 0 1px, transparent 1px 7px),
     url("./assets/paper-grain.svg") !important;
 }
 
-:root[data-theme="nocturne"] body::after {
+:root[data-theme="nocturne"] body::after,
+:root[data-theme="nightmoss"] body::after {
   filter: invert(1) sepia(0.25) brightness(1.5) !important;
   mix-blend-mode: screen;
   opacity: 0.055;
@@ -2101,11 +2158,15 @@ tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 var(--ac); }
 
 :root[data-theme="nocturne"] .card:hover,
 :root[data-theme="nocturne"] .fleet-panel:hover,
-:root[data-theme="nocturne"] .vcard:hover {
+:root[data-theme="nocturne"] .vcard:hover,
+:root[data-theme="nightmoss"] .card:hover,
+:root[data-theme="nightmoss"] .fleet-panel:hover,
+:root[data-theme="nightmoss"] .vcard:hover {
   box-shadow: 0 26px 58px -30px rgba(0, 0, 0, 0.9) !important;
 }
 
-:root[data-theme="nocturne"] .cmd-score-number {
+:root[data-theme="nocturne"] .cmd-score-number,
+:root[data-theme="nightmoss"] .cmd-score-number {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
@@ -2199,7 +2260,8 @@ tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 var(--ac); }
     inset 0 4px 0 var(--ac),
     0 26px 60px -42px rgba(48, 34, 24, 0.7) !important;
 }
-:root[data-theme="nocturne"] .auth-shell .card {
+:root[data-theme="nocturne"] .auth-shell .card,
+:root[data-theme="nightmoss"] .auth-shell .card {
   box-shadow:
     inset 0 4px 0 var(--ac),
     0 32px 70px -32px rgba(0, 0, 0, 0.95) !important;

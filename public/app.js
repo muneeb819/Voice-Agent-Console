@@ -368,6 +368,20 @@
       bar: 'linear-gradient(90deg, #3f6448, #8a5330)',
       dots: ['#3f6448', '#8a5330', '#c1a24a'],
     },
+    {
+      id: 'nightmoss',
+      themeColor: '#121a15',
+      code: 'EDITION 05',
+      system: 'NIGHT MOSS · HOUSE EDITION / 05',
+      name: 'Night Moss',
+      short: 'Night',
+      sub: 'Forest / sage / brass',
+      motif: 'Pressed leaf',
+      desc: 'A dark forest edition of the same moss family. Easy on the eyes for night shifts and dim call-floor screens.',
+      bg: 'linear-gradient(135deg, #1a261f 0%, #121a15 100%)',
+      bar: 'linear-gradient(90deg, #8fc29a, #c2a86a)',
+      dots: ['#8fc29a', '#c2a86a', '#d28f6a'],
+    },
   ];
 
   // One house brand package. The supplied crest is the identity; the inline
@@ -6192,6 +6206,7 @@
      </div>
     </div>
 
+    <div class="cmd-status-stack">
     ${(() => {
       const al = viciMon.alerts;
       if (!al || !al.alerts || !al.alerts.length) return '';
@@ -6237,10 +6252,11 @@
       const label = { idle: 'Idle', waiting: 'Waiting for caller', in_call: 'In call', transferring: 'Transferring', asleep: 'Asleep', inactive: 'Inactive' };
       const cls = { idle: 'ok', waiting: 'ok', in_call: 'wn', transferring: 'wn', asleep: 'b', inactive: 'b' };
       return `<div class="card" id="bot-status-card" style="margin-bottom:10px"><h3 style="margin:0 0 6px">Bots live</h3>
-       <table class="tbl"><thead><tr><th>Bot</th><th>Status</th><th>Calls</th><th>Campaign</th></tr></thead><tbody>${rows
-         .map((r) => `<tr data-bot-status="${esc(r.status)}"><td>${esc(r.name)}</td><td><span class="pill ${cls[r.status] || 'ok'}">${esc(label[r.status] || r.status)}</span></td><td>${Number(r.calls) || 0}${Number(r.lines) > 0 ? ' / ' + Number(r.lines) : ''}</td><td>${esc((r.campaigns || []).join(', '))}</td></tr>`)
+       <table class="tbl" style="width:100%"><thead><tr><th>Bot</th><th>Status</th><th>Calls</th><th>Campaign</th></tr></thead><tbody>${rows
+         .map((r) => `<tr data-bot-status="${esc(r.status)}"><td>${esc(r.name)}</td><td><span class="pill ${cls[r.status] || 'ok'}">${esc(label[r.status] || r.status)}</span></td><td>${Number(r.calls) || 0}${Number(r.lines) > 0 ? ' / ' + Number(r.lines) : ''}</td><td>${(r.campaigns || []).length ? esc(r.campaigns.join(', ')) : '<span class="note" style="margin:0">Not on a campaign yet</span>'}</td></tr>`)
          .join('')}</tbody></table></div>`;
     })()}
+    </div>
 
     <div class="cmd-score-card ready-stage ${healthClass}" data-ready-stage aria-label="System readiness, ${T.score} out of 100">
      <div class="ready-stage-top">
