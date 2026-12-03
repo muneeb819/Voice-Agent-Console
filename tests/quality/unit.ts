@@ -10,6 +10,7 @@ import * as authg from '../../src/auth-guard';
 import * as users from '../../src/user-store';
 import * as env from '../../src/env-store';
 import * as vici from '../../src/vici-client';
+import * as sipreg from '../../src/vici-sip-registration';
 import * as bridge from '../../src/vici-bridge';
 import * as sb from '../../src/settings-builder';
 import * as defaults from '../../src/defaults';
@@ -514,6 +515,33 @@ export async function runUnit() {
   }
   for (const c of st0.campaigns) check(`smoke test of saved campaign ${c.name}`, () => { const r = smoke.smokeTestCampaign(st0, c.id); assert.ok(r.checks.length > 0); });
   check('smoke test of an unknown bot reports a failure instead of crashing', () => { try { const r = smoke.smokeTestAgent(st0, 'nope'); assert.ok(!r.ok); } catch (e) { assert.ok(/not found|unknown/i.test(String(e))); } });
+
+  // ───────────────────────────── SIP status redaction (SIP-07) ─────────────────────────────
+  group('Security', 'src/vici-sip-registration.ts', 'viewer-safe SIP status');
+  {
+    const full = { status: 'registered' as const, registrar: 'sip.example.test:5060', expiresAt: '2026-12-03T17:00:00.000Z', lastError: null as string | null };
+    const redacted = sipreg.redactSipRegistrationSnapshot(full);
+    check('viewer redaction masks the registrar address but keeps status, expiry and error', () => {
+      assert.equal(redacted.registrar, '••••');
+      assert.equal(redacted.status, 'registered');
+      assert.equal(redacted.expiresAt, full.expiresAt);
+      assert.equal(redacted.lastError, null);
+      assert.equal(full.registrar, 'sip.example.test:5060', 'input snapshot must not be mutated');
+    });
+    check('an empty registrar stays empty under redaction', () => {
+      assert.equal(sipreg.redactSipRegistrationSnapshot({ status: 'stopped' as const, registrar: '', expiresAt: null, lastError: null }).registrar, '');
+    });
+    check('bridge getStatus applies redaction only when asked', () => {
+      const svc: any = new bridge.VicidialBridgeService();
+      svc.sipRegistrationClient = {
+        snapshot: () => ({ status: 'registered', registrar: 'sip.example.test:5060', expiresAt: null, lastError: null }),
+      };
+      assert.equal(svc.getStatus(false).sipRegistration.registrar, 'sip.example.test:5060');
+      const red = svc.getStatus(true).sipRegistration;
+      assert.equal(red.registrar, '••••');
+      assert.equal(red.status, 'registered');
+    });
+  }
 
 }
 

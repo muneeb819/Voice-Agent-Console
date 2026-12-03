@@ -13,6 +13,16 @@ export interface SipRegistrationSnapshot {
   lastError: string | null;
 }
 
+/**
+ * Masks the registrar address for read-only viewers (audit finding SIP-07).
+ * Status, expiry and the bounded error text stay visible; only the host:port
+ * is replaced. The input snapshot is never mutated.
+ */
+export function redactSipRegistrationSnapshot<S extends { registrar: string }>(snapshot: S): S {
+  if (!snapshot.registrar) return snapshot;
+  return { ...snapshot, registrar: '••••' };
+}
+
 function md5(value: string): string {
   return crypto.createHash('md5').update(value).digest('hex');
 }

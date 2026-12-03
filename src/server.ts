@@ -929,6 +929,15 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   });
 
+  // Read-only viewers must not see the SIP registrar address (audit SIP-07):
+  // it appears in the bridge status, in state.vici and inside the generated
+  // VICIdial config sheet. Operators and admins keep the full picture.
+  const isViewerRequest = (req: Request): boolean => {
+    const account = getAuthenticatedUser(req);
+    return Boolean(account && levelOf(account.role) <= LEVELS.viewer);
+  };
+  const bridgeStatusFor = (req: Request) => (viciBridge ? viciBridge.getStatus(isViewerRequest(req)) : null);
+
   app.get('/api/health', (req: Request, res: Response) => {
     const authed = isRequestAuthorized(req);
     res.json({
@@ -940,14 +949,25 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       authenticated: authed,
       websocket: '/ws/simulator',
       viciMonitorWs: '/ws/vici-monitor',
-      ...(authed ? { viciBridge: viciBridge ? viciBridge.getStatus() : null } : {}),
+      ...(authed ? { viciBridge: bridgeStatusFor(req) } : {}),
       ...(authed ? { secrets: getSecretsStatus() } : {}),
     });
   });
 
-  app.get('/api/state', asyncRoute(async (_req: Request, res: Response) => {
+  app.get('/api/state', asyncRoute(async (req: Request, res: Response) => {
     const liveTunnel = await discoverActiveTunnelUrl();
-    res.json({ ok: true, ...buildPayload(getConsoleState(), liveTunnel) });
+    const payload = buildPayload(getConsoleState(), liveTunnel);
+    if (isViewerRequest(req)) {
+      const host = String(payload.state?.vici?.sipRegistrarHost || '');
+      if (host) {
+        payload.state.vici.sipRegistrarHost = '••••';
+        if (typeof payload.viciConfig === 'string' && payload.viciConfig.includes(host)) {
+          payload.viciConfig = payload.viciConfig.split(host).join('••••');
+        }
+      }
+      if (payload.viciBridge) payload.viciBridge = bridgeStatusFor(req);
+    }
+    res.json({ ok: true, ...payload });
   }));
 
   app.get('/api/telemetry/overview', asyncRoute(async (_req: Request, res: Response) => {
@@ -1266,14 +1286,25 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     res.json({ ok: true, ...getCampaignDialing(), dialer });
   });
 
-  app.get('/api/vici/status', (_req: Request, res: Response) => {
+  app.get('/api/vici/status', (req: Request, res: Response) => {
     res.json({
       ok: true,
-      bridge: viciBridge ? viciBridge.getStatus() : null,
+      bridge: bridgeStatusFor(req),
       campaignDialing: getCampaignDialing(),
       logs: listBridgeCallLogs(20),
     });
   });
+
+  // Apply saved SIP registration settings without restarting the console
+  // (audit finding SIP-09). Admin-only; the REGISTER client is cycled in place.
+  app.post('/api/vici/sip/reload', asyncRoute(async (_req: Request, res: Response) => {
+    if (!viciBridge) {
+      res.status(409).json({ ok: false, error: 'The bridge is not running, so there is no SIP registration to reload.' });
+      return;
+    }
+    const result = await viciBridge.reloadSipRegistration();
+    res.json({ ok: result.ok, sipRegistration: result.sipRegistration, error: result.error });
+  }));
 
   // Carrier & dialplan: what to paste into VICIdial, and whether the dialer's live carrier agrees with this console.
   app.get('/api/vici/carrier', (_req: Request, res: Response) => {
@@ -1700,12 +1731,12 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   }));
 
   // One-button health scan: every check says what it found and what to do about it.
-  app.get('/api/diagnostics', asyncRoute(async (_req: Request, res: Response) => {
+  app.get('/api/diagnostics', asyncRoute(async (req: Request, res: Response) => {
     const st = getConsoleState();
     const report = await runDiagnostics({
       state: st,
       secrets: getSecretsStatus(),
-      bridge: viciBridge ? viciBridge.getStatus() : null,
+      bridge: bridgeStatusFor(req),
       botSleep: getBotSleep(),
       alerts: listAlerts().alerts,
       ownLlmUrl: Boolean(String(process.env.OWN_LLM_BASE_URL || '').trim()),
@@ -1854,11 +1885,11 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     res.sendFile(wavPath);
   });
 
-  app.get('/api/vici/analytics', (_req: Request, res: Response) => {
+  app.get('/api/vici/analytics', (req: Request, res: Response) => {
     res.json({
       ok: true,
       analytics: getBridgeAnalyticsSummary(),
-      bridge: viciBridge ? viciBridge.getStatus() : null,
+      bridge: bridgeStatusFor(req),
     });
   });
 
@@ -2470,6 +2501,9 @@ export function createServerWithSimulator(bridgeOpts?: ViciBridgeOptions & { ena
       });
     } else if (pathname === '/ws/vici-monitor' && monitorWss) {
       monitorWss.handleUpgrade(req, socket, head, (ws) => {
+        // Viewers receive bridge snapshots with the SIP registrar redacted.
+        const account = getAuthenticatedUser(req);
+        if (account && levelOf(account.role) <= LEVELS.viewer) (ws as any).__redactSipRegistrar = true;
         monitorWss.emit('connection', ws, req);
       });
     } else {
