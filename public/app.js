@@ -6855,6 +6855,7 @@
       <b>SIP Registration Status:</b> ${esc(viciMon.status?.sipRegistration?.status || 'Not reported')}
       ${viciMon.status?.sipRegistration?.registrar ? ` · ${esc(viciMon.status.sipRegistration.registrar)}` : ''}
       ${viciMon.status?.sipRegistration?.lastError ? ` · ${esc(viciMon.status.sipRegistration.lastError)}` : ''}
+      <button class="g" id="btn-sip-reregister" style="font-size:11px;padding:3px 8px;text-transform:none;margin-left:8px" title="Apply the saved registrar, credentials and connection mode without restarting the console">Re-register now</button>
      </div>
 
      <h2>VICIdial API Endpoints (Separated Non-Agent vs Agent API)</h2>
@@ -8984,6 +8985,25 @@
       viciMon.logs = [];
       viciMon.analytics = null;
       await loadViciBridgeStatus();
+      return;
+    }
+    if (b.id === 'btn-sip-reregister') {
+      b.disabled = true;
+      const label = b.textContent;
+      b.textContent = 'Re-registering…';
+      try {
+        const res = await fetch('/api/vici/sip/reload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          window.alert(data.error || 'SIP re-registration failed. Check the status line for the registrar error.');
+        }
+      } catch {
+        window.alert('The SIP re-registration request could not reach the console.');
+      } finally {
+        b.disabled = false;
+        b.textContent = label;
+        await loadViciBridgeStatus();
+      }
       return;
     }
 

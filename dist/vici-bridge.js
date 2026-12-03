@@ -369,9 +369,11 @@ class VicidialBridgeService {
     createMonitorWebSocketServer() {
         this.monitorWss = new ws_1.WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
         this.monitorWss.on('connection', (ws) => {
+            // Viewers (read-only) connect with the redact flag set by the upgrade
+            // handler so the registrar address never reaches them over the monitor.
             ws.send(JSON.stringify({
                 type: 'bridge_snapshot',
-                status: this.getStatus(),
+                status: this.getStatus(Boolean(ws.__redactSipRegistrar)),
             }));
         });
         return this.monitorWss;
@@ -379,14 +381,21 @@ class VicidialBridgeService {
     broadcastMonitor(event) {
         if (!this.monitorWss)
             return;
-        const msg = JSON.stringify(event);
         for (const client of this.monitorWss.clients) {
-            if (client.readyState === ws_1.default.OPEN) {
-                client.send(msg);
+            if (client.readyState !== ws_1.default.OPEN)
+                continue;
+            let payload = event;
+            if (client.__redactSipRegistrar && event.status?.sipRegistration) {
+                payload = {
+                    ...event,
+                    status: { ...event.status, sipRegistration: (0, vici_sip_registration_1.redactSipRegistrationSnapshot)(event.status.sipRegistration) },
+                };
             }
+            client.send(JSON.stringify(payload));
         }
     }
-    getStatus() {
+    getStatus(redactSipRegistrar = false) {
+        const sipRegistration = this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null };
         return {
             ...this.stats,
             bindHost: this.host,
@@ -396,8 +405,39 @@ class VicidialBridgeService {
             botStatuses: this.botStatuses(),
             activeCallsCount: this.activeCalls.size,
             activeCalls: Array.from(this.activeCalls.values()),
-            sipRegistration: this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null },
+            sipRegistration: redactSipRegistrar ? (0, vici_sip_registration_1.redactSipRegistrationSnapshot)(sipRegistration) : sipRegistration,
         };
+    }
+    /**
+     * Applies the currently saved SIP registration settings without restarting
+     * the console (audit finding SIP-09): stops the registrar client, then
+     * re-creates it when the saved connection mode registers. Media and active
+     * calls are untouched; only the REGISTER client is cycled.
+     */
+    async reloadSipRegistration() {
+        if (this.sipRegistrationClient) {
+            await this.sipRegistrationClient.stop();
+            this.sipRegistrationClient = null;
+        }
+        const sipCfg = { ...(0, db_1.getConsoleState)().vici, sipPort: this.sipPort };
+        if (sipCfg.sipConnectionMode === 'registration' || sipCfg.sipConnectionMode === 'hybrid') {
+            try {
+                this.sipRegistrationClient = new vici_sip_registration_1.SipRegistrationClient(sipCfg);
+                await this.sipRegistrationClient.start();
+            }
+            catch (err) {
+                this.sipRegistrationClient = null;
+                const failed = {
+                    status: 'failed',
+                    registrar: sipCfg.sipRegistrarHost ? `${sipCfg.sipRegistrarHost}:${sipCfg.sipRegistrarPort}` : '',
+                    expiresAt: null,
+                    lastError: String(err?.message || err).slice(0, 200),
+                };
+                return { ok: false, error: failed.lastError, sipRegistration: failed };
+            }
+        }
+        const sipRegistration = this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null };
+        return { ok: sipRegistration.status !== 'failed', error: sipRegistration.lastError, sipRegistration };
     }
     forceHangupCall(callId) {
         const closer = this.activeSessionClosers.get(callId);

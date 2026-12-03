@@ -4,10 +4,21 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SipRegistrationClient = void 0;
+exports.redactSipRegistrationSnapshot = redactSipRegistrationSnapshot;
 const crypto_1 = __importDefault(require("crypto"));
 const dgram_1 = __importDefault(require("dgram"));
 const promises_1 = __importDefault(require("dns/promises"));
 const env_store_1 = require("./env-store");
+/**
+ * Masks the registrar address for read-only viewers (audit finding SIP-07).
+ * Status, expiry and the bounded error text stay visible; only the host:port
+ * is replaced. The input snapshot is never mutated.
+ */
+function redactSipRegistrationSnapshot(snapshot) {
+    if (!snapshot.registrar)
+        return snapshot;
+    return { ...snapshot, registrar: '••••' };
+}
 function md5(value) {
     return crypto_1.default.createHash('md5').update(value).digest('hex');
 }

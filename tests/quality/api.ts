@@ -25,7 +25,7 @@ const concrete = (p: string) => p.replace(/:([A-Za-z]+)/g, (_m, name) => (name =
 // the remaining checks rely on are left out of the malformed-input family only.
 const SIDE_EFFECT = new Set(['POST /api/demo-tunnel/start', 'POST /api/state/reset', 'POST /api/auth/logout-all', 'POST /api/auth/revoke-sessions', 'POST /api/auth/logout']);
 const PUBLIC = (r: Route) => r.path === '/api/health' || r.path.startsWith('/api/auth/') || r.path === '/api/vici/register-call' || r.path === '/api/vici/precall';
-const ADMIN_ONLY = (r: Route) => /^\/api\/(secrets|users|state\/reset|demo-tunnel\/(start|stop)|vici\/deploy-script|vici\/release-bundle|functions\/test-webhook|speech-service\/(activate|test)|vici\/verify|gemini\/verify|vici\/dialer-config)$/.test(r.path) || /^\/api\/users\/:id\//.test(r.path) || /^\/api\/vici\/calls\/:callId\/(hangup|transfer)$/.test(r.path);
+const ADMIN_ONLY = (r: Route) => /^\/api\/(secrets|users|state\/reset|demo-tunnel\/(start|stop)|vici\/deploy-script|vici\/release-bundle|functions\/test-webhook|speech-service\/(activate|test)|vici\/verify|gemini\/verify|vici\/dialer-config|vici\/sip\/reload)$/.test(r.path) || /^\/api\/users\/:id\//.test(r.path) || /^\/api\/vici\/calls\/:callId\/(hangup|transfer)$/.test(r.path);
 
 export async function runApi(base: string, adminPassword: string, routes: Route[]) {
   const admin = { Authorization: `Bearer ${adminPassword}` };
@@ -55,6 +55,53 @@ export async function runApi(base: string, adminPassword: string, routes: Route[
   await mkUser('owner');
   const viewer = await mkUser('viewer');
   const operator = await mkUser('operator');
+
+  // ───────────────────── SIP-07 registrar visibility + SIP-09 live reload ─────────────────────
+  group('Security', 'src/vici-sip-registration.ts + src/server.ts', 'viewer-safe SIP status and live re-register');
+  {
+    const readState = async (headers: Record<string, string>) => JSON.parse((await call('GET', '/api/state', { headers })).text).state;
+    const originalHost = String((await readState(admin)).vici.sipRegistrarHost || '');
+    const withRegistrar = await readState(admin);
+    withRegistrar.vici.sipRegistrarHost = 'registrar.audit.test';
+    await call('PUT', '/api/state', { headers: admin, json: { state: withRegistrar } });
+
+    const viewerState = (await call('GET', '/api/state', { headers: { Cookie: viewer.cookie } })).text;
+    const viewerStatus = (await call('GET', '/api/vici/status', { headers: { Cookie: viewer.cookie } })).text;
+    const operatorStatus = (await call('GET', '/api/vici/status', { headers: { Cookie: operator.cookie } })).text;
+    const adminStatus = (await call('GET', '/api/vici/status', { headers: admin })).text;
+    await acheck('viewer never sees the SIP registrar address in state, config sheet or status', async () => {
+      assert.ok(!viewerState.includes('registrar.audit.test'), 'GET /api/state leaks the registrar');
+      assert.ok(viewerState.includes('••••'), 'GET /api/state should show the redaction marker');
+      assert.ok(!viewerStatus.includes('registrar.audit.test'), 'GET /api/vici/status leaks the registrar');
+    });
+    await acheck('operator and admin keep the full SIP registrar address', async () => {
+      // The status snapshot only carries a registrar once a registration client
+      // exists (bridge starts in static-peer mode here), so the observable
+      // contract is: config stays full for non-viewers, redacted for viewers,
+      // and every role keeps a well-formed sipRegistration object.
+      const operatorState = (await call('GET', '/api/state', { headers: { Cookie: operator.cookie } })).text;
+      const adminState = (await call('GET', '/api/state', { headers: admin })).text;
+      assert.ok(operatorState.includes('registrar.audit.test'), 'operator state lost the registrar');
+      assert.ok(adminState.includes('registrar.audit.test'), 'admin state lost the registrar');
+      assert.ok(!operatorStatus.includes('••••'), 'operator status must not be redacted');
+      assert.ok(!adminStatus.includes('••••'), 'admin status must not be redacted');
+      for (const [label, text] of [['viewer', viewerStatus], ['operator', operatorStatus], ['admin', adminStatus]] as const) {
+        const body = JSON.parse(text);
+        assert.ok(body.bridge && body.bridge.sipRegistration && typeof body.bridge.sipRegistration.status === 'string', `${label} status lost sipRegistration`);
+      }
+    });
+    await acheck('SIP re-register applies saved settings without a console restart', async () => {
+      const res = await call('POST', '/api/vici/sip/reload', { headers: admin, json: {} });
+      assert.equal(res.status, 200, res.text.slice(0, 200));
+      const body = JSON.parse(res.text);
+      assert.equal(body.ok, true, res.text.slice(0, 200));
+      assert.ok(body.sipRegistration && typeof body.sipRegistration.status === 'string', 'registration snapshot missing');
+    });
+
+    const restore = await readState(admin);
+    restore.vici.sipRegistrarHost = originalHost;
+    await call('PUT', '/api/state', { headers: admin, json: { state: restore } });
+  }
 
   group('Security', 'src/server.ts + src/auth-guard.ts', 'sign-in required on every API');
   const protectedRoutes = routes.filter((r) => !PUBLIC(r));

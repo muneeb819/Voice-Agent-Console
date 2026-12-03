@@ -16,6 +16,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # enablement:true lets Configure Pages create the Pages site on first run
+      # (GIT-04) instead of failing while Pages is disabled in repo settings.
+      pages: write
     outputs:
       asset_version: ${{ steps.version.outputs.asset_version }}
     steps:
@@ -24,6 +29,8 @@ jobs:
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Verify static mirror
         run: |

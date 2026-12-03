@@ -25,7 +25,7 @@ import { BargeInGate, normalizeBargeInPct } from './barge-in';
 import { CALL_LIMIT_CLOSING_LINE, TRANSFER_INTENT_AUTOCOMPLETE_MS, TRANSFER_INTENT_GRACE_MS, announcesTransfer, callerDeclined, callLimitMsForCampaign, callLimitSchedule, callLimitWrapUpPrompt, transferBlockedPrompt } from './call-limit';
 export { CALL_LIMIT_CLOSING_LINE, callLimitMsForCampaign, callLimitSchedule, callLimitWrapUpPrompt } from './call-limit';
 import { Agent, Campaign, ConsoleState } from './types';
-import { SipRegistrationClient } from './vici-sip-registration';
+import { SipRegistrationClient, SipRegistrationSnapshot, redactSipRegistrationSnapshot } from './vici-sip-registration';
 import { getBotSleep, isBotSleeping } from './bot-sleep';
 import { trackAgentConnection } from './usage-ledger';
 import { classifyProviderError, raiseAlert } from './alerts';
@@ -420,10 +420,12 @@ export class VicidialBridgeService {
   public createMonitorWebSocketServer(): WebSocketServer {
     this.monitorWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
     this.monitorWss.on('connection', (ws) => {
+      // Viewers (read-only) connect with the redact flag set by the upgrade
+      // handler so the registrar address never reaches them over the monitor.
       ws.send(
         JSON.stringify({
           type: 'bridge_snapshot',
-          status: this.getStatus(),
+          status: this.getStatus(Boolean((ws as any).__redactSipRegistrar)),
         })
       );
     });
@@ -432,15 +434,22 @@ export class VicidialBridgeService {
 
   private broadcastMonitor(event: Record<string, any>) {
     if (!this.monitorWss) return;
-    const msg = JSON.stringify(event);
     for (const client of this.monitorWss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(msg);
+      if (client.readyState !== WebSocket.OPEN) continue;
+      let payload = event;
+      if ((client as any).__redactSipRegistrar && event.status?.sipRegistration) {
+        payload = {
+          ...event,
+          status: { ...event.status, sipRegistration: redactSipRegistrationSnapshot(event.status.sipRegistration) },
+        };
       }
+      client.send(JSON.stringify(payload));
     }
   }
 
-  public getStatus() {
+  public getStatus(redactSipRegistrar = false) {
+    const sipRegistration: SipRegistrationSnapshot =
+      this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null };
     return {
       ...this.stats,
       bindHost: this.host,
@@ -450,8 +459,39 @@ export class VicidialBridgeService {
       botStatuses: this.botStatuses(),
       activeCallsCount: this.activeCalls.size,
       activeCalls: Array.from(this.activeCalls.values()),
-      sipRegistration: this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null },
+      sipRegistration: redactSipRegistrar ? redactSipRegistrationSnapshot(sipRegistration) : sipRegistration,
     };
+  }
+
+  /**
+   * Applies the currently saved SIP registration settings without restarting
+   * the console (audit finding SIP-09): stops the registrar client, then
+   * re-creates it when the saved connection mode registers. Media and active
+   * calls are untouched; only the REGISTER client is cycled.
+   */
+  public async reloadSipRegistration(): Promise<{ ok: boolean; error: string | null; sipRegistration: SipRegistrationSnapshot }> {
+    if (this.sipRegistrationClient) {
+      await this.sipRegistrationClient.stop();
+      this.sipRegistrationClient = null;
+    }
+    const sipCfg = { ...getConsoleState().vici, sipPort: this.sipPort };
+    if (sipCfg.sipConnectionMode === 'registration' || sipCfg.sipConnectionMode === 'hybrid') {
+      try {
+        this.sipRegistrationClient = new SipRegistrationClient(sipCfg);
+        await this.sipRegistrationClient.start();
+      } catch (err: any) {
+        this.sipRegistrationClient = null;
+        const failed: SipRegistrationSnapshot = {
+          status: 'failed',
+          registrar: sipCfg.sipRegistrarHost ? `${sipCfg.sipRegistrarHost}:${sipCfg.sipRegistrarPort}` : '',
+          expiresAt: null,
+          lastError: String(err?.message || err).slice(0, 200),
+        };
+        return { ok: false, error: failed.lastError, sipRegistration: failed };
+      }
+    }
+    const sipRegistration = this.sipRegistrationClient?.snapshot() || { status: 'stopped' as const, registrar: '', expiresAt: null, lastError: null };
+    return { ok: sipRegistration.status !== 'failed', error: sipRegistration.lastError, sipRegistration };
   }
 
   public forceHangupCall(callId: string): boolean {
