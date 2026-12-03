@@ -3,6 +3,7 @@ import { trackAgentConnection } from './usage-ledger';
 import { BargeInGate, normalizeBargeInPct } from './barge-in';
 import { CALL_LIMIT_CLOSING_LINE, TRANSFER_INTENT_AUTOCOMPLETE_MS, TRANSFER_INTENT_GRACE_MS, announcesTransfer, callerDeclined, callLimitMsForCampaign, callLimitSchedule, callLimitWrapUpPrompt, transferBlockedPrompt } from './call-limit';
 import { getAuthenticatedUser, isRequestAuthorized } from './auth-guard';
+import { LEVELS, levelOf } from './auth-levels';
 import crypto from 'crypto';
 import WebSocket, { WebSocketServer } from 'ws';
 import { chooseOpeningLine, getConsoleState, saveSimulatorCallLog, SimulatorCallLogRecord } from './db';
@@ -87,7 +88,8 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
     // Defence in depth: the HTTP upgrade path checks this too, but rejecting
     // here keeps a direct attachLiveSimulator(server) use from being open.
     if (!isRequestAuthorized(req)) { clientWs.close(1008, 'Authentication required'); return; }
-    if (getAuthenticatedUser(req)?.role === 'viewer') { clientWs.close(1008, 'Read-only account'); return; }
+    const simUser = getAuthenticatedUser(req);
+    if (simUser && levelOf(simUser.role) <= LEVELS.viewer) { clientWs.close(1008, 'Read-only account'); return; }
     if (wss.clients.size > 64) { clientWs.close(1013, 'Simulator capacity reached'); return; }
     const callId = `sim_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
     const startedAtIso = new Date().toISOString();

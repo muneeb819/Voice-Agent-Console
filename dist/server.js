@@ -56,6 +56,7 @@ const webhook_executor_1 = require("./webhook-executor");
 const own_agent_1 = require("./own-agent");
 const screening_1 = require("./screening");
 const user_store_1 = require("./user-store");
+const auth_levels_1 = require("./auth-levels");
 const demo_tunnel_1 = require("./demo-tunnel");
 const speech_service_client_1 = require("./speech-service-client");
 /** The address this process last gave the own voice engine (so a restart in the same process can replace it). */
@@ -191,7 +192,7 @@ function createApp(viciBridge) {
             return false;
         const account = (0, auth_guard_1.getAuthenticatedUser)(req);
         // Legacy ADMIN_PASSWORD sessions remain owner-equivalent for recovery.
-        return !account || account.role === 'owner' || account.role === 'admin';
+        return !account || (0, auth_levels_1.levelOf)(account.role) >= auth_levels_1.LEVELS.admin;
     };
     const rateLimited = (key, bucket = loginAttempts, limit = loginAttemptLimit) => {
         const now = Date.now();
@@ -438,25 +439,33 @@ function createApp(viciBridge) {
     const requireAccountAdmin = (req, res) => {
         const account = (0, auth_guard_1.getAuthenticatedUser)(req);
         // A legacy ADMIN_PASSWORD session has no account row and stays owner-equivalent.
-        if (account && account.role !== 'owner' && account.role !== 'admin') {
+        if (account && (0, auth_levels_1.levelOf)(account.role) < auth_levels_1.LEVELS.admin) {
             res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Administrator permission required.' });
             return false;
         }
         return true;
     };
     /**
-     * Owner accounts are managed only by another owner (or the legacy
-     * ADMIN_PASSWORD recovery session). Without this, an admin could disable the
-     * owner or grant itself ownership and escape the intended privilege boundary.
+     * Numeric-level hierarchical dominance (see auth-levels.ts): an actor may act on an
+     * account only at a strictly lower level than its own, and may hand out a role only
+     * at or below one level under its own — never its own level or higher, so no one can
+     * self-promote, grant a peer their own rank, or manage an equal or higher account.
+     * Acting on one's own account is otherwise always allowed; a legacy ADMIN_PASSWORD
+     * session has no account row and stays owner-equivalent.
      */
-    const mayManageTarget = (req, res, targetRole, grantingOwner = false) => {
+    const mayManageTarget = (req, res, targetUserId, targetRole, requestedRole) => {
         const actor = (0, auth_guard_1.getAuthenticatedUser)(req);
         if (!actor)
-            return true; // legacy ADMIN_PASSWORD session is owner-equivalent
-        if (actor.role === 'owner')
             return true;
-        if (targetRole === 'owner' || grantingOwner) {
-            res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner can manage owner accounts or grant ownership.' });
+        const ok = (0, auth_levels_1.canManageAccount)({
+            actorLevel: (0, auth_levels_1.levelOf)(actor.role),
+            isSelf: actor.id === targetUserId,
+            targetLevel: (0, auth_levels_1.levelOf)(targetRole),
+            currentRole: (0, auth_levels_1.isAuthRole)(targetRole) ? targetRole : undefined,
+            requestedRole: requestedRole !== undefined && (0, auth_levels_1.isAuthRole)(requestedRole) ? requestedRole : undefined,
+        });
+        if (!ok) {
+            res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only a higher-authority account can manage this account.' });
             return false;
         }
         return true;
@@ -478,7 +487,7 @@ function createApp(viciBridge) {
             return;
         }
         const target = (0, user_store_1.listUsers)().find((user) => user.id === String(req.params.id));
-        if (target && !mayManageTarget(req, res, target.role))
+        if (target && !mayManageTarget(req, res, target.id, target.role))
             return;
         const result = (0, user_store_1.setUserActive)(String(req.params.id), active);
         if (!result.ok) {
@@ -493,7 +502,7 @@ function createApp(viciBridge) {
             return;
         const role = String(req.body?.role ?? '');
         const target = (0, user_store_1.listUsers)().find((user) => user.id === String(req.params.id));
-        if (target && !mayManageTarget(req, res, target.role, role === 'owner'))
+        if (target && !mayManageTarget(req, res, target.id, target.role, role))
             return;
         const result = (0, user_store_1.setUserRole)(String(req.params.id), role);
         if (!result.ok) {
@@ -507,7 +516,7 @@ function createApp(viciBridge) {
         if (!requireAccountAdmin(req, res))
             return;
         const target = (0, user_store_1.listUsers)().find((user) => user.id === String(req.params.id));
-        if (target && !mayManageTarget(req, res, target.role))
+        if (target && !mayManageTarget(req, res, target.id, target.role))
             return;
         const revoked = (0, user_store_1.destroyUserSessions)(String(req.params.id));
         res.json({ ok: true, revokedSessions: revoked });
@@ -835,7 +844,7 @@ function createApp(viciBridge) {
             // (VICIdial/AMI/SIP hosts, provider endpoints, webhook URLs). A legacy
             // ADMIN_PASSWORD session has no account and is owner-equivalent.
             const account = (0, auth_guard_1.getAuthenticatedUser)(req);
-            if (account && account.role !== 'owner' && account.role !== 'admin') {
+            if (account && (0, auth_levels_1.levelOf)(account.role) < auth_levels_1.LEVELS.admin) {
                 const blocked = (0, state_guard_1.credentialRoutingChanges)((0, db_1.getConsoleState)(), (0, defaults_1.normalizeState)(bodyState));
                 if (blocked.length) {
                     res.status(403).json({
@@ -1835,7 +1844,7 @@ function createApp(viciBridge) {
         if (!(0, auth_guard_1.isAuthEnabled)() && (0, auth_guard_1.isRequestAuthorized)(req))
             return true;
         const account = (0, auth_guard_1.getAuthenticatedUser)(req);
-        return !account || account.role === 'owner' || account.role === 'admin';
+        return !account || (0, auth_levels_1.levelOf)(account.role) >= auth_levels_1.LEVELS.admin;
     };
     const cloneFail = (res, err) => {
         const status = err instanceof voice_clone_1.CloneError ? err.statusCode : 500;
@@ -2250,7 +2259,7 @@ function createServerWithSimulator(bridgeOpts) {
             else if (pathname === '/ws/vici-listen' && listenWss && viciBridge) {
                 // Listen-only live audio: owners and admins (a legacy admin-password session has no account and counts as admin).
                 const account = (0, auth_guard_1.getAuthenticatedUser)(req);
-                if (account && account.role !== 'owner' && account.role !== 'admin') {
+                if (account && (0, auth_levels_1.levelOf)(account.role) < auth_levels_1.LEVELS.admin) {
                     socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nForbidden');
                     socket.destroy();
                     return;
