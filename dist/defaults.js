@@ -839,7 +839,10 @@ function normalizeState(raw) {
             const canonical = base.providers.find((bp) => bp.kind === 'llm' && bp.type === llmType);
             const oldName = textOr(p.name, '').trim();
             providers.push({
-                id: String(p.id || canonical?.id || `p_llm_${idx + 1}`),
+                // textOr rejects non-string ids (e.g. [] from a corrupt save): String([])
+                // is '' and would re-resolve to the canonical id on the next normalise,
+                // moving the provider under a different key and breaking re-save stability.
+                id: textOr(p.id, '') || canonical?.id || `p_llm_${idx + 1}`,
                 kind: 'llm',
                 name: !oldName || /deepgram|BYO/i.test(oldName) ? canonical?.name || llmType : oldName,
                 type: llmType,

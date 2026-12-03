@@ -56,6 +56,7 @@ const webhook_executor_1 = require("./webhook-executor");
 const own_agent_1 = require("./own-agent");
 const screening_1 = require("./screening");
 const user_store_1 = require("./user-store");
+const auth_levels_1 = require("./auth-levels");
 const demo_tunnel_1 = require("./demo-tunnel");
 const speech_service_client_1 = require("./speech-service-client");
 /** The address this process last gave the own voice engine (so a restart in the same process can replace it). */
@@ -191,7 +192,7 @@ function createApp(viciBridge) {
             return false;
         const account = (0, auth_guard_1.getAuthenticatedUser)(req);
         // Legacy ADMIN_PASSWORD sessions remain owner-equivalent for recovery.
-        return !account || account.role === 'owner' || account.role === 'admin';
+        return !account || (0, auth_levels_1.levelOf)(account.role) >= auth_levels_1.LEVELS.admin;
     };
     const rateLimited = (key, bucket = loginAttempts, limit = loginAttemptLimit) => {
         const now = Date.now();
@@ -438,25 +439,33 @@ function createApp(viciBridge) {
     const requireAccountAdmin = (req, res) => {
         const account = (0, auth_guard_1.getAuthenticatedUser)(req);
         // A legacy ADMIN_PASSWORD session has no account row and stays owner-equivalent.
-        if (account && account.role !== 'owner' && account.role !== 'admin') {
+        if (account && (0, auth_levels_1.levelOf)(account.role) < auth_levels_1.LEVELS.admin) {
             res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Administrator permission required.' });
             return false;
         }
         return true;
     };
     /**
-     * Owner accounts are managed only by another owner (or the legacy
-     * ADMIN_PASSWORD recovery session). Without this, an admin could disable the
-     * owner or grant itself ownership and escape the intended privilege boundary.
+     * Numeric-level hierarchical dominance (see auth-levels.ts): an actor may act on an
+     * account only at a strictly lower level than its own, and may hand out a role only
+     * at or below one level under its own — never its own level or higher, so no one can
+     * self-promote, grant a peer their own rank, or manage an equal or higher account.
+     * Acting on one's own account is otherwise always allowed; a legacy ADMIN_PASSWORD
+     * session has no account row and stays owner-equivalent.
      */
-    const mayManageTarget = (req, res, targetRole, grantingOwner = false) => {
+    const mayManageTarget = (req, res, targetUserId, targetRole, requestedRole) => {
         const actor = (0, auth_guard_1.getAuthenticatedUser)(req);
         if (!actor)
-            return true; // legacy ADMIN_PASSWORD session is owner-equivalent
-        if (actor.role === 'owner')
             return true;
-        if (targetRole === 'owner' || grantingOwner) {
-            res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner can manage owner accounts or grant ownership.' });
+        const ok = (0, auth_levels_1.canManageAccount)({
+            actorLevel: (0, auth_levels_1.levelOf)(actor.role),
+            isSelf: actor.id === targetUserId,
+            targetLevel: (0, auth_levels_1.levelOf)(targetRole),
+            currentRole: (0, auth_levels_1.isAuthRole)(targetRole) ? targetRole : undefined,
+            requestedRole: requestedRole !== undefined && (0, auth_levels_1.isAuthRole)(requestedRole) ? requestedRole : undefined,
+        });
+        if (!ok) {
+            res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only a higher-authority account can manage this account.' });
             return false;
         }
         return true;
@@ -478,7 +487,7 @@ function createApp(viciBridge) {
             return;
         }
         const target = (0, user_store_1.listUsers)().find((user) => user.id === String(req.params.id));
-        if (target && !mayManageTarget(req, res, target.role))
+        if (target && !mayManageTarget(req, res, target.id, target.role))
             return;
         const result = (0, user_store_1.setUserActive)(String(req.params.id), active);
         if (!result.ok) {
@@ -493,7 +502,7 @@ function createApp(viciBridge) {
             return;
         const role = String(req.body?.role ?? '');
         const target = (0, user_store_1.listUsers)().find((user) => user.id === String(req.params.id));
-        if (target && !mayManageTarget(req, res, target.role, role === 'owner'))
+        if (target && !mayManageTarget(req, res, target.id, target.role, role))
             return;
         const result = (0, user_store_1.setUserRole)(String(req.params.id), role);
         if (!result.ok) {
@@ -507,7 +516,7 @@ function createApp(viciBridge) {
         if (!requireAccountAdmin(req, res))
             return;
         const target = (0, user_store_1.listUsers)().find((user) => user.id === String(req.params.id));
-        if (target && !mayManageTarget(req, res, target.role))
+        if (target && !mayManageTarget(req, res, target.id, target.role))
             return;
         const revoked = (0, user_store_1.destroyUserSessions)(String(req.params.id));
         res.json({ ok: true, revokedSessions: revoked });
@@ -743,6 +752,14 @@ function createApp(viciBridge) {
             res.status(503).json({ ok: false, status: 'not_ready', service: 'voice-agent-console', reason: 'application_state_unavailable' });
         }
     });
+    // Read-only viewers must not see the SIP registrar address (audit SIP-07):
+    // it appears in the bridge status, in state.vici and inside the generated
+    // VICIdial config sheet. Operators and admins keep the full picture.
+    const isViewerRequest = (req) => {
+        const account = (0, auth_guard_1.getAuthenticatedUser)(req);
+        return Boolean(account && (0, auth_levels_1.levelOf)(account.role) <= auth_levels_1.LEVELS.viewer);
+    };
+    const bridgeStatusFor = (req) => (viciBridge ? viciBridge.getStatus(isViewerRequest(req)) : null);
     app.get('/api/health', (req, res) => {
         const authed = (0, auth_guard_1.isRequestAuthorized)(req);
         res.json({
@@ -754,13 +771,25 @@ function createApp(viciBridge) {
             authenticated: authed,
             websocket: '/ws/simulator',
             viciMonitorWs: '/ws/vici-monitor',
-            ...(authed ? { viciBridge: viciBridge ? viciBridge.getStatus() : null } : {}),
+            ...(authed ? { viciBridge: bridgeStatusFor(req) } : {}),
             ...(authed ? { secrets: (0, env_store_1.getSecretsStatus)() } : {}),
         });
     });
-    app.get('/api/state', asyncRoute(async (_req, res) => {
+    app.get('/api/state', asyncRoute(async (req, res) => {
         const liveTunnel = await (0, demo_tunnel_1.discoverActiveTunnelUrl)();
-        res.json({ ok: true, ...buildPayload((0, db_1.getConsoleState)(), liveTunnel) });
+        const payload = buildPayload((0, db_1.getConsoleState)(), liveTunnel);
+        if (isViewerRequest(req)) {
+            const host = String(payload.state?.vici?.sipRegistrarHost || '');
+            if (host) {
+                payload.state.vici.sipRegistrarHost = '••••';
+                if (typeof payload.viciConfig === 'string' && payload.viciConfig.includes(host)) {
+                    payload.viciConfig = payload.viciConfig.split(host).join('••••');
+                }
+            }
+            if (payload.viciBridge)
+                payload.viciBridge = bridgeStatusFor(req);
+        }
+        res.json({ ok: true, ...payload });
     }));
     app.get('/api/telemetry/overview', asyncRoute(async (_req, res) => {
         const state = (0, db_1.getConsoleState)();
@@ -835,7 +864,7 @@ function createApp(viciBridge) {
             // (VICIdial/AMI/SIP hosts, provider endpoints, webhook URLs). A legacy
             // ADMIN_PASSWORD session has no account and is owner-equivalent.
             const account = (0, auth_guard_1.getAuthenticatedUser)(req);
-            if (account && account.role !== 'owner' && account.role !== 'admin') {
+            if (account && (0, auth_levels_1.levelOf)(account.role) < auth_levels_1.LEVELS.admin) {
                 const blocked = (0, state_guard_1.credentialRoutingChanges)((0, db_1.getConsoleState)(), (0, defaults_1.normalizeState)(bodyState));
                 if (blocked.length) {
                     res.status(403).json({
@@ -1076,14 +1105,24 @@ function createApp(viciBridge) {
         }
         res.json({ ok: true, ...(0, campaign_dialing_1.getCampaignDialing)(), dialer });
     });
-    app.get('/api/vici/status', (_req, res) => {
+    app.get('/api/vici/status', (req, res) => {
         res.json({
             ok: true,
-            bridge: viciBridge ? viciBridge.getStatus() : null,
+            bridge: bridgeStatusFor(req),
             campaignDialing: (0, campaign_dialing_1.getCampaignDialing)(),
             logs: (0, db_1.listBridgeCallLogs)(20),
         });
     });
+    // Apply saved SIP registration settings without restarting the console
+    // (audit finding SIP-09). Admin-only; the REGISTER client is cycled in place.
+    app.post('/api/vici/sip/reload', asyncRoute(async (_req, res) => {
+        if (!viciBridge) {
+            res.status(409).json({ ok: false, error: 'The bridge is not running, so there is no SIP registration to reload.' });
+            return;
+        }
+        const result = await viciBridge.reloadSipRegistration();
+        res.json({ ok: result.ok, sipRegistration: result.sipRegistration, error: result.error });
+    }));
     // Carrier & dialplan: what to paste into VICIdial, and whether the dialer's live carrier agrees with this console.
     app.get('/api/vici/carrier', (_req, res) => {
         res.json({ ok: true, sheet: (0, carrier_sync_1.buildCarrierSheet)((0, db_1.getConsoleState)()) });
@@ -1502,12 +1541,12 @@ function createApp(viciBridge) {
         }
     }));
     // One-button health scan: every check says what it found and what to do about it.
-    app.get('/api/diagnostics', asyncRoute(async (_req, res) => {
+    app.get('/api/diagnostics', asyncRoute(async (req, res) => {
         const st = (0, db_1.getConsoleState)();
         const report = await (0, diagnostics_1.runDiagnostics)({
             state: st,
             secrets: (0, env_store_1.getSecretsStatus)(),
-            bridge: viciBridge ? viciBridge.getStatus() : null,
+            bridge: bridgeStatusFor(req),
             botSleep: (0, bot_sleep_1.getBotSleep)(),
             alerts: (0, alerts_1.listAlerts)().alerts,
             ownLlmUrl: Boolean(String(process.env.OWN_LLM_BASE_URL || '').trim()),
@@ -1649,11 +1688,11 @@ function createApp(viciBridge) {
         res.setHeader('Content-Type', 'audio/wav');
         res.sendFile(wavPath);
     });
-    app.get('/api/vici/analytics', (_req, res) => {
+    app.get('/api/vici/analytics', (req, res) => {
         res.json({
             ok: true,
             analytics: (0, db_1.getBridgeAnalyticsSummary)(),
-            bridge: viciBridge ? viciBridge.getStatus() : null,
+            bridge: bridgeStatusFor(req),
         });
     });
     app.get('/api/vici/logs.csv', (_req, res) => {
@@ -1835,7 +1874,7 @@ function createApp(viciBridge) {
         if (!(0, auth_guard_1.isAuthEnabled)() && (0, auth_guard_1.isRequestAuthorized)(req))
             return true;
         const account = (0, auth_guard_1.getAuthenticatedUser)(req);
-        return !account || account.role === 'owner' || account.role === 'admin';
+        return !account || (0, auth_levels_1.levelOf)(account.role) >= auth_levels_1.LEVELS.admin;
     };
     const cloneFail = (res, err) => {
         const status = err instanceof voice_clone_1.CloneError ? err.statusCode : 500;
@@ -2250,7 +2289,7 @@ function createServerWithSimulator(bridgeOpts) {
             else if (pathname === '/ws/vici-listen' && listenWss && viciBridge) {
                 // Listen-only live audio: owners and admins (a legacy admin-password session has no account and counts as admin).
                 const account = (0, auth_guard_1.getAuthenticatedUser)(req);
-                if (account && account.role !== 'owner' && account.role !== 'admin') {
+                if (account && (0, auth_levels_1.levelOf)(account.role) < auth_levels_1.LEVELS.admin) {
                     socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nForbidden');
                     socket.destroy();
                     return;
@@ -2271,6 +2310,10 @@ function createServerWithSimulator(bridgeOpts) {
             }
             else if (pathname === '/ws/vici-monitor' && monitorWss) {
                 monitorWss.handleUpgrade(req, socket, head, (ws) => {
+                    // Viewers receive bridge snapshots with the SIP registrar redacted.
+                    const account = (0, auth_guard_1.getAuthenticatedUser)(req);
+                    if (account && (0, auth_levels_1.levelOf)(account.role) <= auth_levels_1.LEVELS.viewer)
+                        ws.__redactSipRegistrar = true;
                     monitorWss.emit('connection', ws, req);
                 });
             }
