@@ -4,6 +4,7 @@ import net from 'net';
 import type { NextFunction, Request, Response } from 'express';
 import { getSecret } from './env-store';
 import { countUsers, getUserBySessionToken, isAdminSessionRevoked, PublicUser, revokeAdminSession } from './user-store';
+import { LEVELS, levelOf } from './auth-levels';
 
 const SESSION_COOKIE_NAME = 'vac_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -347,7 +348,7 @@ export function apiAuthMiddleware(req: Request, res: Response, next: NextFunctio
     // If an explicit read-only viewer session is presented, enforce RBAC
     // rather than letting a viewer mutate bridge state via the PBX loopback exemption.
     const viewerUser = getAuthenticatedUser(req);
-    if (viewerUser && viewerUser.role === 'viewer' && req.method !== 'GET' && req.method !== 'HEAD') {
+    if (viewerUser && levelOf(viewerUser.role) <= LEVELS.viewer && req.method !== 'GET' && req.method !== 'HEAD') {
       res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'This account has read-only access.' });
       return;
     }
@@ -402,11 +403,11 @@ export function apiAuthMiddleware(req: Request, res: Response, next: NextFunctio
         req.method !== 'GET' &&
         req.method !== 'HEAD');
     const readOnly = req.method === 'GET' || req.method === 'HEAD';
-    if (adminOnly && role !== 'owner' && role !== 'admin') {
+    if (adminOnly && levelOf(role) < LEVELS.admin) {
       res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Administrator permission required.' });
       return;
     }
-    if (role === 'viewer' && !readOnly) {
+    if (levelOf(role) <= LEVELS.viewer && !readOnly) {
       res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'This account has read-only access.' });
       return;
     }

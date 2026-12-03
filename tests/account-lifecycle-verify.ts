@@ -200,6 +200,26 @@ async function main() {
     assert.equal((await call(`/api/users/${owner.user!.id}/role`, 'POST', ownerCookie, { role: 'owner' })).status, 200);
     console.log('✓ Admins manage non-owner accounts but cannot disable, demote or become an owner');
 
+    // ------------------------------- Super Admin: above Admin, below Owner (numeric levels)
+    const superAdmin = await createUser({ email: 'superadmin@example.test', fullName: 'Super Admin Person', password: 'SuperAdmin-Passphrase-2026!' });
+    assert.ok(superAdmin.ok);
+    setUserRole(superAdmin.user!.id, 'super_admin');
+    assert.equal(getUserBySessionToken(createUserSession(superAdmin.user!.id))?.level, 8, 'the level is derived from the role, not stored separately');
+    const superAdminCookie = `vac_session=${createUserSession(superAdmin.user!.id)}`;
+    assert.equal((await call(`/api/users/${owner.user!.id}/status`, 'POST', superAdminCookie, { active: false })).status, 403,
+      'a super admin cannot disable an owner');
+    assert.equal((await call(`/api/users/${admin.user!.id}/status`, 'POST', superAdminCookie, { active: false })).status, 200,
+      'a super admin outranks an admin (level 8 > level 7)');
+    assert.equal((await call(`/api/users/${admin.user!.id}/status`, 'POST', superAdminCookie, { active: true })).status, 200);
+    assert.equal((await call(`/api/users/${superAdmin.user!.id}/role`, 'POST', superAdminCookie, { role: 'owner' })).status, 403,
+      'a super admin cannot grant itself ownership');
+    assert.equal((await call(`/api/users/${operator.user!.id}/role`, 'POST', superAdminCookie, { role: 'super_admin' })).status, 403,
+      'a super admin cannot create a peer super admin — the max assignable level is one under its own');
+    assert.equal((await call(`/api/users/${operator.user!.id}/role`, 'POST', superAdminCookie, { role: 'admin' })).status, 200,
+      'a super admin can still promote up to admin, one level under its own');
+    assert.equal((await call(`/api/users/${operator.user!.id}/role`, 'POST', ownerCookie, { role: 'operator' })).status, 200, 'restore for later checks');
+    console.log('✓ Super Admin (level 8) outranks Admin but not Owner, and cannot assign its own level or higher');
+
     // ------------------------------- logout-all alias shares one implementation
     // PR #25 added /api/auth/logout-all alongside the newer /api/auth/revoke-sessions.
     // Both must work, and logout-all must not survive as a second implementation

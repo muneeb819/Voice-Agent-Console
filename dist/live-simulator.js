@@ -41,6 +41,7 @@ const usage_ledger_1 = require("./usage-ledger");
 const barge_in_1 = require("./barge-in");
 const call_limit_1 = require("./call-limit");
 const auth_guard_1 = require("./auth-guard");
+const auth_levels_1 = require("./auth-levels");
 const crypto_1 = __importDefault(require("crypto"));
 const ws_1 = __importStar(require("ws"));
 const db_1 = require("./db");
@@ -91,7 +92,8 @@ function attachLiveSimulator(server, noServer = false) {
             clientWs.close(1008, 'Authentication required');
             return;
         }
-        if ((0, auth_guard_1.getAuthenticatedUser)(req)?.role === 'viewer') {
+        const simUser = (0, auth_guard_1.getAuthenticatedUser)(req);
+        if (simUser && (0, auth_levels_1.levelOf)(simUser.role) <= auth_levels_1.LEVELS.viewer) {
             clientWs.close(1008, 'Read-only account');
             return;
         }
