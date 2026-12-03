@@ -183,7 +183,7 @@ The full console needs a long-running Node 22.5+ service with WebSocket support.
 ```bash
 docker build -t voice-agent-console .
 docker run -d --name voice-agent-console \
-  -p 533:8080 \
+  -p 127.0.0.1:533:8080 \
   -e ADMIN_PASSWORD='replace-with-a-long-passphrase' \
   -v voice-agent-data:/data \
   voice-agent-console
@@ -230,7 +230,21 @@ docker compose up -d --build
 ```
 
 The container listens on `8080` with loopback-only host binding by default and
-persists state/secrets in the `voice-agent-data` volume.
+persists state/secrets in the `voice-agent-data` volume. In a container,
+`127.0.0.1` refers to the container itself: configure `SPEECH_SERVICE_URL` to
+an address reachable from the console container, such as a speech service on a
+shared private Docker network. Do not publish the speech service publicly without
+authentication and network restrictions.
+
+### Deployment checklist
+
+- Back up the existing data volume and environment/secrets securely; verify a restore and retain the previous release for rollback.
+- Set a strong `ADMIN_PASSWORD` before network exposure, use trusted TLS, and restrict proxy trust, SIP, AudioSocket and speech-service access to the required hosts.
+- Run `npm run build`, `CI=true npm test`, the speech-service tests, and `python -m pytest tests/python-e2e -q` (see [test setup](tests/python-e2e/README.md)). Product CI runs these checks on pull requests and main. Review the [latest test report](docs/reports/PYTHON-E2E-2026-12-03.md) and remaining limitations.
+- Deploy to staging first. Verify `/health/live` and `/health/ready`, authenticated login, same-origin WebSockets, speech readiness and TTS; validate backup/restore and an authorized PBX/SIP test call before production traffic.
+- Review who receives viewer access: roles gate actions, not individual call records, and viewers can export call-log CSVs containing personal data and transcripts.
+
+A static Pages or Vercel deployment is only a browser demo, not the Node, speech or telephony backend. GitHub Pages must be enabled by a repository owner under **Settings → Pages → Source: GitHub Actions** before it can publish; a green workflow alone is not proof of a deployed site.
 
 ---
 
