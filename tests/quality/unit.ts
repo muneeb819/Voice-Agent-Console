@@ -292,13 +292,15 @@ export async function runUnit() {
   for (const v of ['', '   ', '""', "''"]) check(`empty secret ${JSON.stringify(v)} masks to nothing`, () => assert.equal(env.maskSecret(v), ''));
   process.env.DEEPGRAM_API_KEY = 'dg-test-' + R.str(20);
   process.env.ELEVENLABS_API_KEY = 'el-test-' + R.str(20);
+  process.env.GEMINI_API_KEY = 'gm-test-placeholder-value-1';
   for (const key of ['ADMIN_PASSWORD', 'BRIDGE_ALLOWED_IPS', 'VICI_API_PASS', 'NOT_A_KEY', 'PATH', 'HOME']) {
     for (const spacing of ['{{K}}', '{{ K }}', 'x-{{K}}-y']) {
       const tpl = spacing.replace('K', key);
       check(`provider template ${tpl} cannot read ${key}`, () => { const out = env.interpolateProviderPlaceholders({ h: tpl, arr: [tpl] }); const secret = process.env[key]; if (secret) assert.ok(!JSON.stringify(out).includes(secret)); });
     }
   }
-  for (const key of ['DEEPGRAM_API_KEY', 'ELEVENLABS_API_KEY']) check(`provider template resolves ${key}`, () => assert.equal(env.interpolateProviderPlaceholders(`{{${key}}}`), process.env[key]));
+  // Deepgram was removed from the provider set; its placeholder must fail closed.
+  for (const key of ['GEMINI_API_KEY', 'ELEVENLABS_API_KEY']) check(`provider template resolves ${key}`, () => assert.equal(env.interpolateProviderPlaceholders(`{{${key}}}`), process.env[key]));
 
   // ───────────────────────────── VICIdial ─────────────────────────────
   group('VICIdial', 'src/vici-client.ts', 'lead text sanitising');
@@ -361,9 +363,23 @@ export async function runUnit() {
     });
   }
   group('Bot settings', 'src/settings-builder.ts', 'voice speed');
-  for (let i = 0; i < 150; i++) {
-    const s = R.pick([R.next() * 3 - 0.5, Math.round(R.next() * 40) / 20, NaN, Infinity, -Infinity, 0.5, 1.5, 1]);
-    check(`voice speed ${s} normalises to a valid 0.05 step`, () => { const n = sb.normalizeFluxSpeed(s); assert.ok(sb.isValidFluxSpeed(n), String(n)); if (sb.isValidFluxSpeed(s)) assert.ok(Math.abs(n - s) < 1e-9); });
+  {
+    // The Deepgram flux-speed helpers are gone with the Deepgram provider; speed
+    // now travels as speak.style.speed, clamped to 0.25–4 with non-numbers → 1.
+    const speedState = defaults.createDefaultState();
+    const speedAgent = speedState.agents[0];
+    const speedCampaign = speedState.campaigns[0];
+    for (let i = 0; i < 150; i++) {
+      const s = R.pick([R.next() * 3 - 0.5, Math.round(R.next() * 40) / 20, NaN, Infinity, -Infinity, 0.5, 1.5, 1]);
+      check(`voice speed ${s} clamps into the 0.25–4 range in call settings`, () => {
+        speedAgent.tts.speed = s as any;
+        const out = sb.buildAgentSettings(speedState, speedAgent, speedCampaign);
+        const speed = out?.agent?.speak?.style?.speed;
+        const want = Math.min(4, Math.max(0.25, Number(s) || 1));
+        assert.equal(typeof speed, 'number', `speak.style.speed is ${String(speed)}`);
+        assert.equal(speed, want, `from input ${String(s)}`);
+      });
+    }
   }
   group('Bot settings', 'src/settings-builder.ts', 'call settings sent to Deepgram');
   const base = defaults.createDefaultState();
