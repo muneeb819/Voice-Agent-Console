@@ -103,6 +103,21 @@ Passwords for new or changed accounts must be at least 15 characters; existing s
 
 Troubleshooting: **[`docs/BACKEND-TROUBLESHOOTING.md`](./docs/BACKEND-TROUBLESHOOTING.md)** maps every real error code to its cause and fix. Security status: **[`docs/security/BACKEND-AUDIT-2026-11-09.md`](./docs/security/BACKEND-AUDIT-2026-11-09.md)**.
 
+### Deepgram universal API key (STT + LLM + TTS)
+
+A single `DEEPGRAM_API_KEY` authenticates all three Voice Agent stages:
+
+| Stage | Deepgram service | Endpoint |
+| --- | --- | --- |
+| STT — Listen | Nova-3 / Flux Listen | `wss://agent.deepgram.com/v1/agent/converse`, `https://api.deepgram.com/v1/listen` for batch jobs |
+| LLM — Think | Deepgram-managed model catalog (OpenAI, Anthropic, Gemini, Groq, NVIDIA) | `wss://agent.deepgram.com/v1/agent/converse` |
+| TTS — Speak | Flux v2 / Aura | `https://api.deepgram.com/v2/speak`, `https://api.deepgram.com/v1/speak` |
+
+- Save the key once under **🔑 API Keys** (or `DEEPGRAM_API_KEY=` in `.env`). **Plug-ins → Deepgram Universal API Key** shows which stage uses which provider and whether the key covers it. **⚡ Use Deepgram for all three services** selects Deepgram STT, a Deepgram-managed LLM and Deepgram TTS in one step.
+- The LLM stage is a **Deepgram-managed model that runs inside the Voice Agent**. Deepgram does not sell a standalone LLM endpoint, so `OPENAI_API_KEY`/`GROQ_API_KEY` are **not** sent for Deepgram-managed models and are not required. Use them only if you deliberately call a provider API outside the Voice Agent.
+- The single key does **not** cover self-hosted speech (`SPEECH_SERVICE_URL`, optional `SPEECH_SERVICE_API_KEY`) or BYO ElevenLabs/Cartesia TTS (`ELEVENLABS_API_KEY`, `CARTESIA_API_KEY`). Those remain separate providers and are labeled as such in the panel.
+- `GET /api/deepgram/services` returns the same per-stage status for automation. The key value is never returned, only a masked form.
+
 ### Imported greetings and call rotation
 
 - The supplied `datasets/Greetings-Dataset.csv` contains **1,100** greetings, each retaining its ID, persona, context, full text and tone. Server startup imports the bundled catalog idempotently into SQLite. Browse or search it under **Agents**. Labels do not select a bot or provider voice.
@@ -142,7 +157,7 @@ The **Dashboard** is the first navigation item and the default page; existing `?
 
 ### Console layout, saving and Fleet Matrix
 
-- The header keeps only the centered, full landscape MMA banner for the active theme (the square icon remains the favicon). The banner is **live**: the waveform baked into the artwork is masked out and replaced with CSS-animated bars in the same windows, so the waves move continuously and brighten while an agent is speaking. Motion is compositor-only (`transform`), honors `prefers-reduced-motion` by restoring the original static artwork, and is decorative — it is not a meter of microphone or provider audio. Theme Studio is the small icon at the bottom-left of the side panel; API Keys and account/session links are at the bottom-right.
+- The header keeps only the centered, full landscape MMA banner for the active theme (the square icon remains the favicon). The banner is **live**: the waveform baked into the left flank of the artwork is masked out and replaced with thin CSS-animated bars in the same window, so one wave group moves continuously and brightens while an agent is speaking. The right flank keeps the artwork's original static waveform, so no second animated group is drawn. Motion is compositor-only (`transform`), honors `prefers-reduced-motion` by restoring the original static artwork, and is decorative — it is not a meter of microphone or provider audio. Theme Studio is the small icon at the bottom-left of the side panel; API Keys and account/session links are at the bottom-right.
 - Side-rail sections, Dashboard KPI/compact pills, setup shortcuts and Fleet Matrix campaign/bot links are real anchors with project-relative `?tab=` URLs. Right-click → **Open link in new tab**, Ctrl/Cmd/Shift-click and middle-click use the browser's native behavior; a plain left click still navigates in-app without a full reload. New tabs load the last saved/shared configuration and the selected bot/campaign or Fleet detail from the URL, not another tab's uncommitted draft.
 - Configuration edits are explicit-save. Moving between sections does not force a save or discard the draft; the bottom-right **Save & Verify** dock appears only while changes need saving or a failed save needs retry. **Discard** restores the last saved state. The original tab can recover its own unsaved draft after a reload, but static-demo saved settings still live only in that browser profile.
 - **Fleet Matrix** starts with campaign names only. Selecting a campaign opens its live activity badge, configuration readiness, assigned bots, and retained-call analytics. **Active** means the connected bridge currently reports a live call for that campaign; **Inactive** means it reports none. Static demos show **Status unavailable** rather than inventing production activity. Analytics cover retained records only (up to 200 bridge calls and 100 browser tests across the console), not lifetime totals.
@@ -155,6 +170,37 @@ npm test
 # Only with permission and a dedicated test key:
 # VAC_TEST_LIVE=1 DEEPGRAM_API_KEY=... npm test
 ```
+
+## Optional SQL Server mirror
+
+SQLite at `data/console.sqlite` remains the primary store and the only thing the
+console needs to run. When `SQLSERVER_ENABLED=1` is set, `src/sqlserver.ts` also
+writes each saved state to `[vac].[ConsoleStore]` under the key `active_state`,
+using a `MERGE` so the row is inserted or updated. The write is fire-and-forget:
+if the database is unreachable the save still succeeds, the failure is logged,
+and `/api/health` reports the link status under `sqlserver` for signed-in
+operators. Connections pin TLS 1.2 and trust the server certificate by default
+(`SQLSERVER_TRUST_CERT=true`) because internal SQL Server instances usually use a
+self-signed certificate; set it to `false` when the server has a CA-issued
+certificate. Use a least-privilege login mapped to `db_datareader` +
+`db_datawriter` on the target database — the mirror never changes schema.
+
+## Medicare knowledge base
+
+`data/medicare-kb.json` holds question-level call guidance and is served by two
+authenticated endpoints:
+
+- `GET /api/knowledge/medicare` — policy, counts and all entries.
+- `GET /api/knowledge/medicare/search?q=do%20not%20call` — bounded search.
+
+The source document was a sales script that instructed the assistant to deny
+being an AI, to imply benefits were already available, and to claim actions were
+completed. Categories 1 (bot accusations), 6 (objection-handling persuasion) and
+8 (licensed-agent transfers) were dropped wholesale, and remaining answers that
+asserted anything unverifiable were removed leaving only the caller question.
+`data/medicare-kb-report.json` lists every dropped entry with its reason. Review
+status is `compliance-filtered, pending human sign-off`: a qualified human should
+approve the wording before these answers drive live traffic.
 
 ## Docker / Render Deployment
 

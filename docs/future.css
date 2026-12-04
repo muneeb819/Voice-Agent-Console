@@ -1,0 +1,1430 @@
+/* ============================================================================
+   MMA DIGITAL LABS — "CONTROL ROOM" HUD LAYER
+   Loaded after styles.css / login.css / brand-logos.css.
+
+   Design language
+   ---------------
+   The console is drawn like an instrument panel rather than a neon storefront:
+
+     · deep navy ground with a single soft floor light, no coloured bloom
+     · every panel is a 1 px hairline with corner node dots and an inset
+       second rule — outline, not fill, so the data is the brightest thing
+     · one central ring carries the readiness score; the live board and the
+       inventory columns sit either side of it, joined by leader lines
+     · labels are uppercase mono at 9–10 px with wide tracking; values are the
+       only heavy type on the screen
+     · motion is limited to the ring sweep, the live pulse and the sparkline
+       redraw, and is removed entirely under prefers-reduced-motion
+
+   Contract with the theme engine
+   ------------------------------
+   Colours derive from the active theme tokens (--ac, --ac-2, --ac-3, --ok,
+   --wn, --er, --tx, --mu, --sf, --bd). --hud-line / --hud-line-2 / --hud-ice
+   are mixed from those tokens, so all ten identity systems keep working,
+   including the two light ones.
+   ============================================================================ */
+
+:root {
+  --fx-font-display: "Space Grotesk", "Plus Jakarta Sans", system-ui, sans-serif;
+  --fx-font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  /* Ice-blue hairline derived from the theme accent. Kept low-contrast so the
+     measured value in each row stays the focal point. */
+  --hud-line: color-mix(in srgb, var(--ac) 30%, color-mix(in srgb, var(--tx) 26%, transparent));
+  --hud-line-2: color-mix(in srgb, var(--ac) 16%, color-mix(in srgb, var(--tx) 12%, transparent));
+  --hud-node: color-mix(in srgb, var(--ac) 62%, var(--tx));
+  --hud-ice: color-mix(in srgb, var(--ac) 22%, var(--tx) 78%);
+  --hud-dim: color-mix(in srgb, var(--hud-ice) 52%, transparent);
+  --hud-fill: color-mix(in srgb, var(--ac) 5%, transparent);
+  --hud-fill-2: color-mix(in srgb, var(--ac) 9%, transparent);
+  --hud-radius: 4px;
+  --hud-score: 0;
+}
+
+/* ----------------------------------------------------------- ambient stage */
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Navy ground: a cool top wash, a faint horizon, and one floor light. No
+   saturated blobs — the reference reads as a room, not a glow. */
+body::before {
+  background:
+    radial-gradient(120vw 60vh at 50% -18%, color-mix(in srgb, var(--ac) 12%, transparent), transparent 68%),
+    radial-gradient(60vw 30vh at 50% 108%, color-mix(in srgb, var(--ac) 14%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 92%, #000) 0%, var(--bg) 46%, color-mix(in srgb, var(--bg) 88%, #000) 100%);
+  opacity: 1;
+}
+
+/* 96 px measurement grid, faded out toward the edges. */
+body::after {
+  background-image:
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--ac) 7%, transparent) 0 1px, transparent 1px 96px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--ac) 5%, transparent) 0 1px, transparent 1px 96px);
+  mask-image: radial-gradient(120vw 90vh at 50% 20%, #000 0 38%, transparent 80%);
+  opacity: 0.55;
+}
+
+.console-header,
+.app-shell,
+.save-dock,
+.modal-backdrop,
+.auth-shell {
+  position: relative;
+  z-index: 1;
+}
+
+/* ------------------------------------------------------------- deck shell */
+
+.cmd-deck-shell {
+  position: relative;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  padding: 18px 20px 20px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  box-shadow: none;
+  animation: fxPanelIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Inset second rule, six pixels inside the outer frame — the double frame that
+   makes the panel read as machined stock. */
+.cmd-deck-shell::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+/* Corner node dots on the outer frame. */
+.cmd-deck-shell::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px),
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px),
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px),
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px);
+  background-position: 0 0, 100% 0, 0 100%, 100% 100%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+
+@keyframes fxPanelIn {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* -------------------------------------------------------------- HUD grid
+   Above 1180 px the deck becomes the three-column instrument layout:
+   live board on the left, readiness ring in the middle, inventory on the
+   right. `.cmd-hero-grid` only supplies those two children, so it is
+   flattened with display: contents and its children take named areas. */
+
+@media (min-width: 1180px) {
+  .cmd-deck-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1.06fr) minmax(280px, 0.9fr) minmax(0, 1.04fr);
+    grid-template-areas:
+      "top     top     top"
+      "left    center  right"
+      "wide    wide    wide"
+      "wide2   wide2   wide2";
+    gap: 18px 22px;
+    align-items: start;
+  }
+
+  .cmd-topbar { grid-area: top; }
+  .cmd-hero-grid { display: contents; }
+  .cmd-quality-card { grid-area: center; order: 0; }
+  .cmd-kpi-grid {
+    grid-area: right;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Eight inventory rows share the centre column's height, so the right edge of
+     the instrument layout closes level with the ring instead of leaving a void. */
+  .cmd-kpi-card { flex: 1 1 0; align-content: center; }
+  .fx-board { grid-area: left; margin-top: 0; }
+  .readiness-issues { grid-area: wide; margin-top: 0; }
+  .cmd-fleet-layer { grid-area: wide2; margin-top: 0; }
+
+  /* Compact strip: a full-width ribbon cannot live inside the centre column,
+     so the instrument grid is dropped and the deck returns to normal flow. */
+  .cmd-deck-shell:has(.cmd-compact-ribbon) { display: block; }
+  .cmd-deck-shell:has(.cmd-compact-ribbon) .fx-board { margin-top: 16px; }
+}
+
+/* ---------------------------------------------------------------- topbar */
+
+.cmd-topbar {
+  gap: 10px 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hud-line-2);
+}
+
+.cmd-radar-dot {
+  width: 7px;
+  height: 7px;
+  box-shadow: none;
+  position: relative;
+}
+
+.cmd-radar-dot::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0;
+  animation: fxRadar 3s ease-out infinite;
+}
+
+@keyframes fxRadar {
+  0%   { transform: scale(0.35); opacity: 0.7; }
+  75%  { transform: scale(1.6); opacity: 0; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+.cmd-eyebrow {
+  font-family: var(--fx-font-display);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hud-ice);
+}
+
+/* The word after the ampersand is the emphasis; the rest stays ice. */
+.cmd-eyebrow span {
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: var(--ac);
+  font-weight: 600;
+}
+
+.cmd-cert-badge,
+.cmd-sys-meta {
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--hud-dim);
+}
+
+.cmd-cert-badge {
+  padding: 3px 9px;
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--ok) 32%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--ok) 78%, var(--tx));
+  box-shadow: none;
+}
+
+.cmd-mini-btn {
+  border-radius: 2px !important;
+  border: 1px solid var(--hud-line);
+  background: transparent !important;
+  color: var(--hud-ice);
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+  transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+
+.cmd-mini-btn:hover {
+  border-color: var(--ac);
+  color: var(--ac);
+  background: var(--hud-fill) !important;
+  transform: none;
+}
+
+/* --------------------------------------------------------- central ring */
+
+.cmd-quality-card {
+  position: relative;
+  overflow: visible;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  padding: 18px 16px 14px;
+  background: transparent;
+  box-shadow: none;
+  min-height: 100%;
+}
+
+/* Inner rule + four corner nodes, matching the outer deck frame. */
+.cmd-quality-card::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: 2px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 0 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 100% 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 0 100% / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 100% 100% / 5px 5px no-repeat;
+}
+
+/* Leader lines: the ring is wired to both side columns. A hairline with a
+   node dot at the far end, exactly like the reference's elbow connectors. */
+.cmd-quality-card::after {
+  content: "";
+  position: absolute;
+  top: 78px;
+  left: -22px;
+  right: -22px;
+  height: 1px;
+  background:
+    linear-gradient(90deg, var(--hud-node) 0 3px, transparent 3px) left center / 3px 1px no-repeat,
+    linear-gradient(270deg, var(--hud-node) 0 3px, transparent 3px) right center / 3px 1px no-repeat,
+    linear-gradient(90deg, var(--hud-line-2), var(--hud-line-2)) center / 100% 1px no-repeat;
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+/* Stack the gauge above its readiness rows inside the centre column. */
+.cmd-quality-top {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  gap: 14px;
+  padding-top: 6px;
+}
+
+.cmd-gauge-box {
+  position: relative;
+  width: 168px;
+  height: 168px;
+  place-items: center;
+}
+
+.cmd-gauge-svg {
+  width: 168px;
+  height: 168px;
+  overflow: visible;
+  filter: none;
+}
+
+.cmd-gauge-track {
+  stroke: var(--hud-line-2);
+  stroke-width: 3;
+}
+
+.cmd-gauge-arc {
+  stroke-width: 3.4;
+  stroke-linecap: butt;
+  /* Reveals the arc from 0 to the real score, then leaves it there. */
+  animation: fxGaugeIn 1.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ac) 45%, transparent));
+}
+
+@keyframes fxGaugeIn {
+  from { stroke-dashoffset: 295.31; opacity: 0.3; }
+}
+
+/* Segmented outer rings: thick 4° ticks with 1.6° gaps, filled up to the real
+   readiness score. --hud-score is written by future-board.js from the live
+   telemetry payload, so the ornament can never disagree with the number
+   printed in the middle (and stays empty when no score is reported). */
+.cmd-gauge-box::before,
+.cmd-gauge-box::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.cmd-gauge-box::before {
+  inset: -14px;
+  background: conic-gradient(
+    from -90deg,
+    color-mix(in srgb, var(--ac) 82%, var(--tx)) 0 calc(var(--hud-score) * 1%),
+    color-mix(in srgb, var(--tx) 7%, transparent) 0
+  );
+  -webkit-mask: repeating-conic-gradient(#000 0 4.2deg, transparent 4.2deg 5.8deg);
+  mask: repeating-conic-gradient(#000 0 4.2deg, transparent 4.2deg 5.8deg);
+  opacity: 0.9;
+}
+
+/* Outer orbit: a single hairline circle with two satellites. */
+.cmd-gauge-box::after {
+  inset: -30px;
+  border: 1px solid var(--hud-line-2);
+  background:
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px) 50% 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px) 100% 62% / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 2px, transparent 2.4px) 12% 88% / 5px 5px no-repeat;
+  animation: fxOrbitSpin 46s linear infinite;
+}
+
+@keyframes fxOrbitSpin {
+  to { transform: rotate(360deg); }
+}
+
+.cmd-gauge-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.cmd-gauge-score {
+  font-family: var(--fx-font-display);
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: var(--tx);
+}
+
+.cmd-gauge-score small {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--hud-dim);
+  margin-left: 4px;
+}
+
+.cmd-gauge-grade {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+}
+
+/* Readiness rows under the ring. */
+.cmd-pillar-row {
+  margin: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hud-line-2);
+}
+
+.cmd-pillar-row:last-child { border-bottom: 0; }
+
+.cmd-pillar-hdr { align-items: flex-start; }
+
+.cmd-pillar-lbl,
+.cmd-pillar-val {
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+}
+
+.cmd-pillar-lbl {
+  color: var(--hud-dim);
+  text-transform: uppercase;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  padding-right: 4px;
+  font-weight: 400;
+}
+
+.cmd-pillar-val {
+  color: var(--hud-ice);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmd-pillar-bar {
+  height: 2px;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--tx) 8%, transparent);
+  overflow: hidden;
+}
+
+.cmd-pillar-fill {
+  height: 100%;
+  border-radius: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ac) 55%, transparent), var(--ac));
+  transform-origin: left center;
+  animation: fxBarIn 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes fxBarIn {
+  from { transform: scaleX(0); }
+}
+
+.cmd-quality-foot {
+  display: block;
+  border-top: 1px solid var(--hud-line-2);
+  padding-top: 10px;
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--hud-dim);
+}
+
+/* ------------------------------------------------------------ inventory */
+
+.cmd-kpi-grid {
+  gap: 0;
+  border-top: 1px solid var(--hud-line-2);
+  align-content: start;
+}
+
+@media (min-width: 721px) {
+  .cmd-kpi-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.cmd-kpi-card {
+  position: relative;
+  overflow: visible;
+  border: 0;
+  border-bottom: 1px solid var(--hud-line-2);
+  border-radius: 0;
+  padding: 9px 4px 9px 0;
+  background: transparent;
+  box-shadow: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "title value"
+    "sub   sub"
+    "foot  foot";
+  align-items: baseline;
+  gap: 2px 12px;
+  transition: background 0.18s ease;
+}
+
+.cmd-kpi-card::before,
+.cmd-kpi-card::after { content: none; }
+
+.cmd-kpi-card:hover {
+  transform: none;
+  border-color: var(--hud-line-2);
+  background: var(--hud-fill);
+}
+
+.cmd-kpi-card.is-active-tab {
+  border-color: var(--hud-line-2);
+  background: var(--hud-fill-2);
+  box-shadow: inset 2px 0 0 var(--ac);
+}
+
+/* app.js wraps the title and icon in .cmd-kpi-top. Flattening it lets the label
+   and the measured value sit on the same baseline row, like a table row. */
+.cmd-kpi-top { display: contents; }
+
+.cmd-kpi-title {
+  grid-area: title;
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.cmd-kpi-ico { display: none; }
+
+.cmd-kpi-main {
+  grid-area: value;
+  margin: 0;
+  font-family: var(--fx-font-display);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--tx);
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.cmd-kpi-sub {
+  grid-area: sub;
+  margin: 0;
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  line-height: 1.45;
+  letter-spacing: 0.03em;
+  color: var(--hud-dim);
+}
+
+.cmd-kpi-foot {
+  grid-area: foot;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  color: var(--hud-dim);
+}
+
+/* ---------------------------------------------------------- LIVE BOARD
+   Left column of the instrument layout. */
+.fx-board {
+  position: relative;
+  margin-top: 0;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: transparent;
+  overflow: visible;
+  animation: fxPanelIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fx-board::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: 2px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 0 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 100% 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 0 100% / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 100% 100% / 5px 5px no-repeat;
+}
+
+.fx-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--hud-line-2);
+}
+
+.fx-board-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--hud-ice);
+}
+
+.fx-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok);
+  position: relative;
+  flex: none;
+}
+
+.fx-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid var(--ok);
+  animation: fxRadar 2.6s ease-out infinite;
+}
+
+.fx-board.is-stale .fx-live-dot { background: var(--wn); }
+.fx-board.is-stale .fx-live-dot::after { border-color: var(--wn); animation: none; }
+.fx-board.is-offline .fx-live-dot { background: var(--er); }
+.fx-board.is-offline .fx-live-dot::after { border-color: var(--er); animation: none; }
+
+.fx-board-meta {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  color: var(--hud-dim);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.fx-board-btn {
+  border: 1px solid var(--hud-line);
+  background: transparent;
+  color: var(--hud-ice);
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+
+.fx-board-btn:hover {
+  border-color: var(--ac);
+  color: var(--ac);
+  background: var(--hud-fill);
+}
+
+/* Tiles: a 2-column readout, each value the brightest type in the panel. */
+.fx-board-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  background: transparent;
+}
+
+.fx-tile {
+  padding: 12px 14px 10px;
+  background: transparent;
+  border-right: 1px solid var(--hud-line-2);
+  border-bottom: 1px solid var(--hud-line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fx-tile:nth-child(2n) { border-right: 0; }
+.fx-tile:nth-last-child(-n+2) { border-bottom: 0; }
+
+.fx-tile-label {
+  font-family: var(--fx-font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fx-tile-value {
+  font-family: var(--fx-font-display);
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--tx);
+  transition: color 0.35s ease;
+}
+
+.fx-tile-value small {
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--hud-dim);
+  margin-left: 3px;
+}
+
+.fx-tile-sub {
+  font-family: var(--fx-font-mono);
+  font-size: 8.5px;
+  color: var(--hud-dim);
+  letter-spacing: 0.06em;
+}
+
+.fx-tile-value.is-tick { animation: fxTick 0.6s ease; }
+
+@keyframes fxTick {
+  0%   { color: var(--ac); }
+  100% { color: var(--tx); }
+}
+
+/* Sparkline: dotted stroke + faint area, axis rules behind. */
+.fx-charts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  background: transparent;
+  border-top: 0;
+}
+
+.fx-chart {
+  padding: 11px 14px 6px;
+  background: transparent;
+  border-bottom: 1px solid var(--hud-line-2);
+  min-width: 0;
+}
+
+.fx-chart:last-child { border-bottom: 0; }
+
+.fx-chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.fx-chart-title {
+  font-family: var(--fx-font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+}
+
+.fx-chart-now {
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  color: var(--hud-ice);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.fx-spark {
+  display: block;
+  width: 100%;
+  height: 62px;
+  overflow: visible;
+}
+
+.fx-spark-grid {
+  stroke: var(--hud-line-2);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  fill: none;
+}
+
+.fx-spark-area { stroke: none; opacity: 0.16; }
+
+.fx-spark-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ac) 78%, var(--tx));
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-dasharray: 2 2.4;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--ac) 45%, transparent));
+}
+
+.fx-spark-dot {
+  fill: var(--ac);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ac) 70%, transparent));
+}
+
+/* Rails: label + measured value, thin bar underneath. */
+.fx-rails {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 9px;
+  padding: 12px 14px;
+  border-top: 0;
+  border-bottom: 1px solid var(--hud-line-2);
+}
+
+.fx-rail-lbl {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--fx-font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  margin-bottom: 4px;
+}
+
+.fx-rail-lbl span:last-child { color: var(--hud-ice); letter-spacing: 0.04em; }
+
+.fx-rail-track {
+  height: 2px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--tx) 8%, transparent);
+  overflow: hidden;
+}
+
+.fx-rail-fill {
+  display: block;
+  height: 100%;
+  border-radius: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ac) 52%, transparent), var(--ac));
+  transform-origin: left center;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fx-ticker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-top: 0;
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--hud-dim);
+  overflow: hidden;
+}
+
+.fx-ticker-tag {
+  flex: none;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ac);
+  opacity: 0.85;
+}
+
+.fx-ticker-line {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fx-ticker-line b { color: var(--hud-ice); font-weight: 500; }
+
+/* --------------------------------------------------------- readiness list */
+
+.readiness-issues {
+  position: relative;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-radius);
+  background: transparent;
+}
+
+.readiness-issues h2 {
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--hud-ice);
+  margin: 0 0 8px;
+}
+
+.readiness-issues .ck {
+  border-bottom: 1px solid var(--hud-line-2);
+  padding: 6px 0;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--hud-dim);
+}
+
+.readiness-issues .ck:last-of-type { border-bottom: 0; }
+
+/* ------------------------------------------------------------ fleet matrix */
+
+.cmd-fleet-layer {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--hud-line-2);
+}
+
+.cmd-fleet-heading h2 {
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--hud-ice);
+  margin: 0;
+}
+
+.fleet-campaign-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.fleet-campaign-name {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 68px;
+  padding: 14px 16px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-radius);
+  background: transparent;
+  color: var(--hud-ice);
+  font-family: var(--fx-font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.fleet-campaign-name::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--hud-node);
+}
+
+.fleet-campaign-name::after {
+  content: "";
+  position: absolute;
+  bottom: 10px;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--ac), transparent);
+  transform: scaleX(0.12);
+  transform-origin: left;
+  opacity: 0.5;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
+}
+
+.fleet-campaign-name:hover {
+  border-color: var(--hud-line);
+  color: var(--tx);
+  background: var(--hud-fill);
+  transform: none;
+}
+
+.fleet-campaign-name:hover::after {
+  transform: scaleX(1);
+  opacity: 0.9;
+}
+
+.fleet-stats-grid {
+  gap: 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--hud-line-2);
+}
+
+.fleet-stat {
+  position: relative;
+  border: 0;
+  border-bottom: 1px solid var(--hud-line-2);
+  border-radius: 0;
+  padding: 9px 0;
+  background: transparent;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fleet-stat span {
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+}
+
+.fleet-stat strong {
+  display: inline;
+  margin: 0;
+  font-family: var(--fx-font-display);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--tx);
+}
+
+.fleet-analytics-grid {
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.fleet-panel {
+  border: 1px solid var(--hud-line-2);
+  border-radius: var(--hud-radius);
+  padding: 12px 14px;
+  background: transparent;
+}
+
+.fleet-panel h3 {
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  margin: 0 0 8px;
+}
+
+.fleet-panel .ck {
+  border-bottom: 1px solid var(--hud-line-2);
+  padding: 6px 0;
+  font-size: 11.5px;
+  color: var(--hud-dim);
+}
+
+.fleet-panel .ck b { color: var(--hud-ice); font-variant-numeric: tabular-nums; font-weight: 500; }
+
+.fleet-disposition-bar {
+  background: color-mix(in srgb, var(--tx) 8%, transparent);
+  border-radius: 0;
+  height: 2px;
+}
+
+.fleet-disposition-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ac) 55%, transparent), var(--ac));
+  transform-origin: left center;
+  animation: fxBarIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fleet-bot-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.fleet-bot-table th {
+  font-family: var(--fx-font-mono);
+  font-size: 8.5px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hud-line);
+  white-space: nowrap;
+}
+
+.fleet-bot-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--hud-line-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-ice);
+}
+
+.fleet-bot-table tbody tr { transition: background 0.18s ease; }
+.fleet-bot-table tbody tr:hover { background: var(--hud-fill); }
+
+.fleet-table-wrap { overflow-x: auto; }
+
+/* --------------------------------------------------------- compact ribbon */
+
+.cmd-compact-ribbon { margin-top: 14px; gap: 8px; }
+
+.cmd-compact-pill {
+  border: 1px solid var(--hud-line-2);
+  border-radius: 2px;
+  padding: 5px 10px;
+  font-family: var(--fx-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  background: transparent;
+  color: var(--hud-dim);
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+
+.cmd-compact-pill b { color: var(--hud-ice); font-weight: 500; }
+
+.cmd-compact-pill:hover {
+  transform: none;
+  border-color: var(--hud-line);
+  color: var(--hud-ice);
+}
+
+/* ================================================================= AUTH
+   The sign-in screen uses the same blueprint language: one hairline card,
+   node dots, and a single primary action. */
+.auth-shell .card {
+  position: relative;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-radius);
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  box-shadow: none;
+  overflow: visible;
+  animation: fxPanelIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.auth-shell .card::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid var(--hud-line-2);
+  border-radius: 2px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 0 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 100% 0 / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 0 100% / 5px 5px no-repeat,
+    radial-gradient(circle, var(--hud-node) 0 1.5px, transparent 1.9px) 100% 100% / 5px 5px no-repeat;
+}
+
+.auth-shell .tabs {
+  border: 1px solid var(--hud-line);
+  border-radius: 2px;
+  padding: 2px;
+  background: transparent;
+  gap: 2px;
+}
+
+.auth-shell .tab {
+  border: 0;
+  border-radius: 0;
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+  padding: 9px 10px;
+  background: transparent;
+  box-shadow: none;
+  transition: color 0.2s ease, background 0.2s ease;
+}
+
+.auth-shell .tab.active {
+  color: var(--ac-on, var(--bg));
+  background: var(--ac);
+  box-shadow: none;
+}
+
+.auth-shell .tab:hover:not(.active) { color: var(--hud-ice); }
+
+/* Closed sign-up: the tab stays in place, dimmed, and one line explains it. */
+.auth-shell .tab.is-disabled {
+  color: color-mix(in srgb, var(--hud-dim) 60%, transparent);
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.auth-shell .tab.is-disabled:hover { color: color-mix(in srgb, var(--hud-dim) 60%, transparent); }
+
+.gate-hint {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--wn) 70%, transparent);
+  background: transparent;
+  border-radius: 0;
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  line-height: 1.6;
+  letter-spacing: 0.03em;
+  color: var(--hud-ice);
+}
+
+.gate-hint[hidden] { display: none; }
+
+.auth-shell label {
+  font-family: var(--fx-font-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--hud-dim);
+}
+
+.auth-shell input[type="text"],
+.auth-shell input[type="email"],
+.auth-shell input[type="password"] {
+  border: 1px solid var(--hud-line-2);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--tx);
+  transition: border-color 0.18s ease;
+}
+
+.auth-shell input:focus {
+  border-color: var(--ac);
+  box-shadow: none;
+  outline: none;
+}
+
+.auth-shell .btn-primary {
+  border-radius: 2px;
+  font-family: var(--fx-font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  background: var(--ac);
+  color: var(--ac-on, var(--bg));
+  box-shadow: none;
+  transition: filter 0.18s ease;
+}
+
+.auth-shell .btn-primary:hover {
+  transform: none;
+  filter: brightness(1.08);
+  box-shadow: none;
+}
+
+/* ============================================================ BRAND LOCKUP
+   The header logo is the operator-supplied 800 × 257 banner. Three measured
+   defects had to be corrected before it could look right in a 62 px header:
+
+     1. .brand-mark is a fixed 36 × 36 box built for a square glyph. Dropping a
+        3.11 : 1 banner into it with object-fit: cover cropped ~78% of the art
+        (the wordmark became an unreadable slice). The box is now driven by a
+        height budget and takes its width from the art's own ratio, so nothing
+        is cropped or stretched.
+     2. .brand:hover .brand-mark applies scale + rotate(-2deg) + glow. That
+        reads as alive on a small glyph; on a wordmark with legible lettering it
+        visibly tips and blurs the text on every pointer pass. Removed here.
+     3. A 9 px outer glow on a banner whose dark plate already carries its own
+        lighting just adds the "neon smear" this layer removes.
+
+   No duplicate text caption is added: the artwork already contains the
+   wordmark, and repeating "MMA Digital Labs" underneath it is noise. The
+   accessible name lives on the wrapper's aria-label instead.
+   ========================================================================= */
+
+.console-header { padding-block: 6px; }
+
+.brand.header-brand {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  max-width: min(320px, 60vw);
+  min-width: 0;
+  margin-inline: auto;
+}
+
+/* Height-led sizing: 34 px keeps the header compact on small viewports, 52 px
+   is where the wordmark inside the banner is still legible on desktop. */
+.brand.header-brand .brand-mark.mma-brand-logo {
+  width: auto;
+  height: clamp(34px, 4.4vw, 52px);
+  aspect-ratio: 800 / 257;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+  transform: none;
+  transition: filter 0.24s ease;
+}
+
+/* Keep a subtle lift on hover without tipping a wordmark. */
+.brand.header-brand:hover .brand-mark.mma-brand-logo {
+  transform: none;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.55));
+}
+
+/* ------------------------------------------------------------- responsive */
+
+@media (max-width: 1179px) {
+  .cmd-hero-grid { grid-template-columns: minmax(0, 1fr); }
+  .fx-board { margin-top: 18px; }
+  .cmd-quality-card { min-height: 0; }
+  .cmd-quality-card::after { display: none; }
+  .cmd-quality-top {
+    grid-template-columns: 140px minmax(0, 1fr);
+    justify-items: stretch;
+    padding-top: 0;
+  }
+  .cmd-gauge-box { width: 140px; height: 140px; }
+  .cmd-gauge-svg { width: 140px; height: 140px; }
+  .cmd-gauge-score { font-size: 34px; }
+  .fx-board-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .fx-tile:nth-child(2n) { border-right: 1px solid var(--hud-line-2); }
+  .fx-tile:nth-child(3n) { border-right: 0; }
+  .fx-tile:nth-last-child(-n+3) { border-bottom: 0; }
+  .cmd-kpi-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  /* Two narrow a cell for a label/value pair: stack the row instead of
+     squeezing the label into an ellipsis. */
+  .cmd-kpi-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "title"
+      "value"
+      "sub"
+      "foot";
+  }
+  .cmd-kpi-main { text-align: left; }
+}
+
+@media (max-width: 720px) {
+  .cmd-deck-shell { padding: 14px 12px 16px; }
+  .cmd-topbar { padding-bottom: 12px; }
+  .cmd-quality-top { grid-template-columns: 1fr; justify-items: center; }
+  .cmd-gauge-box { width: 148px; height: 148px; }
+  .cmd-gauge-svg { width: 148px; height: 148px; }
+  .cmd-gauge-box::after { inset: -22px; }
+  .cmd-gauge-box::before { inset: -10px; }
+  .fx-board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cmd-kpi-grid { grid-template-columns: minmax(0, 1fr); }
+  .fx-board-meta { width: 100%; margin-left: 0; }
+  .fx-tile-value { font-size: 22px; }
+  .fx-spark { height: 52px; }
+}
+
+@media (max-width: 460px) {
+  .cmd-eyebrow { font-size: 11px; letter-spacing: 0.1em; }
+  .cmd-cert-badge { font-size: 9px; }
+  .fx-tile { padding: 10px 11px 9px; }
+  .fx-tile-value { font-size: 20px; }
+}
+
+/* --------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .cmd-deck-shell,
+  .cmd-quality-card,
+  .cmd-pillar-fill,
+  .cmd-gauge-arc,
+  .cmd-gauge-box::after,
+  .fx-board,
+  .fx-live-dot::after,
+  .cmd-radar-dot::after,
+  .auth-shell .card {
+    animation: none !important;
+  }
+
+  .cmd-kpi-card,
+  .fleet-campaign-name,
+  .cmd-mini-btn,
+  .fx-board-btn,
+  .auth-shell .btn-primary {
+    transition: none !important;
+  }
+
+  .fx-tile-value.is-tick { animation: none !important; }
+}
+
+/* Light themes: hairlines need more contrast, the floor light less. */
+:root[data-theme="pearl"],
+:root[data-theme="sakura"] {
+  --hud-line: color-mix(in srgb, var(--tx) 30%, transparent);
+  --hud-line-2: color-mix(in srgb, var(--tx) 16%, transparent);
+  --hud-node: color-mix(in srgb, var(--ac-2) 70%, var(--tx));
+  --hud-ice: color-mix(in srgb, var(--tx) 92%, transparent);
+  --hud-dim: color-mix(in srgb, var(--tx) 58%, transparent);
+}
+
+:root[data-theme="pearl"] body::after,
+:root[data-theme="sakura"] body::after {
+  opacity: 0.3;
+}
+
+:root[data-theme="pearl"] body::before,
+:root[data-theme="sakura"] body::before {
+  opacity: 0.9;
+}

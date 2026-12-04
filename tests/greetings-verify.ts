@@ -18,6 +18,10 @@ import { runSimulatedViciBridgeCall } from '../src/vici-loopback-tester';
 
 const root = path.resolve(__dirname, '..');
 const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+// JSON mirrors are pinned by their LF-normalized text so the provenance check is
+// identical on Windows checkouts where core.autocrlf rewrites line endings.
+const sha256Text = (file: string) =>
+  crypto.createHash('sha256').update(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex');
 
 function runWorker(script: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
@@ -50,8 +54,8 @@ async function waitFor(events: any[], predicate: (event: any) => boolean, label:
 async function main() {
   // Exact attachment provenance plus all five fields/rows in both deployed copies.
   assert.equal(sha256(path.join(root, 'datasets/Greetings-Dataset.csv')), '505e33d80c9b4f3361feea73e484f7b0ad0deb508da21174c23596040ab2e4c0');
-  assert.equal(sha256(path.join(root, 'public/greetings.json')), '09b991b2bacaabaa3f46c32db9aa9e782e3d904e874db3b384fd796e980d9003');
-  assert.equal(sha256(path.join(root, 'docs/greetings.json')), sha256(path.join(root, 'public/greetings.json')));
+  assert.equal(sha256Text(path.join(root, 'public/greetings.json')), '09b991b2bacaabaa3f46c32db9aa9e782e3d904e874db3b384fd796e980d9003');
+  assert.equal(sha256Text(path.join(root, 'docs/greetings.json')), sha256Text(path.join(root, 'public/greetings.json')));
   const rows = loadBundledGreetings();
   assert.equal(rows.length, 1100);
   assert.equal(new Set(rows.map((row) => row.greeting_id)).size, 1100);

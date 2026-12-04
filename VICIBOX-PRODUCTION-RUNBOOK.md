@@ -79,7 +79,35 @@ sudo firewall-cmd --reload
 
 ## 3. VICIdial Admin Configuration Checklist
 
-Log into **VICIdial Administration (`https://<VICIBOX_IP>/vicidial/admin.php`)** and complete these 4 quick items:
+### 3.0 Accessing the Admin UI (SSM port-forward only)
+
+VICIdial's Apache listens on the PBX's **port 80** and is **not** exposed publicly — there is no HTTPS listener and no security-group rule for it. Reach it through an SSM port-forward from a machine with AWS credentials.
+
+| | Value |
+|---|---|
+| Local URL | `http://localhost:8080/vicidial/admin.php` |
+| Local port | `8080` |
+| Remote port (on PBX) | **`80`** — not 8080 |
+| Login | `6666` / see `/root/vicidial-credentials.txt` on the PBX |
+| Instance | `i-0bb0ec277e94d2a51` (PBX, `172.31.4.242`) |
+
+```powershell
+aws ssm start-session --target i-0bb0ec277e94d2a51 `
+  --document-name AWS-StartPortForwardingSession `
+  --parameters "portNumber=80,localPortNumber=8080" `
+  --profile vpc-0616d5ef388ad2e68 --region ap-southeast-2
+```
+
+Or run `.\tunnel-vicidial.ps1` from the project root, which wraps the above.
+
+**Two gotchas that have already cost time:**
+
+1. **Use the shorthand `--parameters` form.** Passing raw JSON (`'{"portNumber":["8080"],...}'`) fails under PowerShell 5.1 with `ParamValidation: Invalid JSON`, because PowerShell strips the embedded double quotes before `aws.exe` sees them. The `key=value,key=value` form avoids quoting entirely.
+2. **`portNumber` is the remote port.** Setting `portNumber=8080` opens the tunnel fine but every request dies with `Connection to destination port failed`, because nothing listens on 8080 inside the PBX.
+
+The session closes after **20 minutes with no traffic** (SSM `IdleTimeout` default; configurable up to 60 min under Systems Manager → Session Manager → Preferences). Keep the terminal open while using the UI.
+
+Once connected, complete these 4 quick items:
 
 ### Step A — Verify API User (`6666`)
 1. Go to **Users $\rightarrow$ Show Users $\rightarrow$ `6666`** (or create dedicated user `6666`).

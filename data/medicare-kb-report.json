@@ -1,0 +1,1770 @@
+{
+ "counts": {
+  "source_entries": 500,
+  "kept": 288,
+  "dropped": 212,
+  "answers_removed": 37
+ },
+ "dropped": [
+  {
+   "id": "med-01-001",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you a robot?"
+  },
+  {
+   "id": "med-01-002",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "You sound like an AI voice."
+  },
+  {
+   "id": "med-01-003",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Press 1 if you are human!"
+  },
+  {
+   "id": "med-01-004",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Tell me a joke so I know you're not a machine."
+  },
+  {
+   "id": "med-01-005",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Is this a computer program speaking to me?"
+  },
+  {
+   "id": "med-01-006",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Why do you pause like a machine?"
+  },
+  {
+   "id": "med-01-007",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you automated?"
+  },
+  {
+   "id": "med-01-008",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Say a sentence that proves you are human."
+  },
+  {
+   "id": "med-01-009",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you recorded or interactive AI?"
+  },
+  {
+   "id": "med-01-010",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you a virtual assistant?"
+  },
+  {
+   "id": "med-01-011",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "You talk too fast, you must be a bot."
+  },
+  {
+   "id": "med-01-012",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "You have a weird robotic accent."
+  },
+  {
+   "id": "med-01-013",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "I don't talk to artificial intelligence."
+  },
+  {
+   "id": "med-01-014",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you reading off a computerized script?"
+  },
+  {
+   "id": "med-01-015",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Can you laugh for me?"
+  },
+  {
+   "id": "med-01-016",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you a human being sitting at a desk?"
+  },
+  {
+   "id": "med-01-017",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "I bet you're a recording."
+  },
+  {
+   "id": "med-01-018",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Prove you aren't a digital caller."
+  },
+  {
+   "id": "med-01-019",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Is this an automated voice system?"
+  },
+  {
+   "id": "med-01-020",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Did an AI dial my number?"
+  },
+  {
+   "id": "med-01-021",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Are you a smart bot?"
+  },
+  {
+   "id": "med-01-022",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "You sound too smooth to be real."
+  },
+  {
+   "id": "med-01-023",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "I only talk to real people."
+  },
+  {
+   "id": "med-01-024",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Is this a voice prompt?"
+  },
+  {
+   "id": "med-01-025",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you generated by software?"
+  },
+  {
+   "id": "med-01-026",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Why do you sound so formal?"
+  },
+  {
+   "id": "med-01-027",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "You didn't respond like a person."
+  },
+  {
+   "id": "med-01-028",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you an interactive voice response system?"
+  },
+  {
+   "id": "med-01-029",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Can you answer an unscripted question?"
+  },
+  {
+   "id": "med-01-030",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Who built your software?"
+  },
+  {
+   "id": "med-01-031",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Can you hear me breathing?"
+  },
+  {
+   "id": "med-01-032",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you using a text-to-speech engine?"
+  },
+  {
+   "id": "med-01-033",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "You sound like a recording from a call center."
+  },
+  {
+   "id": "med-01-034",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you an automated avatar?"
+  },
+  {
+   "id": "med-01-035",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Stop talking like a computer."
+  },
+  {
+   "id": "med-01-036",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you real or fake?"
+  },
+  {
+   "id": "med-01-037",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Is there a real person behind that voice?"
+  },
+  {
+   "id": "med-01-038",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Why are you ignoring my bot question?"
+  },
+  {
+   "id": "med-01-039",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you a machine running algorithms?"
+  },
+  {
+   "id": "med-01-040",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Can you cough to prove you're real?"
+  },
+  {
+   "id": "med-01-041",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Are you a synthesized voice?"
+  },
+  {
+   "id": "med-01-042",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "How do I know you aren't an AI bot?"
+  },
+  {
+   "id": "med-01-043",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Is this an AI agent?"
+  },
+  {
+   "id": "med-01-044",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "You're repeating yourself like a bot."
+  },
+  {
+   "id": "med-01-045",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you an automated dialer voice?"
+  },
+  {
+   "id": "med-01-046",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "What is 2 plus 2?"
+  },
+  {
+   "id": "med-01-047",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "What day of the week is it?"
+  },
+  {
+   "id": "med-01-048",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you a digital assistant?"
+  },
+  {
+   "id": "med-01-049",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)"
+   ],
+   "question": "Why do you sound so consistent?"
+  },
+  {
+   "id": "med-01-050",
+   "category": "BOT ACCUSATIONS & HUMAN VERIFICATION",
+   "reasons": [
+    "category:scripted denial of AI status (deceptive)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "Are you an AI bot or a real human?"
+  },
+  {
+   "id": "med-02-017",
+   "category": "DO NOT CALL",
+   "reasons": [
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "I’m caller ID blocking you and calling the cops."
+  },
+  {
+   "id": "med-02-028",
+   "category": "DO NOT CALL",
+   "reasons": [
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Stop contacting me via phone!"
+  },
+  {
+   "id": "med-02-037",
+   "category": "DO NOT CALL",
+   "reasons": [
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Do not reach out to me again."
+  },
+  {
+   "id": "med-03-042",
+   "category": "LOCATION & CONTACT INFORMATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Are your agents local to my state?"
+  },
+  {
+   "id": "med-03-047",
+   "category": "LOCATION & CONTACT INFORMATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Can I call back after I check my caller ID?"
+  },
+  {
+   "id": "med-04-009",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 80 years old, is that too old?"
+  },
+  {
+   "id": "med-04-014",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 58 years old on Medicare due to kidney failure (ESRD)."
+  },
+  {
+   "id": "med-04-015",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 65 today!"
+  },
+  {
+   "id": "med-04-017",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 40 years old on disability for 5 years."
+  },
+  {
+   "id": "med-04-019",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 90 years young!"
+  },
+  {
+   "id": "med-04-020",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 32 years old with disability benefits."
+  },
+  {
+   "id": "med-04-023",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 65, but I don't draw Social Security yet."
+  },
+  {
+   "id": "med-04-029",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 85 years old."
+  },
+  {
+   "id": "med-04-032",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 71 years old."
+  },
+  {
+   "id": "med-04-033",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 49 and on Medicare for ALS."
+  },
+  {
+   "id": "med-04-038",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 59 and on disability pension."
+  },
+  {
+   "id": "med-04-039",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 74 years old."
+  },
+  {
+   "id": "med-04-042",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 82 years old."
+  },
+  {
+   "id": "med-04-050",
+   "category": "AGE & DISABILITY ELIGIBILITY",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am 65 and just enrolled in Medicare."
+  },
+  {
+   "id": "med-05-002",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I only have Medicare Part A."
+  },
+  {
+   "id": "med-05-008",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have Medicare and Medicaid together."
+  },
+  {
+   "id": "med-05-009",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "What is a Flex Card?"
+  },
+  {
+   "id": "med-05-010",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Will checking this cancel my current Medicare?"
+  },
+  {
+   "id": "med-05-012",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have a Medicare Supplement (Medigap) plan."
+  },
+  {
+   "id": "med-05-018",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am on a Railroad Retirement Medicare card."
+  },
+  {
+   "id": "med-05-022",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I don't pay for Part B because I'm low income."
+  },
+  {
+   "id": "med-05-027",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Does Medicare cover hearing aids now?"
+  },
+  {
+   "id": "med-05-028",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have a Medicare card with a letter 'M' on it."
+  },
+  {
+   "id": "med-05-030",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Can I get a food allowance card?"
+  },
+  {
+   "id": "med-05-032",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have Wellcare Medicare."
+  },
+  {
+   "id": "med-05-040",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have Medicare card issued recently."
+  },
+  {
+   "id": "med-05-042",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Does Medicare cover over-the-counter medicine?"
+  },
+  {
+   "id": "med-05-045",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Does Medicare cover glasses and eye exams?"
+  },
+  {
+   "id": "med-05-049",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "How often do Medicare extra benefits change?"
+  },
+  {
+   "id": "med-05-050",
+   "category": "MEDICARE PART A & PART B VERIFICATION",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Do I qualify for the flex card if I have both Part A and B?"
+  },
+  {
+   "id": "med-06-001",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Is this a scam?"
+  },
+  {
+   "id": "med-06-002",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Why are you bothering me?"
+  },
+  {
+   "id": "med-06-003",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I don't trust callers like you."
+  },
+  {
+   "id": "med-06-004",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Stop calling my house with this junk!"
+  },
+  {
+   "id": "med-06-005",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Where did you get my private information?"
+  },
+  {
+   "id": "med-06-006",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "What are you trying to sell me?"
+  },
+  {
+   "id": "med-06-007",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I don't give my name to strangers."
+  },
+  {
+   "id": "med-06-008",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Is this going to cost me money?"
+  },
+  {
+   "id": "med-06-009",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "You guys call me ten times a day!"
+  },
+  {
+   "id": "med-06-010",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I already reported your phone number."
+  },
+  {
+   "id": "med-06-011",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Why do you need my zip code?"
+  },
+  {
+   "id": "med-06-012",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I bet this is a trick to change my insurance."
+  },
+  {
+   "id": "med-06-013",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Don't sell my personal data!"
+  },
+  {
+   "id": "med-06-014",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I'm calling the police if you don't hang up."
+  },
+  {
+   "id": "med-06-015",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Why don't you mail this to me instead?"
+  },
+  {
+   "id": "med-06-016",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I have an attorney on the line right now."
+  },
+  {
+   "id": "med-06-017",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I don't believe any of these benefit claims."
+  },
+  {
+   "id": "med-06-018",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "You're wasting my valuable time."
+  },
+  {
+   "id": "med-06-019",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Why should I give you my age?"
+  },
+  {
+   "id": "med-06-020",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I know my rights under HIPAA!"
+  },
+  {
+   "id": "med-06-021",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I don't like telemarketers calling me."
+  },
+  {
+   "id": "med-06-022",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Is this call recorded?"
+  },
+  {
+   "id": "med-06-023",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "You sound suspicious to me."
+  },
+  {
+   "id": "med-06-024",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I'm not answering your questions."
+  },
+  {
+   "id": "med-06-025",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Why can't I just look this up on Google?"
+  },
+  {
+   "id": "med-06-026",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Stop talking and take me off your list!"
+  },
+  {
+   "id": "med-06-027",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Are you trying to steal my Medicare number?"
+  },
+  {
+   "id": "med-06-028",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I didn't ask for a call today."
+  },
+  {
+   "id": "med-06-029",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "My son handles all my medical stuff."
+  },
+  {
+   "id": "med-06-030",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "You guys are calling from a fake number."
+  },
+  {
+   "id": "med-06-031",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I already have a lawyer taking care of my calls."
+  },
+  {
+   "id": "med-06-032",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I don't trust anybody over the phone."
+  },
+  {
+   "id": "med-06-033",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I am going to report your number to the government."
+  },
+  {
+   "id": "med-06-034",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Who is your supervisor?"
+  },
+  {
+   "id": "med-06-035",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I don't want any extra benefits!"
+  },
+  {
+   "id": "med-06-036",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Why are you asking for my full name?"
+  },
+  {
+   "id": "med-06-037",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "I hate these automated dialers."
+  },
+  {
+   "id": "med-06-038",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Is this an official government call?"
+  },
+  {
+   "id": "med-06-039",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "How much money are you making off this call?"
+  },
+  {
+   "id": "med-06-040",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Stop wasting my phone minutes!"
+  },
+  {
+   "id": "med-06-041",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I'm taking your name down to report you."
+  },
+  {
+   "id": "med-06-042",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Don't call me again or else!"
+  },
+  {
+   "id": "med-06-043",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I am reporting this call to my phone carrier."
+  },
+  {
+   "id": "med-06-044",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I don't need any changes to my healthcare!"
+  },
+  {
+   "id": "med-06-045",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Why are you calling me so early/late?"
+  },
+  {
+   "id": "med-06-046",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "claims-or-denies-human-status"
+   ],
+   "question": "You sound like a telemarketer reading a script."
+  },
+  {
+   "id": "med-06-047",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "You're calling a private unlisted number!"
+  },
+  {
+   "id": "med-06-048",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "I'm going to blow a whistle in the phone!"
+  },
+  {
+   "id": "med-06-049",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I don't believe Medicare gives extra flex benefits."
+  },
+  {
+   "id": "med-06-050",
+   "category": "SKEPTICAL, AGGRESSIVE & OBJECTION HANDLING",
+   "reasons": [
+    "category:objection-handling persuasion script (unverifiable claims)"
+   ],
+   "question": "Leave me alone once and for all!"
+  },
+  {
+   "id": "med-07-003",
+   "category": "BUSY CUSTOMERS, TIMING & CALLBACKS",
+   "reasons": [
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "I'm walking out the door right now."
+  },
+  {
+   "id": "med-07-009",
+   "category": "BUSY CUSTOMERS, TIMING & CALLBACKS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I don't have time for this today."
+  },
+  {
+   "id": "med-07-019",
+   "category": "BUSY CUSTOMERS, TIMING & CALLBACKS",
+   "reasons": [
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Can I schedule a specific time for an agent to call me?"
+  },
+  {
+   "id": "med-07-024",
+   "category": "BUSY CUSTOMERS, TIMING & CALLBACKS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Call me back next week."
+  },
+  {
+   "id": "med-07-034",
+   "category": "BUSY CUSTOMERS, TIMING & CALLBACKS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I'm doing grocery shopping."
+  },
+  {
+   "id": "med-07-047",
+   "category": "BUSY CUSTOMERS, TIMING & CALLBACKS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Quick, what do you want?"
+  },
+  {
+   "id": "med-08-001",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Who am I being transferred to?"
+  },
+  {
+   "id": "med-08-002",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Is the licensed agent going to try to sell me insurance?"
+  },
+  {
+   "id": "med-08-003",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Why can't you answer my specific plan coverage questions?"
+  },
+  {
+   "id": "med-08-004",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Will the agent call me back, or are they on this line?"
+  },
+  {
+   "id": "med-08-005",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Does it cost anything to speak with the licensed specialist?"
+  },
+  {
+   "id": "med-08-006",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Is the licensed agent in my state?"
+  },
+  {
+   "id": "med-08-007",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "What is the licensed agent's name?"
+  },
+  {
+   "id": "med-08-008",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Do I need my Medicare card ready for the agent?"
+  },
+  {
+   "id": "med-08-009",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Will the agent change my doctors?"
+  },
+  {
+   "id": "med-08-010",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can the agent send me written info after we talk?"
+  },
+  {
+   "id": "med-08-011",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Why do I need to talk to a licensed agent?"
+  },
+  {
+   "id": "med-08-012",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Is the agent going to ask for my credit card?"
+  },
+  {
+   "id": "med-08-013",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "How long will I be on hold for the transfer?"
+  },
+  {
+   "id": "med-08-014",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can the licensed agent check my prescription drug costs?"
+  },
+  {
+   "id": "med-08-015",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Will the licensed agent stay on the line with me?"
+  },
+  {
+   "id": "med-08-016",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "What if I don't like what the licensed agent offers?"
+  },
+  {
+   "id": "med-08-017",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Is the licensed agent affiliated with Medicare?"
+  },
+  {
+   "id": "med-08-018",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can I talk to a male/female licensed agent specifically?"
+  },
+  {
+   "id": "med-08-019",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "What questions will the licensed agent ask me?"
+  },
+  {
+   "id": "med-08-020",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Will the transfer drop my call?"
+  },
+  {
+   "id": "med-08-021",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Is the licensed agent going to sign me up automatically?"
+  },
+  {
+   "id": "med-08-022",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Why do you transfer instead of calling back?"
+  },
+  {
+   "id": "med-08-023",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can the licensed agent check my spouse's plan too?"
+  },
+  {
+   "id": "med-08-024",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "How do I know the agent is really licensed?"
+  },
+  {
+   "id": "med-08-025",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Will the agent check if my hospital is covered?"
+  },
+  {
+   "id": "med-08-026",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "What if the line is busy when you transfer?"
+  },
+  {
+   "id": "med-08-027",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Does the agent work for one insurance company?"
+  },
+  {
+   "id": "med-08-028",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Can the agent help me get a flex card?"
+  },
+  {
+   "id": "med-08-029",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can I ask the agent about dental coverage?"
+  },
+  {
+   "id": "med-08-030",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Is the licensed agent based in America?"
+  },
+  {
+   "id": "med-08-031",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Will the agent call my doctor's office?"
+  },
+  {
+   "id": "med-08-032",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "How fast is the transfer process?"
+  },
+  {
+   "id": "med-08-033",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Will the agent stay on the line if I have questions?"
+  },
+  {
+   "id": "med-08-034",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can the agent help me lower my copays?"
+  },
+  {
+   "id": "med-08-035",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Can I transfer if I'm on a mobile phone?"
+  },
+  {
+   "id": "med-08-036",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "What happens if I get disconnected during transfer?"
+  },
+  {
+   "id": "med-08-037",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Can the agent check my Medicaid status?"
+  },
+  {
+   "id": "med-08-038",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Is the licensed agent authorized by the state?"
+  },
+  {
+   "id": "med-08-039",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Will the agent charge a fee for their advice?"
+  },
+  {
+   "id": "med-08-040",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Can the agent give me a written confirmation?"
+  },
+  {
+   "id": "med-08-041",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Do I need to stay on speakerphone for the transfer?"
+  },
+  {
+   "id": "med-08-042",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Will the agent help me with OTC catalog items?"
+  },
+  {
+   "id": "med-08-043",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can the agent compare my current plan to new ones?"
+  },
+  {
+   "id": "med-08-044",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Is the agent available right this minute?"
+  },
+  {
+   "id": "med-08-045",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can I speak to a supervisor instead of an agent?"
+  },
+  {
+   "id": "med-08-046",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Will the agent take my phone number for follow-up?"
+  },
+  {
+   "id": "med-08-047",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation"
+   ],
+   "question": "Can the agent check insulin coverage?"
+  },
+  {
+   "id": "med-08-048",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "What if I decide I don't want to change plans after talking to the agent?"
+  },
+  {
+   "id": "med-08-049",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Are the licensed agents open today?"
+  },
+  {
+   "id": "med-08-050",
+   "category": "LICENSED AGENT TRANSFERS",
+   "reasons": [
+    "category:transfer/benefit assertions without tool confirmation",
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Ready for the transfer, hit the button!"
+  },
+  {
+   "id": "med-09-001",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I’ve been having a tough week with my health."
+  },
+  {
+   "id": "med-09-002",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I'm doing great, enjoying my retirement!"
+  },
+  {
+   "id": "med-09-003",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Healthcare costs are getting way too high nowadays."
+  },
+  {
+   "id": "med-09-007",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I live on a very fixed Social Security income."
+  },
+  {
+   "id": "med-09-015",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I'm just sitting here drinking my morning coffee."
+  },
+  {
+   "id": "med-09-031",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I'm trying to stay healthy in my golden years."
+  },
+  {
+   "id": "med-09-040",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I'm feeling blessed today."
+  },
+  {
+   "id": "med-09-043",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I love talking to polite young people."
+  },
+  {
+   "id": "med-09-050",
+   "category": "EMPOWERING & EMPATHETIC CONVERSATIONS",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Thank you for being so patient with me."
+  },
+  {
+   "id": "med-10-004",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have Medicaid (Medi-Cal / AHCCCS) as well as Medicare."
+  },
+  {
+   "id": "med-10-005",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "What happens right after I get transferred?"
+  },
+  {
+   "id": "med-10-013",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Can I get a flex card if I am under 65 on disability?"
+  },
+  {
+   "id": "med-10-023",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "How does the OTC flex card work at stores like Walmart or CVS?"
+  },
+  {
+   "id": "med-10-027",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I am on dialysis."
+  },
+  {
+   "id": "med-10-029",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "How much money comes on the flex card?"
+  },
+  {
+   "id": "med-10-035",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Can I get a flex card if I live in a rural county?"
+  },
+  {
+   "id": "med-10-041",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "I have TRICARE Standard, not Tricare for Life."
+  },
+  {
+   "id": "med-10-042",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "How do I activate my flex card if I qualify?"
+  },
+  {
+   "id": "med-10-043",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Does Medicare cover chiropractic care?"
+  },
+  {
+   "id": "med-10-048",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "unsupported-benefit-or-eligibility-promise"
+   ],
+   "question": "Will I get a new Medicare card if I add flex benefits?"
+  },
+  {
+   "id": "med-10-050",
+   "category": "COMPLEX, DUAL-ELIGIBLE & MISCELLANEOUS QUERIES",
+   "reasons": [
+    "claims-completed-action-without-tool-confirmation"
+   ],
+   "question": "Are you ready to patch me through to the licensed agent now?"
+  }
+ ]
+}

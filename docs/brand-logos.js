@@ -2,10 +2,10 @@
    The eight operator-supplied banners are the source of truth. Each theme maps
    to one banner; the two light themes reuse the closest supplied banner until
    additional artwork is provided. The full banner is a transparent WebP cut.
-   The waveform baked into the artwork is masked out and replaced with live
-   CSS-animated bars in the same windows, so the logo moves without a canvas,
-   requestAnimationFrame loop, or audio analyser. The motion is a decorative
-   CSS loop, not a measurement of microphone or provider audio. */
+   The waveform baked into both flanks of the artwork is masked out and replaced
+   with live CSS-animated bars in the same windows, so the logo moves without a
+   canvas, requestAnimationFrame loop, or audio analyser. The motion is a
+   decorative CSS loop, not a measurement of microphone or provider audio. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -97,10 +97,14 @@
   }
 
   function waveHtml() {
-    const bars = waveBars();
+    // Both flanks animate. Masking only the left window left the baked-in
+    // static waveform on the right, which read as a rendering bug at every
+    // size: one side moved, the other was frozen. The mask in brand-logos.css
+    // now cuts both windows and both groups share the same deterministic
+    // envelope, so the lockup stays visually symmetric.
     return (
-      '<span class="mma-wave mma-wave-l" aria-hidden="true">' + bars + '</span>' +
-      '<span class="mma-wave mma-wave-r" aria-hidden="true">' + bars + '</span>'
+      '<span class="mma-wave mma-wave-l" aria-hidden="true">' + waveBars() + '</span>' +
+      '<span class="mma-wave mma-wave-r" aria-hidden="true">' + waveBars() + '</span>'
     );
   }
 
@@ -110,7 +114,9 @@
     const alt = options.alt || 'MMA Digital Labs — Voice Agent Bots Console';
     const lazy = options.lazy ? ' loading="lazy"' : '';
     const waves = options.waves === false ? '' : waveHtml();
-    return '<img class="mma-logo-art" src="' + asset.full + '" alt="' + alt + '" draggable="false"' + lazy + ' />' + waves;
+    // Intrinsic size is declared so the banner reserves its box before decode
+    // (no layout shift), and decoded off the main thread.
+    return '<img class="mma-logo-art" src="' + asset.full + '" alt="' + alt + '" draggable="false" width="800" height="257" decoding="async"' + lazy + ' />' + waves;
   }
 
   function iconHtml(themeId, opts) {

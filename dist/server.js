@@ -26,6 +26,7 @@ const db_1 = require("./db");
 const defaults_1 = require("./defaults");
 const data_paths_1 = require("./data-paths");
 const deepgram_catalog_1 = require("./deepgram-catalog");
+const deepgram_services_1 = require("./deepgram-services");
 const env_store_1 = require("./env-store");
 const live_simulator_1 = require("./live-simulator");
 const simulator_recordings_1 = require("./simulator-recordings");
@@ -1218,6 +1219,11 @@ function createApp(viciBridge) {
     app.get('/api/deepgram/llm-models', asyncRoute(async (_req, res) => {
         const models = await (0, deepgram_catalog_1.fetchDeepgramLlmModels)();
         res.json({ ok: true, count: models.length, models });
+    }));
+    // One key (DEEPGRAM_API_KEY) covers Listen, Think and Speak. This endpoint
+    // reports how each selected stage is routed and which secret it needs.
+    app.get('/api/deepgram/services', asyncRoute(async (_req, res) => {
+        res.json({ ok: true, ...(0, deepgram_services_1.buildDeepgramServiceStatus)((0, db_1.getConsoleState)()) });
     }));
     app.get('/api/deepgram/sample', asyncRoute(async (req, res) => {
         try {

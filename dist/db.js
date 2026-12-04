@@ -31,6 +31,7 @@ const settings_builder_1 = require("./settings-builder");
 const data_paths_1 = require("./data-paths");
 const greetings_1 = require("./greetings");
 const opening_1 = require("./opening");
+const sqlserver_1 = require("./sqlserver");
 function openSqliteEngine(dbPath) {
     const normArgs = (args) => args.map((v) => (v === undefined ? null : v));
     // 1) Primary engine: better-sqlite3 (fast C++ native binding with prebuilds for Node 20..25)
@@ -373,6 +374,9 @@ function saveConsoleState(rawState, explicitSummary) {
     catch (err) {
         console.error('[state] SQLite save succeeded but JSON mirror write failed:', err instanceof Error ? err.message : err);
     }
+    // Optional SQL Server mirror. Fire-and-forget: the SQLite transaction above
+    // has already committed, so a database outage must not fail the save.
+    void (0, sqlserver_1.mirrorConsoleState)(serialized, nextState.updatedAt);
     return { state: nextState, changes, revisionId };
 }
 function listRevisions(limit = 15) {

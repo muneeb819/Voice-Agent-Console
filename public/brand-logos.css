@@ -13,7 +13,14 @@
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 2688 / 864;
+  /* Measured from the shipped masters: 800 × 257 (3.113). The previous value
+     described a 2688 × 864 master that is not in the repository, so the box
+     ratio was off by 0.07% and the declared intrinsic size was wrong. */
+  aspect-ratio: 800 / 257;
+  /* The logo is rendered from 132 px wide (header) to 428 px (auth plaque).
+     24 bars cannot keep a fixed 1 px gap and 2.4 px bar across that range, so
+     the logo is a size container and the bar metrics are expressed in cqw. */
+  container-type: inline-size;
   background: none;
   --mma-wave-top: 25%;
   --mma-wave-height: 34%;
@@ -33,9 +40,10 @@
   --mma-wave-panel-r: transparent;
 }
 
-/* Cut the baked-in waveform out of the banner. Two transparent stops in a
-   horizontal gradient would also erase the frame above and below, so the mask
-   is built from three stacked bands: the middle band alone carries the holes. */
+/* Cut the baked-in waveform out of the banner's both flanks and drop the live
+   bars into those windows. Two transparent stops in a horizontal gradient
+   would also erase the frame above and below, so the mask is built from three
+   stacked bands: the middle band alone carries the two holes. */
 .mma-brand-logo .mma-logo-art {
   -webkit-mask-image:
     linear-gradient(#000 0 0),
@@ -98,6 +106,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 1px;
+  /* Scales the bar pitch with the banner so a 132 px header render is not a
+     solid block and a 428 px plaque is not full of 1 px hairlines. The px
+     value above is the fallback for engines without container units. */
+  gap: 0.28cqw;
   pointer-events: none;
   /* Keeps the glow inside the banner box on very small renders. */
   contain: layout style;
@@ -115,9 +127,12 @@
 .mma-wave i {
   display: block;
   flex: 1 1 0;
-  min-width: 1px;
-  max-width: 4px;
-  border-radius: 999px;
+  min-width: 0.5px;
+  max-width: 2.4px;
+  /* Bar width follows the pitch above; 0.7cqw keeps 24 bars inside the 21%
+     window at every render size while the px value caps it on the plaque. */
+  max-width: 0.7cqw;
+  border-radius: 1px;
   background: var(--mma-wave-color);
   box-shadow: 0 0 4px var(--mma-wave-color);
   opacity: 0.9;

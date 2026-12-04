@@ -171,16 +171,48 @@
   }
 
   tabs.forEach(function (t) {
-    t.addEventListener('click', function () { setMode(t.dataset.mode); });
+    t.addEventListener('click', function () {
+      // A closed sign-up gate never opens a pane: the hint below the tabs is the
+      // single place that explains why.
+      if (t.dataset.mode === 'signup' && !signupAllowed) return;
+      setMode(t.dataset.mode);
+    });
     t.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
-        var signupTab = document.getElementById('tab-signup');
-        if (signupTab && signupTab.hidden) return;
+        if (!signupAllowed) return;
         ev.preventDefault();
         setMode(t.dataset.mode === 'signin' ? 'signup' : 'signin');
       }
     });
   });
+
+  // ------------------------------------------------ sign-up availability gate
+  // One control per action: the Sign Up tab IS the create-account route, so no
+  // second "Create account" link is rendered next to it (that duplicated the tab
+  // and made the screen read as two competing buttons). When the server reports
+  // signupOpen === false the tab stays in place, is marked disabled for both
+  // assistive tech and pointer users, and a single line of text explains why.
+  var gateHint = document.getElementById('fx-gate-hint');
+  var signupAllowed = true;
+
+  function setSignupGate(open) {
+    signupAllowed = open !== false;
+    var tab = document.getElementById('tab-signup');
+    if (tab) {
+      tab.hidden = false;
+      tab.style.display = '';
+      tab.classList.toggle('is-disabled', !signupAllowed);
+      tab.setAttribute('aria-disabled', signupAllowed ? 'false' : 'true');
+      tab.title = signupAllowed ? '' : 'Self-service sign-up is closed on this console';
+    }
+    if (gateHint) {
+      gateHint.hidden = signupAllowed;
+      gateHint.textContent = signupAllowed
+        ? ''
+        : 'Self-service sign-up is closed on this console. Ask the project owner for an invite, or use the admin password.';
+    }
+    if (!signupAllowed && !panes.signup.hidden) setMode('signin');
+  }
 
   // Show / hide password
   Array.prototype.forEach.call(document.querySelectorAll('.reveal'), function (btn) {
@@ -318,7 +350,7 @@
         }
         if (!matched) {
           finishLoader();
-          setMsg(msg, 'No account found for this email in this browser yet — click "Create Account" above to register.');
+          setMsg(msg, 'No account found for this email in this browser yet - click "Sign Up" above to register.');
           markInvalid(email, true);
           return;
         }
@@ -526,13 +558,12 @@
         if (adminToggle && data.adminPasswordConfigured === false) {
           adminToggle.style.display = 'none';
         }
-        var signupTab = document.getElementById('tab-signup');
-        if (data.signupOpen === false && signupTab) {
-          signupTab.hidden = true;
-          signupTab.style.display = 'none';
-          if (!panes.signup.hidden) setMode('signin');
-        } else if (data.signupOpen && data.hasUsers === false && !/\/login$/i.test(rawPath)) {
-          setMode('signup');
+        if (data.signupOpen === false) {
+          // The Sign Up tab stays put, disabled, with one line of explanation.
+          setSignupGate(false);
+        } else {
+          setSignupGate(true);
+          if (data.hasUsers === false && !/\/login$/i.test(rawPath)) setMode('signup');
         }
         return;
       }

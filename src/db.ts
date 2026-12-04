@@ -8,6 +8,7 @@ import { diffStates } from './settings-builder';
 import { DATA_DIR } from './data-paths';
 import { GreetingRecord, loadBundledGreetings } from './greetings';
 import { composeOpening } from './opening';
+import { mirrorConsoleState } from './sqlserver';
 
 interface SqliteStatementLike {
   get: (...params: any[]) => any;
@@ -456,6 +457,9 @@ export function saveConsoleState(
   try { writeJsonMirror(nextState); } catch (err) {
     console.error('[state] SQLite save succeeded but JSON mirror write failed:', err instanceof Error ? err.message : err);
   }
+  // Optional SQL Server mirror. Fire-and-forget: the SQLite transaction above
+  // has already committed, so a database outage must not fail the save.
+  void mirrorConsoleState(serialized, nextState.updatedAt);
 
   return { state: nextState, changes, revisionId };
 }

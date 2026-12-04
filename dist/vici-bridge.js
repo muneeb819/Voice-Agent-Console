@@ -1422,9 +1422,11 @@ class VicidialBridgeService {
                                 return;
                             // AgentAudioDone means the provider finished generating audio,
                             // not that our paced SIP/AudioSocket queue has reached the caller.
-                            if (speechDrainTimer)
-                                clearTimeout(speechDrainTimer);
-                            speechDrainTimer = setTimeout(() => {
+                            // Poll the measured queue rather than trusting the nominal 20 ms
+                            // frame time: OS timer granularity (Windows rounds 20 ms up to
+                            // ~31 ms) stretched playback and truncated the tail on hangup.
+                            const drainStartedAt = Date.now();
+                            const finishDrainedAudio = () => {
                                 speechDrainTimer = null;
                                 if (closed)
                                     return;
@@ -1436,7 +1438,21 @@ class VicidialBridgeService {
                                 else if (awaitingHangupAfterSpeech) {
                                     finalizeSession('bot_end_call').catch(() => { });
                                 }
-                            }, Math.min(opts.hooks.pendingPlaybackMs() + 40, 9000));
+                            };
+                            const pollPlaybackDrain = () => {
+                                speechDrainTimer = null;
+                                if (closed)
+                                    return;
+                                if (opts.hooks.pendingPlaybackMs() <= 0 || Date.now() - drainStartedAt >= 9000) {
+                                    // Leave one frame interval so the final write reaches the socket.
+                                    speechDrainTimer = setTimeout(finishDrainedAudio, 40);
+                                    return;
+                                }
+                                speechDrainTimer = setTimeout(pollPlaybackDrain, 20);
+                            };
+                            if (speechDrainTimer)
+                                clearTimeout(speechDrainTimer);
+                            speechDrainTimer = setTimeout(pollPlaybackDrain, 20);
                         });
                         break;
                     }

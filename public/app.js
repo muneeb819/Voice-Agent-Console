@@ -2658,6 +2658,93 @@
     </div>`;
   }
 
+  function dgUniversalServiceRow(kind) {
+    const provider = globalServiceProvider(kind);
+    const model = String(S?.services?.[kind]?.model || '');
+    // The LLM stage always runs on a Deepgram-managed model inside the Voice Agent.
+    const viaDeepgram = kind === 'llm' ? Boolean(provider) : provider?.type === 'deepgram';
+    const keyVariable =
+      kind === 'llm' || provider?.type === 'deepgram'
+        ? 'DEEPGRAM_API_KEY'
+        : provider?.type === 'speech_service'
+        ? 'SPEECH_SERVICE_API_KEY'
+        : provider?.type === 'eleven_labs'
+        ? 'ELEVENLABS_API_KEY'
+        : provider?.type === 'cartesia'
+        ? 'CARTESIA_API_KEY'
+        : provider?.type === 'open_ai'
+        ? 'OPENAI_API_KEY'
+        : '';
+    const keyConfigured = keyVariable
+      ? keyVariable === 'DEEPGRAM_API_KEY'
+        ? Boolean(secretsStatus?.DEEPGRAM_API_KEY?.configured)
+        : Boolean(secretsStatus?.[keyVariable]?.configured)
+      : false;
+    return { provider, model, viaDeepgram, keyVariable, keyConfigured };
+  }
+
+  function renderDeepgramUniversalKeyCard() {
+    const dgKey = secretsStatus?.DEEPGRAM_API_KEY;
+    const rows = [
+      ['stt', 'STT — Listen', 'wss://agent.deepgram.com listen · /v1/listen batch'],
+      ['llm', 'LLM — Think', 'Deepgram-managed model in the Voice Agent'],
+      ['tts', 'TTS — Speak', '/v2/speak (Flux v2) · /v1/speak (Aura)'],
+    ].map(([kind, label, endpoint]) => {
+      const row = dgUniversalServiceRow(kind);
+      const stateBadge = !row.provider
+        ? '<span class="pill wn">Not selected</span>'
+        : row.viaDeepgram
+        ? '<span class="pill ok">Deepgram</span>'
+        : `<span class="pill wn">${esc(row.provider.type)} (separate key)</span>`;
+      const model = row.model || 'not selected';
+      return `<div class="global-service-choice">
+        <h3>${esc(label)} ${stateBadge}</h3>
+        <div class="note" style="margin:2px 0 6px">
+          ${esc(row.provider?.name || 'No provider selected')} · <code>${esc(model)}</code><br>
+          <span class="note" style="font-size:11px">${esc(endpoint)}</span>
+        </div>
+        <div class="note" style="margin:0;font-size:11px">
+          ${row.viaDeepgram
+            ? row.keyConfigured
+              ? `✓ Covered by ${esc(row.keyVariable)}`
+              : `! Needs ${esc(row.keyVariable)}`
+            : row.provider
+            ? `Needs ${esc(row.keyVariable || 'its own credential')}`
+            : 'Select a provider below'}
+        </div>
+      </div>`;
+    }).join('');
+
+    const allDeepgram = ['stt', 'llm', 'tts'].every((kind) => dgUniversalServiceRow(kind).viaDeepgram);
+    const hasKey = Boolean(dgKey?.configured);
+
+    return `<div class="card global-services-card" id="dg-universal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+        <h2 style="margin:0">🔑 Deepgram Universal API Key — 1 key for STT + LLM + TTS</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <span class="pill ${hasKey ? 'ok' : 'wn'}">${hasKey ? `Key configured (${esc(dgKey.masked)})` : 'Key not set'}</span>
+          <span class="pill ${allDeepgram ? 'ok' : ''}">${allDeepgram ? '3/3 stages on Deepgram' : 'Mixed providers'}</span>
+        </div>
+      </div>
+      <div class="note" style="margin-bottom:10px">
+        One <code>DEEPGRAM_API_KEY</code> powers the <b>Listen</b> (STT), <b>Think</b> (LLM) and <b>Speak</b> (TTS) stages of the Deepgram Voice Agent.
+        Deepgram serves the LLM inside the Voice Agent, so no OpenAI/Anthropic key is stored for Deepgram-managed models.
+        Self-hosted local speech and BYO ElevenLabs/Cartesia voice still need their own URL or key.
+      </div>
+      <div class="row r3">${rows}</div>
+      <div class="bar" style="margin-top:10px;margin-bottom:0">
+        <button class="b" id="btn-dg-unified">⚡ Use Deepgram for all three services</button>
+        <button class="g" id="btn-dg-open-keys">🔑 Manage Deepgram key</button>
+        <button class="g" id="btn-dg-test">🔌 Test key</button>
+      </div>
+      <div class="note" id="dg-unified-note" style="margin-top:8px">${
+        hasKey
+          ? 'Key is saved server-side. Use Save &amp; verify after changing providers or models.'
+          : 'No key yet — save your Deepgram key here to enable live STT, LLM and TTS.'
+      }</div>
+    </div>`;
+  }
+
   function renderGlobalServiceRouting() {
     const kinds = [
       ['llm', 'LLM — Think', supportedProvidersByKind('llm')],
@@ -2665,7 +2752,8 @@
       ['tts', 'TTS — Speak', supportedProvidersByKind('tts')],
     ];
     const missing = kinds.filter(([kind]) => !S.services?.[kind]?.providerId || !S.services?.[kind]?.model);
-    return `${renderLocalSpeechOneClickCard()}
+    return `${renderDeepgramUniversalKeyCard()}
+    ${renderLocalSpeechOneClickCard()}
     <div class="card global-services-card">
       <h2>Service Selection <button class="g" id="sync-llm" style="font-size:11px;padding:3px 8px;text-transform:none">↻ Refresh model list</button></h2>
       <div class="note">Pick one provider and one model for each service, then press <b>Save &amp; verify</b> — Local speech can be configured above for standalone tests, but is not supported for Live Bot conversations.</div>
@@ -7738,6 +7826,55 @@
       viciMon.logs = [];
       viciMon.analytics = null;
       await loadViciBridgeStatus();
+      return;
+    }
+
+    if (b.id === 'btn-dg-open-keys') {
+      openKeysModal();
+      return;
+    }
+
+    if (b.id === 'btn-dg-test') {
+      openKeysModal();
+      await testDeepgramModalOrBanner(true);
+      return;
+    }
+
+    if (b.id === 'btn-dg-unified') {
+      const note = document.getElementById('dg-unified-note');
+      const sttProv = S.providers.find((p) => p.kind === 'stt' && p.type === 'deepgram');
+      const ttsProv = S.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram');
+      const llmProv =
+        S.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai') ||
+        S.providers.find((p) => p.kind === 'llm' && DG_LLM_PROVIDER_TYPES.includes(p.type));
+      if (!sttProv || !ttsProv || !llmProv) {
+        if (note) {
+          note.className = 'note wn';
+          note.textContent = '! A Deepgram STT, Deepgram TTS or Deepgram-managed LLM provider is missing. Reload the console to restore the default providers, then try again.';
+        }
+        return;
+      }
+      const ttsModels = String(ttsProv.models || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const ttsModel = ttsModels.includes('flux-haley-en') ? 'flux-haley-en' : ttsModels[0] || 'flux-haley-en';
+      const llmModel = dgLlmModelIdsForType(llmProv.type)[0] || '';
+      S.services = S.services || {};
+      S.services.stt = { providerId: sttProv.id, model: VOICE_AGENT_STT_MODELS[0] };
+      S.services.llm = { providerId: llmProv.id, model: llmModel };
+      S.services.tts = { providerId: ttsProv.id, model: ttsModel };
+      updateHeaderStatus();
+      render();
+      const saved = await commitSave();
+      const after = document.getElementById('dg-unified-note');
+      if (after) {
+        const keyReady = Boolean(secretsStatus?.DEEPGRAM_API_KEY?.configured);
+        after.className = keyReady ? 'note ok' : 'note wn';
+        after.textContent = keyReady
+          ? `✓ All three stages now use Deepgram (STT ${VOICE_AGENT_STT_MODELS[0]} · LLM ${llmModel} · TTS ${ttsModel})${saved ? ' and were saved.' : ' — press Save & verify to persist.'}`
+          : `! Deepgram selected for STT, LLM and TTS${saved ? ' and saved' : ''}, but no DEEPGRAM_API_KEY is saved yet. Click "Manage Deepgram key" to add the one key all three need.`;
+      }
       return;
     }
 

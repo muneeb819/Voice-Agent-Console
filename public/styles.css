@@ -3748,8 +3748,8 @@ header.console-header {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  min-height: 88px;
-  padding: 8px 16px;
+  min-height: 72px;
+  padding: 6px 14px;
 }
 
 .hdr-zone-left {
@@ -3772,8 +3772,12 @@ header.console-header {
 }
 
 .header-brand .brand-mark {
-  width: clamp(156px, 30vw, 216px);
-  height: auto;
+  /* Logo is capped by height so it always fits the 72px header (60px art +
+     12px vertical padding); the 2688:864 banner would otherwise push the
+     header past its min-height. */
+  width: auto;
+  height: 60px;
+  max-width: 260px;
   aspect-ratio: 2688 / 864;
   flex-shrink: 0;
   border-radius: 0;
@@ -4137,8 +4141,9 @@ body.has-unsaved-changes .workspace-stage {
 
 @media (max-width: 520px) {
   .header-brand .brand-mark {
-    width: clamp(144px, 42vw, 184px);
-    height: auto;
+    width: auto;
+    height: clamp(36px, 10vw, 44px);
+    max-width: 184px;
   }
 
   .save-dock {

@@ -4,15 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
-  <title>Sign In — MMA Digital Labs Voice Agent Console</title>
+  <title>Sign In &amp; Sign Up — MMA Digital Labs Voice Agent Console</title>
   <link rel="icon" type="image/jpeg" href="./assets/brand/mma-cyan-signal-icon.jpg" />
   <link rel="alternate icon" href="./assets/brand/mma-cyan-signal-icon.jpg" />
   <link rel="apple-touch-icon" href="./assets/brand/mma-cyan-signal-icon.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./login.css?v=elite-2.36" />
-  <link rel="stylesheet" href="./brand-logos.css?v=elite-2.36" />
+  <link rel="stylesheet" href="./login.css?v=nova-3.1" />
+  <link rel="stylesheet" href="./brand-logos.css?v=nova-3.1" />
+  <link rel="stylesheet" href="./future.css?v=nova-3.1" />
 </head>
 <body>
   <div class="aurora" aria-hidden="true"></div>
@@ -25,14 +26,19 @@
     </header>
 
     <section class="card" aria-labelledby="auth-title">
-      <h1 id="auth-title" class="sr-only">Sign in or create an account</h1>
+      <h1 id="auth-title" class="sr-only">Sign in or sign up</h1>
 
       <div class="tabs" role="tablist" aria-label="Authentication mode">
         <button type="button" class="tab active" role="tab" id="tab-signin"
                 aria-selected="true" aria-controls="signin-form" data-mode="signin">Sign In</button>
         <button type="button" class="tab" role="tab" id="tab-signup"
-                aria-selected="false" aria-controls="signup-form" data-mode="signup">Create Account</button>
+                aria-selected="false" aria-controls="signup-form" data-mode="signup">Sign Up</button>
       </div>
+
+      <!-- The tab strip is the only way to switch between sign-in and sign-up.
+           Explanations about a closed sign-up live here, as text, so the screen
+           never shows two controls that do the same thing. -->
+      <p class="gate-hint" id="fx-gate-hint" hidden></p>
 
       <!-- SIGN IN -->
       <form id="signin-form" class="pane" novalidate aria-labelledby="tab-signin">
@@ -120,7 +126,7 @@
     </div>
   </div>
 
-  <script src="./brand-logos.js?v=elite-2.36"></script>
-  <script src="./login.js?v=elite-2.36"></script>
+  <script src="./brand-logos.js?v=nova-3.1"></script>
+  <script src="./login.js?v=nova-3.1"></script>
 </body>
 </html>

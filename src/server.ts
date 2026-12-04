@@ -55,6 +55,7 @@ import {
   fetchDeepgramVoiceCatalog,
   synthesizeTtsPreview,
 } from './deepgram-catalog';
+import { buildDeepgramServiceStatus } from './deepgram-services';
 import {
   getSecret,
   getSecretsStatus,
@@ -1372,6 +1373,12 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.get('/api/deepgram/llm-models', asyncRoute(async (_req: Request, res: Response) => {
     const models = await fetchDeepgramLlmModels();
     res.json({ ok: true, count: models.length, models });
+  }));
+
+  // One key (DEEPGRAM_API_KEY) covers Listen, Think and Speak. This endpoint
+  // reports how each selected stage is routed and which secret it needs.
+  app.get('/api/deepgram/services', asyncRoute(async (_req: Request, res: Response) => {
+    res.json({ ok: true, ...buildDeepgramServiceStatus(getConsoleState()) });
   }));
 
   app.get('/api/deepgram/sample', asyncRoute(async (req: Request, res: Response) => {

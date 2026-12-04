@@ -98,7 +98,7 @@ async function run() {
 
   // Navigation entries are real anchors with project-relative section URLs.
   const navLinks = [...d.querySelectorAll('#nav a.nav-item')] as HTMLAnchorElement[];
-  assert.equal(navLinks.length, 9, 'Every side-rail section is a link');
+  assert.equal(navLinks.length, 10, 'Every side-rail section is a link');
   for (const link of navLinks) {
     const href = link.getAttribute('href') || '';
     assert(href.startsWith('/Voice-Agent-Console/?tab='), `Link keeps the GitHub Pages subpath: ${href}`);
@@ -146,18 +146,22 @@ async function run() {
   assert.equal(f.state().agents.find((a:any)=>a.id==='a_nova').name, 'Mobile edited bot', 'Explicit Save & Verify commits the edit');
   assert.equal(d.getElementById('save-dock')!.hidden, true, 'Successful save closes the dock');
   assert.equal((d.getElementById('sv') as HTMLButtonElement).disabled, true);
-  // Agent -> campaign assignment, then campaign -> multiple bots.
+  // Bot -> campaign assignment lives only on the Agents tab now, and a bot may
+  // be assigned to several campaigns.
   const agentSelect = d.getElementById('sel-a') as HTMLSelectElement;
   agentSelect.value = 'a_jessica'; change(agentSelect);
-  const campaignCheck = d.querySelector('[data-agent-campaign="c_medicare"]') as HTMLInputElement;
-  campaignCheck.checked = true; change(campaignCheck);
+  for (const agentId of ['a_nova', 'a_jessica']) {
+    if (d.getElementById('sel-a') && (d.getElementById('sel-a') as HTMLSelectElement).value !== agentId) {
+      (d.getElementById('sel-a') as HTMLSelectElement).value = agentId; change(d.getElementById('sel-a')!); await tick();
+    }
+    const campaignCheck = d.querySelector('[data-agent-campaign="c_medicare"]') as HTMLInputElement;
+    campaignCheck.checked = true; change(campaignCheck);
+  }
   assert.equal(d.getElementById('save-dock')!.hidden, false, 'Assignment edits open the explicit save dock');
   click(d.querySelector('[data-t="campaigns"]')!);
   const campaignSelect = d.getElementById('sel-c') as HTMLSelectElement;
   campaignSelect.value = 'c_medicare'; change(campaignSelect);
-  const botCheck = d.querySelector('[data-campaign-agent="a_nova"]') as HTMLInputElement;
-  botCheck.checked = true; change(botCheck);
-  assert.equal((d.getElementById('campaign-primary-agent') as HTMLSelectElement).value, 'a_medicare');
+  assert.equal(d.getElementById('campaign-primary-agent'), null, 'Campaigns tab shows assignments read-only');
   click(d.getElementById('sv')!); await tick();
   const campaign = f.state().campaigns.find((c: any) => c.id === 'c_medicare');
   assert(campaign.agentIds.includes('a_nova') && campaign.agentIds.includes('a_jessica'));
