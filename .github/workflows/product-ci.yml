@@ -26,7 +26,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22.5.0'
+          node-version: '22.5.1' # 22.5.0 has a known npm-breaking bug (npm ci: "Exit handler never called")
           cache: npm
 
       - name: Install locked dependencies
@@ -55,6 +55,28 @@ jobs:
 
       - name: Verify transparent brand assets
         run: python tools/build-brand-assets.py --check
+
+  python-e2e:
+    name: Console and speech integration security tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.5.1'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: speech-service/requirements-test.txt
+      - name: Install console dependencies and build
+        run: npm ci && npm run build
+      - name: Install speech test dependencies
+        run: pip install -r speech-service/requirements-test.txt
+      - name: Run Python security and integration tests
+        run: python -m pytest tests/python-e2e -q
 
   speech-service:
     name: Speech service CPU tests

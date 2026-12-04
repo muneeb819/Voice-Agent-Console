@@ -13,7 +13,7 @@ import { createDefaultState, normalizeState } from '../src/defaults';
 import { loadBundledGreetings } from '../src/greetings';
 import { composeOpening } from '../src/opening';
 import { createServerWithSimulator } from '../src/server';
-import { buildDeepgramSettings } from '../src/settings-builder';
+import { buildAgentSettings } from '../src/settings-builder';
 import { runSimulatedViciBridgeCall } from '../src/vici-loopback-tester';
 
 const root = path.resolve(__dirname, '..');
@@ -67,28 +67,31 @@ async function main() {
   console.log('✓ Exact 1,100-row CSV seed, metadata, SQLite import and static catalog parity');
 
   const defaults = createDefaultState();
-  assert.ok(defaults.agents.every((agent) => agent.randomGreetingEnabled));
+  // Sentinel is an internal QA reviewer with a fixed opening; it is not a
+  // customer-facing call bot and must not draw a random sales greeting.
+  const callAgents = (state: typeof defaults) => state.agents.filter((agent) => agent.id !== 'a_qa');
+  assert.ok(callAgents(defaults).every((agent) => agent.randomGreetingEnabled));
   const oldState: any = structuredClone(defaults);
   for (const agent of oldState.agents) delete agent.randomGreetingEnabled;
   oldState.agents.push({ ...structuredClone(oldState.agents[0]), id: 'new-bot', name: 'New Bot' });
   const migrated = normalizeState(oldState);
-  assert.ok(migrated.agents.every((agent) => agent.randomGreetingEnabled));
+  assert.ok(callAgents(migrated).every((agent) => agent.randomGreetingEnabled));
   migrated.agents[0].randomGreetingEnabled = false;
   assert.equal(normalizeState(migrated).agents[0].randomGreetingEnabled, false);
   const agent = defaults.agents[0], campaign = defaults.campaigns.find((c) => c.agentId === agent.id)!;
   assert.equal(agent.injectCampaignDisclosure, false, 'New agents do not force a recording notice');
-  const preview = buildDeepgramSettings(defaults, agent, campaign);
-  const withVariation = buildDeepgramSettings(defaults, agent, campaign, { greetingText: rows[0].greeting_text });
+  const preview = buildAgentSettings(defaults, agent, campaign);
+  const withVariation = buildAgentSettings(defaults, agent, campaign, { greetingText: rows[0].greeting_text });
   assert.equal(preview.agent.greeting, agent.greeting);
   assert.equal(withVariation.agent.greeting, composeOpening(agent.greeting, rows[0].greeting_text, false, campaign.disclosure));
   assert.ok(!withVariation.agent.greeting.includes(rows[0].greeting_text), 'Never append a complete extra greeting');
-  assert.equal(buildDeepgramSettings(defaults, { ...agent, randomGreetingEnabled: false }, campaign,
+  assert.equal(buildAgentSettings(defaults, { ...agent, randomGreetingEnabled: false }, campaign,
     { greetingText: rows[0].greeting_text }).agent.greeting, preview.agent.greeting);
   const optedIn = { ...agent, injectCampaignDisclosure: true };
-  assert.equal(buildDeepgramSettings(defaults, optedIn, campaign, { greetingText: rows[0].greeting_text }).agent.greeting,
+  assert.equal(buildAgentSettings(defaults, optedIn, campaign, { greetingText: rows[0].greeting_text }).agent.greeting,
     `${campaign.disclosure} ${withVariation.agent.greeting}`);
   const alreadyDisclosed = { ...agent, injectCampaignDisclosure: true, greeting: `${campaign.disclosure} ${agent.greeting}` };
-  assert.equal(buildDeepgramSettings(defaults, alreadyDisclosed, campaign).agent.greeting,
+  assert.equal(buildAgentSettings(defaults, alreadyDisclosed, campaign).agent.greeting,
     `${campaign.disclosure} ${agent.greeting}`);
   console.log('✓ Default rotation, saved-opening fallback and optional notice without a second greeting');
 
@@ -137,12 +140,12 @@ async function main() {
 
   const state = getConsoleState();
   const sttProvider = state.providers.find((provider) => provider.kind === 'stt')!;
-  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'open_ai')!;
-  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'deepgram')!;
+  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'google')!;
+  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: sttProvider.id, model: 'nova-3' },
-    llm: { providerId: llmProvider.id, model: 'gpt-4o-mini' },
-    tts: { providerId: ttsProvider.id, model: 'aura-2-thalia-en' },
+    stt: { providerId: sttProvider.id, model: 'large-v3-turbo' },
+    llm: { providerId: llmProvider.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: ttsProvider.id, model: 'af_heart' },
   };
   const a1 = state.agents.find((a) => a.id === 'a1')!;
   const liveCampaign = state.campaigns.find((entry) => entry.agentId === a1.id) || state.campaigns[0];
@@ -155,6 +158,8 @@ async function main() {
   }
   a1.greeting = 'Hello {{first_name}}, from the example team.';
   a1.randomGreetingEnabled = true;
+  // This fixture tests the shared-library path with the speak-after-one-second opening.
+  for (const bot of state.agents as any[]) bot.flow = { ...(bot.flow || {}), waitForHello: false, greetingLines: '' };
   a1.injectCampaignDisclosure = true;
   saveConsoleState(state, 'Greeting integration fixture');
   const savedState = getConsoleState();
@@ -198,9 +203,9 @@ async function main() {
     });
   });
   await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
-  const oldEnv = { key: process.env.DEEPGRAM_API_KEY, url: process.env.DEEPGRAM_AGENT_URL, allowed: process.env.BRIDGE_ALLOWED_IPS };
+  const oldEnv = { key: process.env.DEEPGRAM_API_KEY, url: process.env.VOICE_AGENT_URL, allowed: process.env.BRIDGE_ALLOWED_IPS };
   process.env.DEEPGRAM_API_KEY = 'synthetic-greetings-key';
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(provider.address() as any).port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(provider.address() as any).port}/agent`;
   process.env.BRIDGE_ALLOWED_IPS = '*';
   const { server, viciBridge } = createServerWithSimulator({ enableBridge: true, host: 'localhost', audioSocketPort: 0, sipPort: 0 });
   await viciBridge!.start();
@@ -215,7 +220,7 @@ async function main() {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/simulator`);
     ws.on('message', (data, binary) => { if (!binary) events.push(JSON.parse(data.toString())); });
     await new Promise<void>((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-    ws.send(JSON.stringify({ type: 'start', agentId, campaignId: sessionCampaign.id, upstreamMode: 'deepgram',
+    ws.send(JSON.stringify({ type: 'start', agentId, campaignId: sessionCampaign.id, upstreamMode: 'own',
       lead: { first_name: 'Example', state: 'TX', lead_id: '123' } }));
     const started = await waitFor(events, (event) => event.type === 'session_started', 'session start');
     const received = settingsReceived[index];
@@ -310,7 +315,7 @@ async function main() {
     provider.close();
     await viciBridge!.stop();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    for (const [name, value] of Object.entries({ DEEPGRAM_API_KEY: oldEnv.key, DEEPGRAM_AGENT_URL: oldEnv.url, BRIDGE_ALLOWED_IPS: oldEnv.allowed })) {
+    for (const [name, value] of Object.entries({ DEEPGRAM_API_KEY: oldEnv.key, VOICE_AGENT_URL: oldEnv.url, BRIDGE_ALLOWED_IPS: oldEnv.allowed })) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }

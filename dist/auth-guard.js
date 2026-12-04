@@ -26,6 +26,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const net_1 = __importDefault(require("net"));
 const env_store_1 = require("./env-store");
 const user_store_1 = require("./user-store");
+const auth_levels_1 = require("./auth-levels");
 const SESSION_COOKIE_NAME = 'vac_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 let userCountCache = { value: 0, at: 0 };
@@ -345,6 +346,13 @@ function apiAuthMiddleware(req, res, next) {
     // Co-located Asterisk dialplan CURL() pre-call registration whitelist
     if (p === '/vici/register-call' || p === '/vici/precall') {
         const peerIp = req.socket?.remoteAddress || req.ip;
+        // If an explicit read-only viewer session is presented, enforce RBAC
+        // rather than letting a viewer mutate bridge state via the PBX loopback exemption.
+        const viewerUser = getAuthenticatedUser(req);
+        if (viewerUser && (0, auth_levels_1.levelOf)(viewerUser.role) <= auth_levels_1.LEVELS.viewer && req.method !== 'GET' && req.method !== 'HEAD') {
+            res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'This account has read-only access.' });
+            return;
+        }
         // Proxy requests must authenticate; a public reverse proxy may itself
         // connect from loopback and must not inherit the local PBX exemption.
         if (!hasForwardingHeaders(req) && isBridgePeerIpAllowed(peerIp) &&
@@ -366,17 +374,40 @@ function apiAuthMiddleware(req, res, next) {
             p === '/vici/release-bundle' ||
             p === '/functions/test-webhook' ||
             p === '/speech-service/activate' ||
+            (p.startsWith('/screening/') && req.method !== 'GET' && req.method !== 'HEAD') ||
             p === '/speech-service/test' ||
+            p === '/gemini/verify' ||
             p === '/vici/verify' ||
-            p === '/deepgram/verify' ||
+            p === '/vici/carrier/compare' ||
+            p === '/vici/dialer-import' ||
+            p === '/vici/dialer-config' ||
+            p === '/vici/sip/reload' ||
+            p.startsWith('/assistant/') ||
+            p === '/vici/predeploy-test' ||
+            p === '/vici/carrier/check' ||
+            p === '/vici/api-user' ||
+            p === '/rds/config' ||
+            p === '/rds/test' ||
+            p === '/rds/backfill' ||
+            (p === '/bot-sleep' && req.method !== 'GET' && req.method !== 'HEAD') ||
             (p === '/speech-service/status' && (req.query.url !== undefined || req.query.apiKey !== undefined)) ||
-            /^\/vici\/calls\/[^/]+\/(?:hangup|transfer)$/.test(p);
+            /^\/vici\/calls\/[^/]+\/(?:hangup|transfer)$/.test(p) ||
+            (p === '/simulator/logs' && req.method === 'DELETE') ||
+            (/^\/simulator\/recordings\/[^/]+$/.test(p) && (req.method === 'DELETE' || req.method === 'PUT')) ||
+            (p === '/vici/logs' && req.method === 'DELETE') ||
+            ((p === '/voice-clone' ||
+                p === '/voice-clone/expressive' ||
+                p === '/voice-clone/preview' ||
+                p === '/voice-clone/use' ||
+                /^\/voice-clone\/[^/]+\/[^/]+$/.test(p)) &&
+                req.method !== 'GET' &&
+                req.method !== 'HEAD');
         const readOnly = req.method === 'GET' || req.method === 'HEAD';
-        if (adminOnly && role !== 'owner' && role !== 'admin') {
+        if (adminOnly && (0, auth_levels_1.levelOf)(role) < auth_levels_1.LEVELS.admin) {
             res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Administrator permission required.' });
             return;
         }
-        if (role === 'viewer' && !readOnly) {
+        if ((0, auth_levels_1.levelOf)(role) <= auth_levels_1.LEVELS.viewer && !readOnly) {
             res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'This account has read-only access.' });
             return;
         }

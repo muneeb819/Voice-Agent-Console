@@ -17,7 +17,7 @@ const MAX_STORED_RECORDINGS = 200;
 /**
  * Timeline-accurate 8000 Hz 16-bit Stereo WAV Call Recorder:
  * - Left Channel  (Ch 0): Caller (VICIdial / Asterisk leg)
- * - Right Channel (Ch 1): AI Voice Agent (Deepgram TTS leg, barge-in aware)
+ * - Right Channel (Ch 1): AI Voice Agent (speech service TTS leg, barge-in aware)
  */
 class StereoCallRecorder8k {
     startedAtMs;

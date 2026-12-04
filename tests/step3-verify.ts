@@ -20,12 +20,12 @@ function assert(cond: unknown, msg: string): void {
 function configureTestServices() {
   const state = getConsoleState();
   const stt = state.providers.find((p) => p.kind === 'stt')!;
-  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai')!;
-  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
+  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google')!;
+  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: stt.id, model: 'flux-general-multi' },
-    llm: { providerId: llm.id, model: 'gpt-4o-mini' },
-    tts: { providerId: tts.id, model: 'flux-haley-en' },
+    stt: { providerId: stt.id, model: 'large-v3-turbo' },
+    llm: { providerId: llm.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: tts.id, model: 'af_heart' },
   };
   if (!state.agents.length || !state.campaigns.length) throw new Error('Bridge test fixture requires at least one agent and campaign.');
   for (const campaign of state.campaigns) {

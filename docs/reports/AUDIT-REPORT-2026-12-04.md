@@ -86,3 +86,19 @@ These exist on `origin/main` and are the supported way to update an EC2/ViciBox 
 3. **Option C — Emergency-only:** tag and deploy this branch directly to EC2 with the existing `deploy/vicibox-install.sh` flow. It works, but misses 261 commits of fixes and upstream deployment tooling; do not move `main`.
 
 Option A is the only path that both updates `main` and preserves the upstream audit trail.
+
+## 7. Resolution — Option B executed on this branch
+
+The owner chose **Option B**: merge `origin/main` and re-port the Deepgram engine on top of the newer architecture. State after the port:
+
+- `origin/main` (`a761068`) merged into `deploy/pbx-live-20261119`; all 30 conflicts resolved in favour of upstream, then the local features re-added.
+- New `src/deepgram-settings.ts` builds the Voice Agent wire settings and connection details (URL, `Authorization: Token …`, provider/model routing) for the Deepgram engine.
+- `src/env-store.ts` again manages `DEEPGRAM_API_KEY` and exposes `verifyDeepgramConnection()` (REST `/v1/projects`, TTS `/v2/speak`, Voice Agent WS handshake).
+- `src/vici-bridge.ts` and `src/live-simulator.ts` select the Deepgram engine when STT **and** TTS are Deepgram providers; the local speech-service engine stays the default.
+- `src/defaults.ts` preserves saved Deepgram providers through `normalizeState()` so the routing survives reloads (upstream previously dropped them).
+- `src/server.ts` adds `GET /api/deepgram/services`, `POST /api/deepgram/verify` and `POST /api/deepgram/enable` (viewer-blocked).
+- `public/app.js` (and `docs/app.js` via `npm run sync:static`) gains the "Deepgram — One Universal Key" card: per-stage status, one-click routing, key verification and an API Keys shortcut.
+- `tests/step1-verify.ts` and `tests/step2-verify.ts` updated: the Deepgram key is a managed optional key, Deepgram routing survives normalization, and `/api/deepgram/services` reports all three stages.
+- `.env.example` and `README.md` document the optional engine and the single-key contract.
+
+Remaining gaps are unchanged from §4: the ported PBX Live / Medicare KB / SQL Server modules still lack automated coverage, and the Windows-only `EPERM` suites (`security`, `backend-audit`, `account-lifecycle`) must be validated on Linux CI.

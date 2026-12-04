@@ -9,7 +9,7 @@ import { getConsoleState, saveConsoleState } from '../src/db';
 import { DATA_DIR } from '../src/data-paths';
 import { createDefaultState } from '../src/defaults';
 import { createServerWithSimulator } from '../src/server';
-import { buildDeepgramSettings, validateAgent } from '../src/settings-builder';
+import { buildAgentSettings, validateAgent } from '../src/settings-builder';
 import { isBridgePeerIpAllowed } from '../src/auth-guard';
 import { canonicalUuidToBytes, VicidialBridgeService } from '../src/vici-bridge';
 
@@ -20,12 +20,12 @@ function assert(cond: unknown, msg: string): void {
 function configureTestServices() {
   const state = getConsoleState();
   const stt = state.providers.find((p) => p.kind === 'stt')!;
-  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai')!;
-  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
+  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google')!;
+  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: stt.id, model: 'flux-general-multi' },
-    llm: { providerId: llm.id, model: 'gpt-4o-mini' },
-    tts: { providerId: tts.id, model: 'flux-haley-en' },
+    stt: { providerId: stt.id, model: 'large-v3-turbo' },
+    llm: { providerId: llm.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: tts.id, model: 'af_heart' },
   };
   if (!state.agents.length || !state.campaigns.length) throw new Error('Step 4 fixture requires at least one agent and campaign.');
   for (const campaign of state.campaigns) {
@@ -275,8 +275,8 @@ async function run() {
       });
       await new Promise<void>((r) => holdHttp.listen(0, 'localhost', () => r()));
       const holdPort = (holdHttp.address() as net.AddressInfo).port;
-      const savedAgentUrl = process.env.DEEPGRAM_AGENT_URL;
-      process.env.DEEPGRAM_AGENT_URL = `ws://localhost:${holdPort}/v1/agent/converse`;
+      const savedAgentUrl = process.env.VOICE_AGENT_URL;
+      process.env.VOICE_AGENT_URL = `ws://localhost:${holdPort}/v1/agent/converse`;
 
       try {
         const reg1 = viciBridge.registerPreCall({
@@ -317,8 +317,8 @@ async function run() {
         assert(viciBridge.getStatus().activeCallsCount === 0, 'Expected activeCallsCount === 0 after force hangup');
         console.log(`✓ [4/8] Live Supervisor call intervention (POST /api/vici/calls/:id/hangup) verified`);
       } finally {
-        if (savedAgentUrl === undefined) delete process.env.DEEPGRAM_AGENT_URL;
-        else process.env.DEEPGRAM_AGENT_URL = savedAgentUrl;
+        if (savedAgentUrl === undefined) delete process.env.VOICE_AGENT_URL;
+        else process.env.VOICE_AGENT_URL = savedAgentUrl;
         holdHttp.closeAllConnections?.();
         holdHttp.close();
       }
@@ -458,7 +458,7 @@ async function run() {
         normalizedTarList.includes(`${archiveRoot}/dist/server.js`) &&
         normalizedTarList.includes(`${archiveRoot}/dist/opening.js`) &&
         normalizedTarList.includes(`${archiveRoot}/public/opening.js`) &&
-        normalizedTarList.includes(`${archiveRoot}/opening-test-results.md`) &&
+        normalizedTarList.includes(`${archiveRoot}/docs/reports/opening-test-results.md`) &&
         normalizedTarList.includes(`${archiveRoot}/vicibox-production-runbook.md`),
       'Release tarball is missing a required installer, runtime, opening helper, runbook, or test-results document'
     );
@@ -500,12 +500,11 @@ async function run() {
       medChecks.filter((c) => c.level === 'er').length === 0,
       `Expected 0 pre-flight errors on Medicare agent, got: ${JSON.stringify(medChecks.filter((c) => c.level === 'er'))}`
     );
-    const medSettings = buildDeepgramSettings(mergedState, medAgent, medCamp);
+    const medSettings = buildAgentSettings(mergedState, medAgent, medCamp);
     assert(
-      medSettings.agent.listen.provider.model === 'flux-general-multi' &&
-        Array.isArray(medSettings.agent.listen.provider.language_hints) &&
-        medSettings.agent.listen.provider.language_hints.includes('es'),
-      'Expected flux-general-multi with Spanish language_hints for Scenario A Language Barrier detection'
+      medSettings.agent.listen.provider.type === 'speech_service' &&
+        medSettings.agent.listen.provider.model === 'large-v3-turbo',
+      'Expected the self-hosted speech service (large-v3-turbo) to listen for Scenario A'
     );
     const medDispoFn = medSettings.agent.think.functions.find((f: any) => f.name === 'set_disposition');
     assert(
@@ -664,8 +663,8 @@ async function run() {
 
     // 11. Verify Executive Command & Console Quality Dashboard, logo-only header, rail utilities, save dock, transparent login logo & demo tunnel API
     assert(
-      signupHtml.includes('id="login-brand-plaque"') && signupHtml.includes('mma-cyan-signal.webp'),
-      'Expected login/signup page to include the transparent MMA logo plaque (#login-brand-plaque + WebP)'
+      signupHtml.includes('id="login-brand-plaque"') && signupHtml.includes('mma-atelier-logo.png'),
+      'Expected login/signup page to include the transparent house crest (#login-brand-plaque + PNG)'
     );
     assert(
       authedRootHtml.includes('<main id="m"') &&
@@ -830,12 +829,12 @@ async function run() {
       assert(
         actJson.ok === true &&
           actJson.state?.services?.stt?.providerId === 's_local' &&
+          actJson.state?.services?.stt?.model === 'large-v3-turbo' &&
           actJson.state?.services?.tts?.providerId === 't_local' &&
           actJson.state?.services?.tts?.model === 'af_bella' &&
           actJson.counts?.er === 0,
-        `Expected s_local + t_local (af_bella) with 0 validation errors, got er=${actJson.counts?.er}`
+        `Expected the speech service to listen (s_local) and speak with the t_local (af_bella) voice with 0 validation errors, got stt=${actJson.state?.services?.stt?.providerId}/${actJson.state?.services?.stt?.model} er=${actJson.counts?.er}`
       );
-
       const prevRes = await fetch(`${httpBase}/api/tts/preview`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: signedInCookie },
@@ -896,7 +895,7 @@ async function run() {
           let audioBytes = 0;
           let transcript = false;
           const timer = setTimeout(() => { ws.close(); reject(new Error('Simulator rejection timed out')); }, 5000);
-          ws.on('open', () => ws.send(JSON.stringify({ type: 'start', agentId: 'a_medicare', campaignId: fixture.medicareCampaignId, bandwidth: 'wideband' })));
+          ws.on('open', () => ws.send(JSON.stringify({ type: 'start', agentId: 'a_medicare', campaignId: fixture.medicareCampaignId, upstreamMode: 'sandbox', bandwidth: 'wideband' })));
           ws.on('message', (data, isBinary) => {
             if (isBinary) { audioBytes += (data as Buffer).length; return; }
             const m = JSON.parse(data.toString());
@@ -908,10 +907,10 @@ async function run() {
           ws.on('error', (err) => { clearTimeout(timer); reject(err); });
         }
       );
-      assert(simStreamCheck.errorCode === 'LOCAL_SPEECH_AGENT_UNAVAILABLE', 'Expected local speech rejection');
+      assert(['SANDBOX_UNAVAILABLE', 'CAMPAIGN_NOT_READY'].includes(simStreamCheck.errorCode), `Expected scripted-mode rejection, got ${simStreamCheck.errorCode}`);
       assert(!simStreamCheck.started && simStreamCheck.audioBytes === 0 && !simStreamCheck.transcript,
-        'Unsupported local speech must not produce a started session, audio or transcript');
-      console.log('✓ [13/13] First-party HTTPS cookies & honest local speech simulator rejection verified');
+        'A scripted sandbox must not produce a started session, audio or transcript');
+      console.log('✓ [13/13] First-party HTTPS cookies & honest scripted-mode simulator rejection verified');
     } finally {
       await fetch(`${httpBase}/api/state`, {
         method: 'PUT',

@@ -1,0 +1,27 @@
+# CPU-only deployment (no NVIDIA GPU needed). Measured on 2 vCPUs: see docs/CPU_DEPLOY.md.
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml --profile tls up -d --build
+services:
+  api:
+    build:
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cpu
+    environment:
+      SPEECH_STT_DEVICE: cpu
+      SPEECH_STT_COMPUTE_TYPE: int8
+      SPEECH_TTS_DEVICE: cpu
+      SPEECH_STT_BATCH_SIZE: "0"
+      # small = multilingual (code-mixing), ~1.6-1.9 s per answer on 2 vCPU.
+      # English-only and fastest: base.en (~0.5 s). With 8+ vCPU: large-v3-turbo is affordable.
+      SPEECH_STT_MODEL: ${SPEECH_STT_MODEL:-small}
+      SPEECH_STT_CPU_THREADS: ${SPEECH_STT_CPU_THREADS:-4}
+    deploy: !reset {}
+  clone:
+    build:
+      args:
+        CLONE_TORCH_INDEX: https://download.pytorch.org/whl/cpu
+    environment:
+      CLONE_DEVICE: cpu
+      CLONE_CPU_THREADS: ${CLONE_CPU_THREADS:-4}
+    # CPU cloning is ~8-12x slower than real time on 2 cores: pre-render fixed lines
+    # (POST /v1/voices/{id}/prerender) and only names/amounts are generated live. See docs/CPU_DEPLOY.md.
+    deploy: !reset {}

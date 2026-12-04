@@ -1,12 +1,80 @@
 import { Agent,  AgentBehavior, AgentFunction, Campaign, ConsoleState, Provider } from './types';
 import { migrateStockMedicarePrompt, migrateStockOpening } from './opening';
-import { migrateLegacyQualificationPrompt, migrateLegacyCampaignRules, defaultSelfIntro, migrateLegacySelfIntro } from './persona';
-import { normalizeCampaignAgents } from './campaign-assignment';
+import { migrateLegacyQualificationPrompt, migrateLegacyCampaignRules, defaultSelfIntro, migrateLegacySelfIntro, FLOW_DEFAULTS } from './persona';
 
-// Deepgram Voice Agent listens with either Nova (general purpose) or Flux v2.
-// The Voice Agent's own verified baseline is Nova-3; Flux models remain available.
-export const VOICE_AGENT_STT_MODELS = ['nova-3', 'flux-general-en', 'flux-general-multi'] as const;
-export type VoiceAgentSttModel = (typeof VOICE_AGENT_STT_MODELS)[number];
+export const DEFAULT_SPEAKING_STYLE = FLOW_DEFAULTS.speakingStyle;
+export const DEFAULT_GREETING_LINES = FLOW_DEFAULTS.greetingLines;
+const DEFAULT_REPEAT_LINE = FLOW_DEFAULTS.repeatLine;
+const DEFAULT_NO_ANSWER_LINE = FLOW_DEFAULTS.noAnswerLine;
+import { assignCampaignSlots, normalizeCampaignAgents } from './campaign-assignment';
+import { normalizeBargeInPct, presetForPct } from './barge-in';
+import { SENTINEL_QA_AGENT, SENTINEL_QA_TESTS } from './sentinel-qa';
+import { isValidVoiceId } from './voice-pick';
+import { normalizeLinePersonas } from './line-personas';
+
+
+export function normalizeProfile(raw: any): import('./types').AgentProfile | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v : '').trim().slice(0, max);
+  const level = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(5, Math.max(1, n)) : 3; };
+  return {
+    role: text(raw.role, 120),
+    company: text(raw.company, 120),
+    age: text(raw.age, 30),
+    gender: text(raw.gender, 30),
+    toneNotes: text(raw.toneNotes, 400),
+    accent: text(raw.accent, 80),
+    warmth: level(raw.warmth),
+    energy: level(raw.energy),
+    campaignId: text(raw.campaignId, 80),
+    locked: Boolean(raw.locked),
+  };
+}
+
+function normalizeFlow(raw: any, skillsDefault = true): import('./types').AgentFlow {
+  const f = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const text = (v: unknown, fallback: string, max: number) => (typeof v === 'string' ? v : fallback).slice(0, max);
+  const num = (v: unknown, fallback: number, min: number, max: number) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback; };
+  return {
+    waitForHello: f.waitForHello !== undefined ? Boolean(f.waitForHello) : true,
+    waitForHelloSec: Math.round(num(f.waitForHelloSec, 3, 1, 10) * 10) / 10,
+    noAnswerLine: text(f.noAnswerLine, DEFAULT_NO_ANSWER_LINE, 200),
+    noAnswerRepeats: Math.round(num(f.noAnswerRepeats, 2, 0, 5)),
+    greetingLines: text(f.greetingLines, DEFAULT_GREETING_LINES, 20000),
+    greetingMaxWords: Math.round(num(f.greetingMaxWords, 20, 5, 40)),
+    introLine: text(f.introLine, '', 600),
+    transferOnYes: Boolean(f.transferOnYes),
+    repeatLine: text(f.repeatLine, DEFAULT_REPEAT_LINE, 300),
+    voiceDeliveryEnabled: f.voiceDeliveryEnabled !== undefined ? Boolean(f.voiceDeliveryEnabled) : true,
+    // On for every bot (new, duplicated and saved) unless the operator turns it off. The QA reviewer (a_qa) never takes calls, so it starts off.
+    defaultSkillsEnabled: f.defaultSkillsEnabled !== undefined ? Boolean(f.defaultSkillsEnabled) : skillsDefault,
+    // Every bot gets the default delivery guidance until it is edited; a blank box restores it.
+    voiceDelivery: (typeof f.voiceDelivery === 'string' && f.voiceDelivery.trim() ? f.voiceDelivery : FLOW_DEFAULTS.voiceDelivery).slice(0, 3000),
+  };
+}
+
+/**
+ * A saved text field: keeps real text (and finite numbers), and falls back for
+ * blanks and junk types such as [] or {} that a damaged file can contain.
+ * String([]) would otherwise turn into "" and be replaced on the next save.
+ */
+function textOr(value: unknown, fallback: string): string {
+  if (typeof value === 'string') return value.trim() ? value : fallback;
+  if (typeof value === 'number' && Number.isFinite(value) && value !== 0) return String(value);
+  if (typeof value === 'boolean' && value) return String(value);
+  return fallback;
+}
+
+// SIP configuration is interpolated into raw UDP headers, so never let control
+// characters, quotes or angle brackets reach the registrar client. These are
+// deliberately conservative allowlists rather than an escaping scheme.
+function cleanSipUser(value: unknown, maxLength = 128): string {
+  return String(value ?? '').replace(/[^A-Za-z0-9+._=-]/g, '').slice(0, maxLength);
+}
+
+function cleanSipHost(value: unknown, maxLength = 255): string {
+  return String(value ?? '').trim().replace(/[^A-Za-z0-9.\-:[\]]/g, '').slice(0, maxLength);
+}
 
 export const MISSING_CAMPAIGN_RULES = 'REVIEW REQUIRED: Add and review campaign-specific compliance and call rules before deployment.';
 
@@ -33,19 +101,6 @@ export const SPEECH_SERVICE_DEFAULT_VOICES = [
   'bm_george',
 ] as const;
 
-export function defaultVoiceAgentSttModel(language?: string): VoiceAgentSttModel {
-  // Nova-3 is multilingual and is the Voice Agent API's default listen model.
-  void language;
-  return 'nova-3';
-}
-
-export function normalizeVoiceAgentSttModel(model: unknown, language?: string): VoiceAgentSttModel {
-  const value = String(model || '').trim();
-  return VOICE_AGENT_STT_MODELS.includes(value as VoiceAgentSttModel)
-    ? (value as VoiceAgentSttModel)
-    : defaultVoiceAgentSttModel(language);
-}
-
 export function defaultSelfIntroForAgent(id: string, name: string): string {
   return defaultSelfIntro(id, name);
 }
@@ -69,6 +124,16 @@ const makeProvider = (
   mk: 'model',
   ...overrides,
 });
+
+/** Default hard call-length limit (seconds). 0 disables; otherwise 30-900. */
+export const DEFAULT_MAX_CALL_SEC = 70;
+export function normalizeMaxCallSec(value: unknown): number {
+  if (value === undefined || value === null || value === '') return DEFAULT_MAX_CALL_SEC;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return DEFAULT_MAX_CALL_SEC;
+  if (n === 0) return 0;
+  return Math.min(900, Math.max(30, Math.round(n)));
+}
 
 const makeFn = (
   id: string,
@@ -94,7 +159,19 @@ const objSchema = (properties: Record<string, unknown>, required: string[] = [])
   required,
 });
 
-export const DEEPGRAM_MANAGED_LLM_CATALOG: Array<{ id: string; name: string; provider: string }> = [
+/**
+ * Language models a bot can think with. Google Gemini is the primary; OpenAI and Groq are optional extras.
+ * All three speak the OpenAI-compatible chat protocol the own voice engine uses.
+ */
+export const LLM_MODEL_CATALOG: Array<{ id: string; name: string; provider: string }> = [
+  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'google' },
+  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', provider: 'google' },
+  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', provider: 'google' },
+  { id: 'gemini-3-flash-preview', name: 'Gemini 3.0 Flash Preview', provider: 'google' },
+  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', provider: 'google' },
+  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro Preview', provider: 'google' },
+  { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'google' },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' },
   { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'open_ai' },
   { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', provider: 'open_ai' },
   { id: 'gpt-4.1-nano', name: 'GPT-4.1 nano', provider: 'open_ai' },
@@ -109,48 +186,41 @@ export const DEEPGRAM_MANAGED_LLM_CATALOG: Array<{ id: string; name: string; pro
   { id: 'gpt-5.4-nano', name: 'GPT-5.4 nano', provider: 'open_ai' },
   { id: 'gpt-5.4', name: 'GPT 5.4', provider: 'open_ai' },
   { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'open_ai' },
-  { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', provider: 'open_ai' },
-  { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'open_ai' },
-  { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'open_ai' },
-  { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', provider: 'anthropic' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic' },
-  { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', provider: 'anthropic' },
-  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', provider: 'anthropic' },
-  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', provider: 'anthropic' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' },
-  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'google' },
-  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', provider: 'google' },
-  { id: 'gemini-3-flash-preview', name: 'Gemini 3.0 Flash Preview', provider: 'google' },
-  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', provider: 'google' },
-  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro Preview', provider: 'google' },
-  { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'google' },
-  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', provider: 'google' },
   { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', provider: 'groq' },
-  { id: 'nvidia/nemotron-3.5-lightning-30b-a3b', name: 'Nemotron 3.5 Lightning 30B A3B', provider: 'nvidia' },
+  { id: 'openai/gpt-oss-120b', name: 'GPT OSS 120B', provider: 'groq' },
+  { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', provider: 'groq' },
 ];
 
-export const DEEPGRAM_LLM_PROVIDERS = ['open_ai', 'anthropic', 'google', 'groq', 'nvidia'] as const;
+export const LLM_PROVIDER_TYPES = ['google', 'open_ai', 'groq'] as const;
 
-export function deepgramModelsForProviderType(providerType: string): string[] {
-  return DEEPGRAM_MANAGED_LLM_CATALOG.filter((m) => m.provider === providerType).map((m) => m.id);
+export function llmModelsForProviderType(providerType: string): string[] {
+  return LLM_MODEL_CATALOG.filter((m) => m.provider === providerType).map((m) => m.id);
 }
+
+/** The default selection on a fresh install: the self-hosted speech service plus Google Gemini. */
+export const DEFAULT_SERVICES = {
+  stt: { providerId: 's_local', model: 'large-v3-turbo' },
+  llm: { providerId: 'l3', model: 'gemini-2.5-flash' },
+  tts: { providerId: 't_local', model: 'af_heart' },
+} as const;
 
 export function createDefaultState(): ConsoleState {
   return {
     version: 5,
+    campaignSlotSeq: 4, // four built-in campaigns use slots 1-4
+    seededBuiltins: [...SEEDED_BUILTIN_BOTS, BUILTIN_RESTORE_MARK],
     updatedAt: new Date().toISOString(),
-    // Intentionally unset: an operator must select and save one global provider/model per service.
+    // Own voice engine by default: self-hosted speech service for listening and speaking, Google Gemini for thinking.
     services: {
-      stt: { providerId: '', model: '' },
-      llm: { providerId: '', model: '' },
-      tts: { providerId: '', model: '' },
+      stt: { ...DEFAULT_SERVICES.stt },
+      llm: { ...DEFAULT_SERVICES.llm },
+      tts: { ...DEFAULT_SERVICES.tts },
     },
     providers: [
-      makeProvider('s1', 'stt', 'Deepgram STT', 'deepgram', VOICE_AGENT_STT_MODELS.join(',')),
       makeProvider(
         's_local',
         'stt',
-        'Local Speech Service (Faster-Whisper)',
+        'Self-hosted Speech Service (Faster-Whisper)',
         'speech_service',
         SPEECH_SERVICE_STT_MODELS.join(','),
         {
@@ -158,46 +228,13 @@ export function createDefaultState(): ConsoleState {
           headers: '{"Authorization":"Bearer {{SPEECH_SERVICE_API_KEY}}"}',
         }
       ),
-      makeProvider(
-        'l1',
-        'llm',
-        'OpenAI (Deepgram Managed)',
-        'open_ai',
-        'gpt-4o-mini,gpt-4.1-mini,gpt-4.1-nano,gpt-4.1,gpt-4o,gpt-5-mini,gpt-5-nano,gpt-5,gpt-5.1,gpt-5.2,gpt-5.4-mini,gpt-5.4-nano,gpt-5.4,gpt-5.5,gpt-5.6-luna,gpt-5.6-terra,gpt-6-luna'
-      ),
-      makeProvider(
-        'l2',
-        'llm',
-        'Anthropic Claude (Deepgram Managed)',
-        'anthropic',
-        'claude-haiku-4-5,claude-haiku-5-5,claude-sonnet-4-5,claude-sonnet-4-6,claude-sonnet-5,claude-sonnet-5-5'
-      ),
-      makeProvider(
-        'l3',
-        'llm',
-        'Google Gemini (Deepgram Managed)',
-        'google',
-        'gemini-2.5-flash,gemini-2.5-flash-lite,gemini-3-flash-preview,gemini-3.1-flash-lite,gemini-3.1-pro-preview,gemini-3.5-flash,gemini-3.8-flash'
-      ),
-      makeProvider('l4', 'llm', 'Groq OSS (Deepgram Managed)', 'groq', 'openai/gpt-oss-20b'),
-      makeProvider(
-        'l5',
-        'llm',
-        'NVIDIA Nemotron (Deepgram Managed)',
-        'nvidia',
-        'nvidia/nemotron-3.5-lightning-30b-a3b'
-      ),
-      makeProvider(
-        't1',
-        'tts',
-        'Deepgram TTS (Flux v2 & Aura v1)',
-        'deepgram',
-        'flux-kit-en,flux-haley-en,flux-alexis-en,flux-sienna-en,flux-miles-en,aura-2-thalia-en,aura-2-andromeda-en,aura-2-apollo-en,aura-stella-en'
-      ),
+      makeProvider('l3', 'llm', 'Google Gemini', 'google', llmModelsForProviderType('google').join(',')),
+      makeProvider('l1', 'llm', 'OpenAI (optional)', 'open_ai', llmModelsForProviderType('open_ai').join(',')),
+      makeProvider('l4', 'llm', 'Groq (optional)', 'groq', llmModelsForProviderType('groq').join(',')),
       makeProvider(
         't_local',
         'tts',
-        'Local Speech Service (Kokoro 82M + Clone)',
+        'Self-hosted Speech Service (Kokoro 82M + Clone)',
         'speech_service',
         SPEECH_SERVICE_DEFAULT_VOICES.join(','),
         {
@@ -269,6 +306,7 @@ export function createDefaultState(): ConsoleState {
         behavior: {
           bargeIn: 'instant',
           bargeInSensitivity: 'balanced',
+          bargeInSensitivityPct: 50,
           latencyProfile: 'ultra',
           expressionStyle: 'warm_empathetic',
           vocalGestures: true,
@@ -346,6 +384,7 @@ export function createDefaultState(): ConsoleState {
         behavior: {
           bargeIn: 'instant',
           bargeInSensitivity: 'balanced',
+          bargeInSensitivityPct: 50,
           latencyProfile: 'ultra',
           expressionStyle: 'warm_empathetic',
           vocalGestures: true,
@@ -398,6 +437,7 @@ export function createDefaultState(): ConsoleState {
         behavior: {
           bargeIn: 'instant',
           bargeInSensitivity: 'balanced',
+          bargeInSensitivityPct: 50,
           latencyProfile: 'ultra',
           expressionStyle: 'energetic_upbeat',
           vocalGestures: true,
@@ -405,7 +445,7 @@ export function createDefaultState(): ConsoleState {
           selfIntro: defaultSelfIntroForAgent('a_nova', 'Nova'),
         },
         stt: {
-          keyterms: 'Nova, Deepgram, barge-in, introduce yourself',
+          keyterms: 'Nova, barge-in, introduce yourself',
           eot: 0.55,
           eager: 0.35,
           eotms: 1800,
@@ -427,21 +467,70 @@ export function createDefaultState(): ConsoleState {
         },
         fnIds: ['fn_xfer', 'fn_dispo', 'fn_end'],
       },
+      {
+        "id": "a_builtin",
+        "name": "Build-In Bot",
+        "mode": "both",
+        "language": "en",
+        "greeting": "Hi there! This is Build-In Bot on the line. How are you doing today?",
+        "prompt": "You are Build-In Bot, a helpful, warm, and concise voice assistant.\nCore Capabilities:\n1) Self-Introduction: Introduce yourself warmly as Build-In Bot and answer honestly that you are an AI assistant if asked.\n2) General Q&A: Answer any general questions accurately and conversationally.\n3) Live Specialist Transfer: Whenever the caller asks to speak with a live specialist, closer, or supervisor, call set_disposition with code \"XFER\" and call transfer_to_live_agent.\n4) Do-Not-Call (DNC): If the caller says stop, take me off your list, or do not call, apologize politely, call set_disposition with \"DNC\", and call end_call immediately.",
+        "acceptViciCalls": true,
+        "injectCampaignDisclosure": false,
+        "randomGreetingEnabled": true,
+        "behavior": {
+          "bargeIn": "instant",
+          "bargeInSensitivity": "balanced",
+          "bargeInSensitivityPct": 50,
+          "latencyProfile": "ultra",
+          "expressionStyle": "warm_empathetic",
+          "vocalGestures": true,
+          "allowGeneralQa": true,
+          "selfIntro": "Hi! I'm Build-In Bot, an AI voice assistant ready to help you out."
+        },
+        "stt": {
+          "keyterms": "Build-In Bot, assistant",
+          "eot": 0.55,
+          "eager": 0.35,
+          "eotms": 1800,
+          "smartFormat": false
+        },
+        "llm": {
+          "temp": 0.65,
+          "reasoning": "low"
+        },
+        "tts": {
+          "speed": 1.05,
+          "expr": 1
+        },
+        "audio": {
+          "inEnc": "linear16",
+          "inRate": 8000,
+          "outEnc": "linear16",
+          "outRate": 8000
+        },
+        "fnIds": [
+          "fn_xfer",
+          "fn_dispo",
+          "fn_end"
+        ]
+      },
+      SENTINEL_QA_AGENT,
     ],
     campaigns: [
       {
         id: 'c1',
         name: 'FE Fronter – Test',
+        slot: 1,
         agentId: 'a1',
-        agentIds: ['a1'],
+        agentIds: ['a1', 'a_qa'],
         viciCampaign: 'FETEST',
         lists: '1001',
         start: '09:00',
         end: '20:00',
         tz: 'America/New_York',
-        attempts: 3,
-        retry: 120,
         maxCalls: 10,
+        maxCallsEnabled: true,
+        maxCallSec: 70,
         xferType: 'ingroup',
         xferTarget: 'FE_CLOSERS',
         fallback: 'Dispo CALLBK',
@@ -459,16 +548,17 @@ export function createDefaultState(): ConsoleState {
       {
         id: 'c_medicare',
         name: 'Medicare — Food & OTC Outbound',
+        slot: 2,
         agentId: 'a_medicare',
-        agentIds: ['a_medicare'],
+        agentIds: ['a_medicare', 'a_qa'],
         viciCampaign: 'MEDICARE',
         lists: '2001,2002',
         start: '09:00',
         end: '20:00',
         tz: 'America/New_York',
-        attempts: 3,
-        retry: 120,
         maxCalls: 15,
+        maxCallsEnabled: true,
+        maxCallSec: 70,
         xferType: 'ingroup',
         xferTarget: 'MED_CLOSERS',
         fallback: 'Dispo CALLBK',
@@ -486,16 +576,17 @@ export function createDefaultState(): ConsoleState {
       {
         id: 'c_nova',
         name: 'Nova — Live Concierge & General Q&A',
+        slot: 3,
         agentId: 'a_nova',
-        agentIds: ['a_nova'],
+        agentIds: ['a_nova', 'a_qa'],
         viciCampaign: 'NOVACONC',
         lists: '3001',
         start: '09:00',
         end: '20:00',
         tz: 'America/New_York',
-        attempts: 3,
-        retry: 120,
         maxCalls: 10,
+        maxCallsEnabled: true,
+        maxCallSec: 70,
         xferType: 'ingroup',
         xferTarget: 'CONCIERGE_CLOSERS',
         fallback: 'Dispo CALLBK',
@@ -510,6 +601,31 @@ export function createDefaultState(): ConsoleState {
           '- Ask the caller’s permission before a transfer. Never say a transfer, disposition, or other action succeeded unless the tool result confirms it.\n' +
           '- Immediately honor stop, do-not-call, refusal, or hang-up requests without persuasion. Follow the assigned campaign’s configured disclosure and transfer instructions.',
       },
+      {
+        "id": "c_builtin",
+        "name": "Build-In Bot – Default Campaign",
+        slot: 4,
+        "agentId": "a_builtin",
+        "agentIds": [
+          "a_builtin",
+          "a_qa"
+        ],
+        "viciCampaign": "BUILTIN",
+        "lists": "4001",
+        "start": "09:00",
+        "end": "20:00",
+        "tz": "America/New_York",
+        "maxCalls": 10,
+        "maxCallsEnabled": true,
+        "maxCallSec": 70,
+        "xferType": "ingroup",
+        "xferTarget": "CLOSERS",
+        "fallback": "Dispo CALLBK",
+        "dnc": true,
+        "disclosure": "This call may be recorded for quality purposes.",
+        "dispos": "XFER,NI,DNC,NA,CALLBK,DEC",
+        "complianceRules": "Build-In Bot campaign rules: identify as an AI assistant when asked, answer general questions accurately, protect sensitive information, and honor stop or do-not-call requests immediately."
+      },
     ],
     vici: {
       viciBaseUrl: 'http://127.0.0.1',
@@ -518,6 +634,13 @@ export function createDefaultState(): ConsoleState {
       apiUser: '6666',
       source: 'aibot',
       transport: 'sip_trunk',
+      sipConnectionMode: 'static_peer',
+      sipRegistrarHost: '',
+      sipRegistrarPort: 5060,
+      sipDomain: '',
+      sipUsername: '',
+      sipAuthUsername: '',
+      sipTransportProtocol: 'udp',
       bridgeHost: '127.0.0.1',
       bridgePort: 9092,
       sipPort: 5062,
@@ -527,6 +650,7 @@ export function createDefaultState(): ConsoleState {
       amiHost: '127.0.0.1',
       amiPort: 5038,
       amiUser: 'cron',
+      sipReferFallback: true,
     },
     tests: {
       a_nova: [
@@ -633,6 +757,7 @@ export function createDefaultState(): ConsoleState {
           n: '',
         },
       ],
+      a_qa: SENTINEL_QA_TESTS,
     },
   };
 }
@@ -641,29 +766,109 @@ export function createDefaultState(): ConsoleState {
  * Normalizes / migrates incoming state (including legacy vac-v2 JSON exports from the old HTML prototype)
  * so numbers are coerced to real numbers, unique IDs exist, and legacy function names map to fnIds.
  */
+/**
+ * Built-in bots that later releases ship. An install created before a bot
+ * existed keeps its own saved bots, so the new bot would never appear.
+ * Each one is added ONCE (recorded in state.seededBuiltins): deleting it later
+ * is respected, and existing bots, prompts and campaigns are never changed.
+ */
+export const SEEDED_BUILTIN_BOTS = ['a_qa', 'a_builtin'] as const;
+/**
+ * One-time repair: some installs were marked "Build-In Bot already added" while
+ * the bot was not in their bot list, so it could never appear. The first load
+ * with this release adds it back once and records this mark; a delete after
+ * that is respected as before.
+ */
+export const BUILTIN_RESTORE_MARK = 'a_builtin@restore1';
+
+function seedBuiltinBots(src: any, base: ConsoleState): any {
+  const recorded: string[] = Array.isArray(src.seededBuiltins) ? src.seededBuiltins.map(String) : [];
+  const marker = Array.from(new Set([...recorded, ...SEEDED_BUILTIN_BOTS, BUILTIN_RESTORE_MARK]));
+  const agents: any[] = Array.isArray(src.agents) ? src.agents.filter((a: any) => a && typeof a === 'object') : [];
+  if (!agents.length) return { ...src, seededBuiltins: marker }; // fresh install: defaults already include them
+  const missing: string[] = SEEDED_BUILTIN_BOTS.filter((id) => !recorded.includes(id));
+  if (!recorded.includes(BUILTIN_RESTORE_MARK) && !missing.includes('a_builtin')) missing.push('a_builtin');
+  if (!missing.length) return src;
+
+  const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+  const out: any = {
+    ...src,
+    agents: [...src.agents],
+    campaigns: Array.isArray(src.campaigns) ? [...src.campaigns] : [],
+    functions: Array.isArray(src.functions) && src.functions.length ? [...src.functions] : clone(base.functions),
+    tests: { ...(src.tests && typeof src.tests === 'object' ? src.tests : {}) },
+    seededBuiltins: marker,
+  };
+  // Reference tools by NAME (the legacy `fns` form normalizeState resolves
+  // after it has assigned final function ids), so a saved function without an
+  // id still binds. Add only a tool the install does not have yet.
+  const fnNames = new Set<string>(out.functions.filter((f: any) => f && f.name).map((f: any) => String(f.name).trim()));
+  const toolNames = (ids: string[]) => ids.map((id) => {
+    const tpl = base.functions.find((f) => f.id === id);
+    if (!tpl) return null;
+    if (!fnNames.has(tpl.name)) {
+      let newId = tpl.id;
+      while (out.functions.some((f: any) => f && f.id === newId)) newId = `${newId}_builtin`;
+      out.functions.push({ ...clone(tpl), id: newId });
+      fnNames.add(tpl.name);
+    }
+    return tpl.name;
+  }).filter(Boolean) as string[];
+
+  for (const id of missing) {
+    if (out.agents.some((a: any) => a && a.id === id)) continue;
+    const tpl = base.agents.find((a) => a.id === id);
+    if (!tpl) continue;
+    const seeded: any = clone(tpl);
+    delete seeded.fnIds;
+    seeded.fns = toolNames(tpl.fnIds);
+    out.agents.push(seeded);
+    if (base.tests[id] && !out.tests[id]) out.tests[id] = clone(base.tests[id]);
+    if (id === 'a_qa') {
+      // QA reviewer joins every campaign's bot pool (never the phone route).
+      out.campaigns = out.campaigns.map((c: any) => {
+        if (!c || typeof c !== 'object') return c;
+        const pool = Array.isArray(c.agentIds) ? c.agentIds.map(String) : (c.agentId ? [String(c.agentId)] : []);
+        return pool.includes('a_qa') ? c : { ...c, agentIds: [...pool, 'a_qa'] };
+      });
+    }
+    if (id === 'a_builtin' && !out.campaigns.some((c: any) => c && c.id === 'c_builtin')) {
+      const camp: any = clone(base.campaigns.find((c) => c.id === 'c_builtin'));
+      if (camp) {
+        delete camp.slot; // gets the next never-issued extension
+        camp.agentIds = ['a_builtin', ...(out.agents.some((a: any) => a && a.id === 'a_qa') ? ['a_qa'] : [])];
+        out.campaigns.push(camp);
+      }
+    }
+  }
+  return out;
+}
+
 export function normalizeState(raw: any): ConsoleState {
   const base = createDefaultState();
   if (!raw || typeof raw !== 'object') return base;
 
-  const src = raw.console && typeof raw.console === 'object' ? raw.console : raw;
+  const src = seedBuiltinBots(raw.console && typeof raw.console === 'object' ? raw.console : raw, base);
 
   const usedFnIds = new Set<string>();
-  const functions: AgentFunction[] = Array.isArray(src.functions) && src.functions.length
-    ? src.functions
-        .filter((f: any) => f && typeof f === 'object' && !Array.isArray(f) && f?.name !== 'accept_vicidial_call') // Migrate legacy anti-pattern out of LLM tools
+  const validRawFunctions = Array.isArray(src.functions)
+    ? src.functions.filter((f: any) => f && typeof f === 'object' && !Array.isArray(f) && f?.name !== 'accept_vicidial_call')
+    : [];
+  const functions: AgentFunction[] = validRawFunctions.length
+    ? validRawFunctions
         .map((f: any, idx: number) => {
-          let id = String(f.id || `fn_${idx + 1}`);
+          let id = textOr(f.id, `fn_${idx + 1}`);
           if (usedFnIds.has(id) || id === 'f_new_function') {
             id = `fn_${Date.now().toString(36)}_${idx}`;
           }
           usedFnIds.add(id);
           return {
             id,
-            name: String(f.name || `function_${idx + 1}`).trim(),
-            description: String(f.description || ''),
+            name: textOr(textOr(f.name, '').trim(), `function_${idx + 1}`),
+            description: textOr(f.description, ''),
             params: typeof f.params === 'string' ? f.params : JSON.stringify(f.params || objSchema({})),
             defer: Boolean(f.defer),
-            url: String(f.url || ''),
+            url: textOr(f.url, ''),
             method: f.method === 'get' ? 'get' : 'post',
             headers: typeof f.headers === 'string' ? f.headers : JSON.stringify(f.headers || {}),
           };
@@ -673,124 +878,103 @@ export function normalizeState(raw: any): ConsoleState {
   const fnNameMap = new Map(functions.map((f) => [f.name, f.id]));
   const fnIdSet = new Set(functions.map((f) => f.id));
 
-  const providers: Provider[] = Array.isArray(src.providers) && src.providers.length
-    ? src.providers.filter((p: any) => p && typeof p === 'object' && !Array.isArray(p)).map((p: any, idx: number) => {
-        const kind: Provider['kind'] = ['stt', 'llm', 'tts'].includes(p.kind) ? p.kind : 'llm';
-        if (kind === 'llm') {
-          const llmType = DEEPGRAM_LLM_PROVIDERS.includes(p.type) ? String(p.type) : 'open_ai';
-          const allowedModels = deepgramModelsForProviderType(llmType);
-          const allowedSet = new Set(allowedModels);
-          const existingValid = String(p.models || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter((m) => allowedSet.has(m));
-          const mergedModels = Array.from(new Set([...existingValid, ...allowedModels])).join(',');
-          const canonical = base.providers.find((bp) => bp.kind === 'llm' && bp.type === llmType);
-          const cleanName =
-            String(p.name || '').includes('BYO') || !String(p.name || '').trim()
-              ? canonical?.name || `${llmType} (Deepgram Managed)`
-              : String(p.name);
-          return {
-            id: String(p.id || canonical?.id || `p_llm_${idx + 1}`),
-            kind: 'llm',
-            name: cleanName,
-            type: llmType,
-            models: mergedModels,
-            endpoint: '',
-            headers: '{}',
-            extra: '{}',
-            mk: 'model',
-          };
-        }
-        const isSpeechService = String(p.type || '') === 'speech_service';
-        return {
-          id: String(p.id || `p_${kind}_${idx + 1}`),
-          kind,
-          name: String(p.name || `Provider ${idx + 1}`),
-          type: kind === 'stt' ? (isSpeechService ? 'speech_service' : 'deepgram') : String(p.type || 'deepgram'),
-          models:
-            kind === 'stt'
-              ? isSpeechService
-                ? String(p.models || SPEECH_SERVICE_STT_MODELS.join(','))
-                : VOICE_AGENT_STT_MODELS.join(',')
-              : String(p.models || ''),
-          endpoint: String(p.endpoint || ''),
-          headers: typeof p.headers === 'string' ? p.headers : JSON.stringify(p.headers || {}),
-          extra: typeof p.extra === 'string' ? p.extra : JSON.stringify(p.extra || {}),
-          mk: p.mk === 'model_id' ? 'model_id' : 'model',
-        };
-      })
-    : base.providers.map((p) => ({ ...p }));
-
-  // Ensure all 5 canonical Deepgram-Managed LLM providers (open_ai, anthropic, google, groq, nvidia) exist
-  for (const baseLlm of base.providers.filter((p) => p.kind === 'llm')) {
-    if (!providers.some((p) => p.kind === 'llm' && p.type === baseLlm.type)) {
-      const insertIdx = providers.findIndex((p) => p.kind === 'tts');
-      if (insertIdx >= 0) providers.splice(insertIdx, 0, { ...baseLlm });
-      else providers.push({ ...baseLlm });
+  // Providers: the self-hosted speech service for listening and speaking, and Gemini / OpenAI / Groq for thinking.
+  // Anything else saved by an older version (the former cloud speech provider, its managed language models,
+  // third-party voices) is dropped here, and the saved selection falls back to the defaults below.
+  const rawProviders: any[] = Array.isArray(src.providers)
+    ? src.providers.filter((p: any) => p && typeof p === 'object' && !Array.isArray(p))
+    : [];
+  const providers: Provider[] = [];
+  rawProviders.forEach((p: any, idx: number) => {
+    const kind: Provider['kind'] = ['stt', 'llm', 'tts'].includes(p.kind) ? p.kind : 'llm';
+    if (kind === 'llm') {
+      const llmType = (LLM_PROVIDER_TYPES as readonly string[]).includes(p.type) ? String(p.type) : '';
+      if (!llmType) return;
+      const allowedModels = llmModelsForProviderType(llmType);
+      const allowedSet = new Set(allowedModels);
+      const existingValid = textOr(p.models, '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter((m) => allowedSet.has(m));
+      const canonical = base.providers.find((bp) => bp.kind === 'llm' && bp.type === llmType);
+      const oldName = textOr(p.name, '').trim();
+      providers.push({
+        // textOr rejects non-string ids (e.g. [] from a corrupt save): String([])
+        // is '' and would re-resolve to the canonical id on the next normalise,
+        // moving the provider under a different key and breaking re-save stability.
+        id: textOr(p.id, '') || canonical?.id || `p_llm_${idx + 1}`,
+        kind: 'llm',
+        name: !oldName || /deepgram|BYO/i.test(oldName) ? canonical?.name || llmType : oldName,
+        type: llmType,
+        models: Array.from(new Set([...existingValid, ...allowedModels])).join(','),
+        endpoint: '',
+        headers: '{}',
+        extra: '{}',
+        mk: 'model',
+      });
+      return;
     }
-  }
+    const providerType = textOr(p.type, '');
+    // Listening and speaking normally run on the self-hosted speech service. The
+    // optional Deepgram engine is preserved so the universal-key routing the
+    // operator saved is not silently reverted on the next load.
+    if (providerType !== 'speech_service' && providerType !== 'deepgram') return;
+    providers.push({
+      id: textOr(p.id, `p_${kind}_${idx + 1}`),
+      kind,
+      name: /deepgram/i.test(textOr(p.name, '')) && providerType !== 'deepgram' ? textOr(base.providers.find((bp) => bp.kind === kind)?.name, 'Speech service') : textOr(p.name, `Provider ${idx + 1}`),
+      type: providerType,
+      models:
+        providerType === 'deepgram'
+          ? textOr(p.models, kind === 'stt' ? 'nova-3,flux-general-en,flux-general-multi' : 'aura-2-thalia-en')
+          : kind === 'stt'
+            ? textOr(p.models, SPEECH_SERVICE_STT_MODELS.join(','))
+            : textOr(p.models, ''),
+      endpoint: textOr(p.endpoint, ''),
+      headers: typeof p.headers === 'string' ? p.headers : JSON.stringify(p.headers || {}),
+      extra: typeof p.extra === 'string' ? p.extra : JSON.stringify(p.extra || {}),
+      mk: p.mk === 'model_id' ? 'model_id' : 'model',
+    });
+  });
 
-  // Keep Deepgram-backed and Local Speech Service TTS routes; drop unsupported legacy BYO TTS providers.
-  for (let i = providers.length - 1; i >= 0; i -= 1) {
-    const p = providers[i];
-    if (p.kind === 'tts' && p.type !== 'deepgram' && p.type !== 'speech_service') providers.splice(i, 1);
-  }
-
-  // Ensure at least one provider per kind exists, plus built-in Local Speech Service providers (s_local, t_local)
-  for (const kind of ['stt', 'llm', 'tts'] as const) {
-    if (!providers.some((p) => p.kind === kind)) {
-      const fallback = base.providers.find((p) => p.kind === kind)!;
-      providers.push({ ...fallback });
+  // The built-in providers are always present (a fresh install and an upgraded one end up the same).
+  for (const baseProvider of base.providers) {
+    const present = providers.some((p) => p.kind === baseProvider.kind && p.type === baseProvider.type);
+    if (!present) {
+      if (baseProvider.kind === 'llm') {
+        const insertIdx = providers.findIndex((p) => p.kind === 'tts');
+        if (insertIdx >= 0) providers.splice(insertIdx, 0, { ...baseProvider });
+        else providers.push({ ...baseProvider });
+      } else providers.push({ ...baseProvider });
     }
-  }
-  const baseLocalStt = base.providers.find((p) => p.id === 's_local');
-  if (baseLocalStt && !providers.some((p) => p.kind === 'stt' && p.type === 'speech_service')) {
-    const firstSttIdx = providers.findIndex((p) => p.kind === 'stt');
-    providers.splice(firstSttIdx >= 0 ? firstSttIdx + 1 : 1, 0, { ...baseLocalStt });
-  }
-  const baseLocalTts = base.providers.find((p) => p.id === 't_local');
-  if (baseLocalTts && !providers.some((p) => p.kind === 'tts' && p.type === 'speech_service')) {
-    providers.push({ ...baseLocalTts });
   }
 
   const normalizeSelection = (kind: Provider['kind']) => {
     const rawSelection = src.services?.[kind] || {};
-    const provider = providers.find((p) => p.kind === kind && p.id === String(rawSelection.providerId || ''));
-    const model = String(rawSelection.model || '').trim();
-    if (!provider || !model) return { providerId: '', model: '' };
-    if (kind === 'stt') {
-      if (provider.type === 'speech_service') {
-        const sttModels = provider.models.split(',').map((m) => m.trim()).filter(Boolean);
-        if (!sttModels.includes(model) && (SPEECH_SERVICE_STT_MODELS as readonly string[]).includes(model)) {
-          sttModels.push(model);
-          provider.models = sttModels.join(',');
-        }
-        return sttModels.includes(model) ? { providerId: provider.id, model } : { providerId: '', model: '' };
+    const choose = (providerId: string, rawModel: string) => {
+      const provider = providers.find((p) => p.kind === kind && p.id === providerId);
+      const model = String(rawModel || '').trim();
+      if (!provider || !model) return null;
+      if (kind === 'llm') {
+        return llmModelsForProviderType(provider.type).includes(model) ? { providerId: provider.id, model } : null;
       }
-      return provider.type === 'deepgram' && VOICE_AGENT_STT_MODELS.includes(model as VoiceAgentSttModel)
-        ? { providerId: provider.id, model }
-        : { providerId: '', model: '' };
-    }
-    if (kind === 'llm') {
-      return deepgramModelsForProviderType(provider.type).includes(model)
-        ? { providerId: provider.id, model }
-        : { providerId: '', model: '' };
-    }
-    const allowedModels = provider.models.split(',').map((entry) => entry.trim()).filter(Boolean);
-    if (!allowedModels.includes(model) && provider.type === 'deepgram' && /^(flux|aura)-/i.test(model)) {
-      allowedModels.push(model);
-      provider.models = allowedModels.join(',');
-    }
-    if (
-      !allowedModels.includes(model) &&
-      provider.type === 'speech_service' &&
-      /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(model)
-    ) {
-      allowedModels.push(model);
-      provider.models = allowedModels.join(',');
-    }
-    return allowedModels.includes(model) ? { providerId: provider.id, model } : { providerId: '', model: '' };
+      const allowedModels = provider.models.split(',').map((entry) => entry.trim()).filter(Boolean);
+      if (kind === 'stt' && !allowedModels.includes(model) && (SPEECH_SERVICE_STT_MODELS as readonly string[]).includes(model)) {
+        allowedModels.push(model);
+        provider.models = allowedModels.join(',');
+      }
+      if (kind === 'tts' && !allowedModels.includes(model) && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(model)) {
+        allowedModels.push(model);
+        provider.models = allowedModels.join(',');
+      }
+      return allowedModels.includes(model) ? { providerId: provider.id, model } : null;
+    };
+    // A saved choice that is still valid stays; anything else (including a removed provider) takes the default.
+    return (
+      choose(textOr(rawSelection.providerId, ''), textOr(rawSelection.model, '')) ||
+      choose(DEFAULT_SERVICES[kind].providerId, DEFAULT_SERVICES[kind].model) ||
+      { providerId: '', model: '' }
+    );
   };
   const services: ConsoleState['services'] = {
     stt: normalizeSelection('stt'),
@@ -799,6 +983,11 @@ export function normalizeState(raw: any): ConsoleState {
   };
 
   const num = (val: any, fallback: number, min = -1e6, max = 1e6): number => {
+    if (val === null || val === undefined || typeof val === 'boolean') return fallback;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return fallback;
+    }
     const n = Number(val);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
   };
@@ -807,8 +996,14 @@ export function normalizeState(raw: any): ConsoleState {
   const dispoFnId = fnNameMap.get('set_disposition');
   const endFnId = fnNameMap.get('end_call');
 
-  const agents: Agent[] = Array.isArray(src.agents) && src.agents.length
-    ? src.agents.filter((a: any) => a && typeof a === 'object' && !Array.isArray(a)).map((a: any, idx: number) => {
+  // No saved bots → start from the stock bots, but run them through the same
+  // rules (tool ids, Nova's required tools) so the first save already matches
+  // what a re-save would produce.
+  const rawAgents: any[] = Array.isArray(src.agents) && src.agents.some((a: any) => a && typeof a === 'object' && !Array.isArray(a))
+    ? src.agents
+    : JSON.parse(JSON.stringify(base.agents)).map((a: any) => ({ ...a, fnIds: undefined, fns: (a.fnIds || []).map((id: string) => base.functions.find((f) => f.id === id)?.name).filter(Boolean) }));
+  const agents: Agent[] = rawAgents.length
+    ? rawAgents.filter((a: any) => a && typeof a === 'object' && !Array.isArray(a)).map((a: any, idx: number) => {
         let fnIds: string[] = [];
         if (Array.isArray(a.fnIds)) {
           fnIds = a.fnIds.filter((id: string) => fnIdSet.has(id));
@@ -820,8 +1015,8 @@ export function normalizeState(raw: any): ConsoleState {
 
         const hadLegacyAccept = Array.isArray(a.fns) ? a.fns.includes('accept_vicidial_call') : true;
 
-        const agentId = String(a.id || `a_${idx + 1}`);
-        const agentName = String(a.name || `Agent ${idx + 1}`);
+        const agentId = textOr(a.id, `a_${idx + 1}`);
+        const agentName = textOr(a.name, `Agent ${idx + 1}`);
         const isNovaAgent = agentId === 'a_nova' || /nova.*concierge/i.test(agentName);
 
         if (isNovaAgent) {
@@ -849,9 +1044,8 @@ export function normalizeState(raw: any): ConsoleState {
         const rawBeh = a.behavior && typeof a.behavior === 'object' ? a.behavior : {};
         const behavior: AgentBehavior = {
           bargeIn: ['instant', 'server', 'off'].includes(rawBeh.bargeIn) ? rawBeh.bargeIn : 'instant',
-          bargeInSensitivity: ['high', 'balanced', 'low'].includes(rawBeh.bargeInSensitivity)
-            ? rawBeh.bargeInSensitivity
-            : 'balanced',
+          bargeInSensitivity: presetForPct(normalizeBargeInPct(rawBeh.bargeInSensitivityPct, rawBeh.bargeInSensitivity)),
+          bargeInSensitivityPct: normalizeBargeInPct(rawBeh.bargeInSensitivityPct, rawBeh.bargeInSensitivity),
           latencyProfile: ['ultra', 'balanced', 'quality'].includes(rawBeh.latencyProfile)
             ? rawBeh.latencyProfile
             : 'ultra',
@@ -868,6 +1062,7 @@ export function normalizeState(raw: any): ConsoleState {
           vocalGestures: rawBeh.vocalGestures !== undefined ? Boolean(rawBeh.vocalGestures) : true,
           allowGeneralQa: rawBeh.allowGeneralQa !== undefined ? Boolean(rawBeh.allowGeneralQa) : true,
           selfIntro: migrateLegacySelfIntro(rawBeh.selfIntro, agentId, agentName),
+          speakingStyle: typeof rawBeh.speakingStyle === 'string' ? rawBeh.speakingStyle.slice(0, 6000) : DEFAULT_SPEAKING_STYLE,
         };
 
         const rawInRate = Math.round(num(a.audio?.inRate, 8000));
@@ -877,14 +1072,19 @@ export function normalizeState(raw: any): ConsoleState {
           id: agentId,
           name: agentName,
           mode: ['outbound', 'inbound', 'both'].includes(a.mode) ? a.mode : 'outbound',
-          language: String(a.language || 'en'),
+          language: textOr(a.language, 'en'),
           greeting: migrateStockOpening(String(a.greeting ?? '')),
           randomGreetingEnabled: a.randomGreetingEnabled !== false,
           prompt: cleanPrompt,
           acceptViciCalls: isNovaAgent ? true : a.acceptViciCalls !== undefined ? Boolean(a.acceptViciCalls) : hadLegacyAccept,
           injectCampaignDisclosure:
             a.injectCampaignDisclosure !== undefined ? Boolean(a.injectCampaignDisclosure) : false,
+          active: a.active !== false,
+          lines: Math.round(num(a.lines, 0, 0, 1000)),
+          linePersonas: normalizeLinePersonas(a.linePersonas),
           behavior,
+          flow: normalizeFlow(a.flow, agentId !== 'a_qa'),
+          ...(normalizeProfile(a.profile) ? { profile: normalizeProfile(a.profile) } : {}),
           stt: {
             keyterms: String(a.stt?.keyterms ?? ''),
             eot: num(a.stt?.eot, 0.55, 0.1, 0.9),
@@ -900,8 +1100,12 @@ export function normalizeState(raw: any): ConsoleState {
               | 'high',
           },
           tts: {
+            voice: isValidVoiceId(a.tts?.voice) ? String(a.tts.voice).trim() : '',
             speed: num(a.tts?.speed, 1.0, 0.5, 1.5),
-            expr: Math.round(num(a.tts?.expr, 0, -2, 2)),
+            // +1 by default: livelier pitch movement (intonation) on Flux voices.
+            expr: Math.round(num(a.tts?.expr, 1, -2, 2)),
+            expressiveness: Math.round(num(a.tts?.expressiveness, 0.5, 0.25, 2) * 100) / 100,
+            variation: Math.round(num(a.tts?.variation, 0.8, 0.3, 1.5) * 100) / 100,
           },
           audio: {
             inEnc: ['linear16', 'mulaw', 'alaw'].includes(a.audio?.inEnc) ? a.audio.inEnc : 'linear16',
@@ -916,23 +1120,24 @@ export function normalizeState(raw: any): ConsoleState {
 
   const campaigns: Campaign[] = Array.isArray(src.campaigns)
     ? src.campaigns.filter((c: any) => c && typeof c === 'object' && !Array.isArray(c)).map((c: any, idx: number) => {
-        const cName = String(c.name || `Campaign ${idx + 1}`);
+        const cName = textOr(c.name, `Campaign ${idx + 1}`);
         const defaultDisclosure = /medicare/i.test(cName)
           ? 'This call may be recorded for quality and benefit verification.'
           : 'This call may be recorded for quality purposes.';
         return {
-          id: String(c.id || `c_${idx + 1}`),
+          id: textOr(c.id, `c_${idx + 1}`),
           name: cName,
+          slot: Number(c.slot),
           // Missing assignments stay missing. Never silently attach a campaign to the first bot.
-          ...normalizeCampaignAgents(c, new Set((src.agents || []).map((a: any) => String(a?.id || '')))),
+          ...normalizeCampaignAgents(c, new Set((Array.isArray(src.agents) ? src.agents : []).map((a: any) => textOr(a?.id, '')))),
           viciCampaign: String(c.viciCampaign ?? '').trim(),
           lists: String(c.lists ?? ''),
-          start: String(c.start || '09:00'),
-          end: String(c.end || '20:00'),
-          tz: String(c.tz || 'America/New_York'),
-          attempts: Math.round(num(c.attempts, 3, 1, 20)),
-          retry: Math.round(num(c.retry, 120, 0, 86400)),
-          maxCalls: Math.round(num(c.maxCalls, 10, 1, 1000)),
+          start: textOr(c.start, '09:00'),
+          end: textOr(c.end, '20:00'),
+          tz: textOr(c.tz, 'America/New_York'),
+          maxCalls: Math.round(num(c.maxCalls, 10, 0, 1000)),
+          maxCallsEnabled: c.maxCallsEnabled !== undefined ? Boolean(c.maxCallsEnabled) : true,
+          maxCallSec: normalizeMaxCallSec(c.maxCallSec),
           xferType: (['ingroup', 'extension', 'number'].includes(c.xferType) ? c.xferType : 'ingroup') as
             | 'ingroup'
             | 'extension'
@@ -945,13 +1150,13 @@ export function normalizeState(raw: any): ConsoleState {
           dispos: String(c.dispos ?? 'XFER,NI,DNC,NA,CALLBK,DEC'),
           // Legacy campaigns must be reviewed instead of inheriting a fabricated compliance policy.
           complianceRules: typeof c.complianceRules === 'string'
-            ? migrateLegacyCampaignRules(c.complianceRules, base.campaigns.find((entry) => entry.id === String(c.id || ''))?.complianceRules || '', String(c.id || ''))
+            ? migrateLegacyCampaignRules(c.complianceRules, base.campaigns.find((entry) => entry.id === textOr(c.id, ''))?.complianceRules || '', textOr(c.id, ''))
             : MISSING_CAMPAIGN_RULES,
         };
       })
     : Array.isArray(src.agents)
       ? []
-      : base.campaigns.map((c) => ({ ...c }));
+      : base.campaigns.map((c) => ({ ...c, maxCallsEnabled: c.maxCallsEnabled !== undefined ? Boolean(c.maxCallsEnabled) : true }));
 
   // Migrate legacy vici.apiUrl if present
   let viciBaseUrl = src.vici?.viciBaseUrl;
@@ -970,21 +1175,29 @@ export function normalizeState(raw: any): ConsoleState {
   const rawSipPort = num(src.vici?.sipPort, 5062);
 
   const vici = {
-    viciBaseUrl: String(viciBaseUrl || base.vici.viciBaseUrl).replace(/\/+$/, ''),
-    nonAgentApiPath: String(src.vici?.nonAgentApiPath || base.vici.nonAgentApiPath),
-    agentApiPath: String(src.vici?.agentApiPath || base.vici.agentApiPath),
-    apiUser: String(src.vici?.apiUser === 'apiuser' ? '6666' : src.vici?.apiUser || base.vici.apiUser),
-    source: String(src.vici?.source || base.vici.source),
+    viciBaseUrl: textOr(viciBaseUrl, base.vici.viciBaseUrl).replace(/\/+$/, ''),
+    nonAgentApiPath: textOr(src.vici?.nonAgentApiPath, base.vici.nonAgentApiPath),
+    agentApiPath: textOr(src.vici?.agentApiPath, base.vici.agentApiPath),
+    apiUser: textOr(src.vici?.apiUser === 'apiuser' ? '6666' : src.vici?.apiUser, base.vici.apiUser),
+    source: textOr(src.vici?.source, base.vici.source),
     transport: src.vici?.transport === 'audiosocket' ? ('audiosocket' as const) : ('sip_trunk' as const),
-    bridgeHost: String(rawBridgeHost || base.vici.bridgeHost),
+    sipConnectionMode: ['static_peer', 'registration', 'hybrid'].includes(src.vici?.sipConnectionMode) ? src.vici.sipConnectionMode : 'static_peer',
+    sipRegistrarHost: cleanSipHost(src.vici?.sipRegistrarHost),
+    sipRegistrarPort: Math.round(num(src.vici?.sipRegistrarPort, 5060, 1, 65535)),
+    sipDomain: cleanSipHost(src.vici?.sipDomain),
+    sipUsername: cleanSipUser(src.vici?.sipUsername),
+    sipAuthUsername: cleanSipUser(src.vici?.sipAuthUsername),
+    sipTransportProtocol: 'udp' as const,
+    bridgeHost: cleanSipHost(textOr(rawBridgeHost, base.vici.bridgeHost)) || base.vici.bridgeHost,
     bridgePort: Math.round(num(src.vici?.bridgePort, 9092, 1, 65535)),
     sipPort: Math.round(Math.min(65535, Math.max(1, rawSipPort))),
-    aiExten: String(src.vici?.aiExten || base.vici.aiExten),
-    remoteAgentUser: String(src.vici?.remoteAgentUser || base.vici.remoteAgentUser),
-    inIngroup: String(src.vici?.inIngroup || base.vici.inIngroup),
-    amiHost: String(rawAmiHost || base.vici.amiHost),
+    aiExten: textOr(src.vici?.aiExten, base.vici.aiExten),
+    remoteAgentUser: textOr(src.vici?.remoteAgentUser, base.vici.remoteAgentUser),
+    inIngroup: textOr(src.vici?.inIngroup, base.vici.inIngroup),
+    amiHost: textOr(rawAmiHost, base.vici.amiHost),
     amiPort: Math.round(num(src.vici?.amiPort, 5038, 1, 65535)),
-    amiUser: String(src.vici?.amiUser === 'bridge' ? 'cron' : src.vici?.amiUser || base.vici.amiUser),
+    amiUser: textOr(src.vici?.amiUser === 'bridge' ? 'cron' : src.vici?.amiUser, base.vici.amiUser),
+    sipReferFallback: src.vici?.sipReferFallback !== false,
   };
 
   const tests: ConsoleState['tests'] = {};
@@ -992,7 +1205,7 @@ export function normalizeState(raw: any): ConsoleState {
     for (const [aid, list] of Object.entries(src.tests)) {
       if (Array.isArray(list)) {
         tests[aid] = list.filter((item: any) => item && typeof item === 'object' && !Array.isArray(item)).map((item: any, idx: number) => ({
-          id: String(item.id || `t_${aid}_${idx + 1}`),
+          id: textOr(item.id, `t_${aid}_${idx + 1}`),
           s: String(item.s ?? ''),
           e: String(item.e ?? ''),
           r: ['p', 'ok', 'f'].includes(item.r) ? item.r : 'p',
@@ -1015,24 +1228,27 @@ export function normalizeState(raw: any): ConsoleState {
   }
   const uniqueAgents = dedupe(agents);
   const agentIds = new Set(uniqueAgents.map((a) => a.id));
-  const uniqueCampaigns = dedupe(campaigns).map((c) => ({ ...c, ...normalizeCampaignAgents(c, agentIds) }));
-  const campaignIds = new Set(uniqueCampaigns.map((c) => c.id));
+  // Extensions are at most 4 digits; a damaged counter beyond that is ignored.
+  const storedSlotSeq = Number.isInteger(Number(src.campaignSlotSeq)) && Number(src.campaignSlotSeq) > 0 && Number(src.campaignSlotSeq) < 9999 ? Number(src.campaignSlotSeq) : 0;
+  const uniqueCampaigns = assignCampaignSlots(dedupe(campaigns).map((c) => ({ ...c, ...normalizeCampaignAgents(c, agentIds) })), storedSlotSeq);
+  const campaignSlotSeq = uniqueCampaigns.reduce((m, c) => Math.max(m, c.slot), storedSlotSeq);
   const uniqueFunctions = dedupe(functions);
   const functionIds = new Set(uniqueFunctions.map((f) => f.id));
   for (const agent of uniqueAgents) agent.fnIds = [...new Set(agent.fnIds.filter((id) => functionIds.has(id)))];
   const cleanTests: ConsoleState['tests'] = {};
   for (const [aid, list] of Object.entries(tests)) if (agentIds.has(aid)) cleanTests[aid] = dedupe(list);
-  void campaignIds;
 
   return {
     version: 5,
     updatedAt: new Date().toISOString(),
     services,
-    providers,
+    providers: dedupe(providers),
     functions: uniqueFunctions,
     agents: uniqueAgents,
     campaigns: uniqueCampaigns,
     vici,
     tests: cleanTests,
+    campaignSlotSeq,
+    seededBuiltins: Array.isArray(src.seededBuiltins) ? Array.from(new Set(src.seededBuiltins.map(String))) : [...SEEDED_BUILTIN_BOTS, BUILTIN_RESTORE_MARK],
   };
 }

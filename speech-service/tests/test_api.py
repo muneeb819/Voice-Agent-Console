@@ -17,7 +17,8 @@ def test_health_and_ready(client):
     assert client.get("/healthz").status_code == 200
     r = client.get("/readyz")
     assert r.status_code == 200 and r.json()["status"] == "ready"
-    assert b"speech_http_requests_total" in client.get("/metrics").content
+    assert client.get("/metrics").status_code == 401
+    assert b"speech_http_requests_total" in client.get("/metrics", headers=H).content
 
 
 def test_models_endpoint(client):
@@ -348,3 +349,88 @@ def test_clone_requires_consent_and_audits(client, tmp_path):
     vid = voice[6:]
     assert client.delete(f"/v1/voices/{vid}", headers=H).status_code == 204
     assert client.post("/v1/audio/speech", json={"input": "hello", "voice": voice}, headers=H).status_code == 404
+
+
+def test_clone_delivery_settings_reach_the_worker(client, tmp_path):
+    """Each bot's expressiveness (exaggeration) and variation (temperature) reach Chatterbox,
+    from the JSON body or from query parameters (how Deepgram's OpenAI-compatible provider calls)."""
+    _enable_clone(client, tmp_path)
+    ref = {"file": ("ref.wav", wav_bytes(8, sr=24000), "audio/wav")}
+    form = {"name": "demo", "speaker_name": "Jane Doe", "consent_statement": "I, Jane Doe, authorise this use.", "consent_confirmed": "true"}
+    voice = client.post("/v1/voices", files=ref, data=form, headers=H).json()["voice"]
+    seen = []
+    rt = client.app.state.rt
+    original = rt.clone.synthesize
+
+    async def spy(vid, text, style=None):
+        seen.append(dict(style or {}))
+        return await original(vid, text, style)
+
+    rt.clone.synthesize = spy
+    ok = client.post("/v1/audio/speech?exaggeration=0.7&temperature=0.9", json={"input": "hello", "voice": voice}, headers=H)
+    assert ok.status_code == 200
+    assert seen[-1] == {"exaggeration": 0.7, "temperature": 0.9}
+    body = client.post("/v1/audio/speech", json={"input": "hello", "voice": voice, "exaggeration": 1.2, "temperature": 0.5}, headers=H)
+    assert body.status_code == 200 and seen[-1] == {"exaggeration": 1.2, "temperature": 0.5}
+    assert client.post("/v1/audio/speech?exaggeration=9", json={"input": "hello", "voice": voice}, headers=H).status_code == 400
+    assert client.post("/v1/audio/speech?temperature=abc", json={"input": "hello", "voice": voice}, headers=H).status_code == 400
+    fast = client.post("/v1/audio/speech?speed=1.2", json={"input": "Hello there.", "voice": "af_heart"}, headers=H)
+    assert fast.status_code == 200
+
+
+def test_clone_language_cache_and_prerender(client, tmp_path):
+    """A cloned voice speaks the requested language, SSML sentences are cached per voice, and
+    prerendered sentences are never generated twice."""
+    import os
+    import time
+
+    os.environ["CLONE_MODEL"] = "multilingual"
+    try:
+        _enable_clone(client, tmp_path)
+    finally:
+        os.environ.pop("CLONE_MODEL", None)
+    ref = {"file": ("ref.wav", wav_bytes(8, sr=24000), "audio/wav")}
+    form = {"name": "demo", "speaker_name": "Jane Doe", "consent_statement": "I, Jane Doe, authorise this use.", "consent_confirmed": "true"}
+    voice = client.post("/v1/voices", files=ref, data=form, headers=H).json()["voice"]
+    assert client.post("/v1/audio/speech", json={"input": "Hola.", "voice": voice, "language": "ur"}, headers=H).status_code == 400  # Urdu: not in the model
+    rt = client.app.state.rt
+    calls = []
+    original = rt.clone.synthesize
+
+    async def spy(vid, text, style=None):
+        calls.append((text, dict(style or {})))
+        return await original(vid, text, style)
+
+    rt.clone.synthesize = spy
+    ssml = '<speak><prosody rate="95%" pitch="+1st">Hola, le habla Leo.</prosody> <break time="200ms"/> <prosody rate="98%">¿Tiene treinta segundos?</prosody></speak>'
+    a = client.post("/v1/audio/speech", json={"input": ssml, "voice": voice, "language": "es", "ssml": True}, headers=H)
+    assert a.status_code == 200 and len(calls) == 2 and all(c[1].get("language") == "es" for c in calls)
+    b = client.post("/v1/audio/speech", json={"input": ssml, "voice": voice, "language": "es", "ssml": True}, headers=H)
+    assert b.status_code == 200 and len(calls) == 2  # both sentences came from the cache
+    client.post("/v1/audio/speech", json={"input": ssml, "voice": voice, "language": "en", "ssml": True}, headers=H)
+    assert len(calls) == 4  # another language is another recording
+
+    r = client.post(f"/v1/voices/{voice}/prerender", json={"texts": ["Hola, le habla Leo.", "Gracias por su tiempo."], "language": "es"}, headers=H)
+    assert r.status_code == 202 and r.json()["already_cached"] == 1 and r.json()["queued"] == 1
+    for _ in range(50):
+        if client.get(f"/v1/voices/{voice}/prerender", headers=H).json()["done"] == 1:
+            break
+        time.sleep(0.05)
+    st = client.get(f"/v1/voices/{voice}/prerender", headers=H).json()
+    assert st["done"] == 1 and st["cached_sentences"] == 5
+    assert client.post(f"/v1/voices/clone:{'b' * 32}/prerender", json={"texts": ["x"]}, headers=H).status_code == 404
+    assert client.delete(f"/v1/voices/{voice[6:]}", headers=H).status_code == 204
+    assert not (tmp_path / "voices" / voice[6:]).exists()
+
+
+def test_kokoro_phrase_split():
+    from app.engines.tts_kokoro import phrases
+
+    assert phrases("Thanks. Shall I go ahead?") == ["Thanks.", "Shall I go ahead?"]
+    long = "So that's one black bag for one hundred and forty nine dollars, with free delivery."
+    out = phrases(long)
+    assert " ".join(out) == long
+    assert not any(p.endswith("hundred") for p in out), out  # never split inside a number
+    assert phrases("Supercalifragilistic expialidocious words without any natural break in them at all ever.") == [
+        "Supercalifragilistic expialidocious words without any natural break in them at all ever."
+    ]

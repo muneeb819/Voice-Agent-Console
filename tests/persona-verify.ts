@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDefaultState, normalizeState } from '../src/defaults';
-import { buildDeepgramSettings } from '../src/settings-builder';
+import { buildAgentSettings } from '../src/settings-builder';
 import {
   composeBehavioralPrompt,
   conversationIntegrityLines,
@@ -29,13 +29,13 @@ const legacyHaleyIntro = "Hi! I'm Haley, a live Benefits Advisor calling from th
 
 function configuredState() {
   const state = createDefaultState();
-  const stt = state.providers.find((p) => p.kind === 'stt' && p.type === 'deepgram')!;
-  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai')!;
-  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'deepgram')!;
+  const stt = state.providers.find((p) => p.kind === 'stt' && p.type === 'speech_service')!;
+  const llm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google')!;
+  const tts = state.providers.find((p) => p.kind === 'tts' && p.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: stt.id, model: 'flux-general-multi' },
-    llm: { providerId: llm.id, model: 'gpt-4o-mini' },
-    tts: { providerId: tts.id, model: 'flux-haley-en' },
+    stt: { providerId: stt.id, model: 'large-v3-turbo' },
+    llm: { providerId: llm.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: tts.id, model: 'af_heart' },
   };
   return state;
 }
@@ -53,17 +53,29 @@ function run() {
   assert.equal(createConversationMemory, shared.createConversationMemory);
 
   // Server settings and the shared composer must not drift.
-  const wire = buildDeepgramSettings(state, medicare, campaign);
+  const wire = buildAgentSettings(state, medicare, campaign);
   assert.equal(wire.agent.think.prompt, composeBehavioralPrompt(medicare, campaign));
   const integrity = conversationIntegrityLines();
   assert(wire.agent.think.prompt.endsWith(integrity[integrity.length - 1]), 'Integrity rules must be appended last');
   assert(wire.agent.think.prompt.length <= MAX_PROMPT_LENGTH);
 
+  // Ambiguous multi-campaign previews must not silently choose a campaign;
+  // the caller must pass an explicit campaign (live paths always do).
+  const multiState = configuredState();
+  const multiMedicare = multiState.agents.find((a) => a.id === 'a_medicare')!;
+  const secondCampaign = multiState.campaigns.find((c) => c.id === 'c_nova')!;
+  secondCampaign.agentId = 'a_medicare';
+  secondCampaign.agentIds = ['a_medicare'];
+  const multiPreview = buildAgentSettings(multiState, multiMedicare);
+  assert(!multiPreview.agent.think.prompt.includes('MANDATORY CAMPAIGN-SPECIFIC COMPLIANCE'), 'Ambiguous preview must not silently choose a campaign');
+  const explicitSecond = buildAgentSettings(multiState, multiMedicare, secondCampaign);
+  assert(explicitSecond.agent.think.prompt.includes(secondCampaign.complianceRules.slice(0, 80)), 'Explicit campaign must inject its own rules');
+
   // Disabled persona options need explicit negative instructions, not silence.
   const restricted = { ...medicare, behavior: { ...medicare.behavior, allowGeneralQa: false, vocalGestures: false } };
   const restrictedPrompt = composeBehavioralPrompt(restricted, campaign);
   assert(restrictedPrompt.includes('GENERAL Q&A DISABLED'));
-  assert(restrictedPrompt.includes('VOCAL GESTURES DISABLED'));
+  assert(restrictedPrompt.includes('No filler reactions'));
   assert(!restrictedPrompt.includes('GENERAL KNOWLEDGE & OPEN Q&A'));
   assert(!restrictedPrompt.includes('NATURAL VOCAL GESTURES:'));
 

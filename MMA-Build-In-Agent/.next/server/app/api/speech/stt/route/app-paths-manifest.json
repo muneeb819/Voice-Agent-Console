@@ -1,0 +1,3 @@
+{
+  "/api/speech/stt/route": "app/api/speech/stt/route.js"
+}

@@ -1,8 +1,10 @@
-import { Agent, Campaign, ConsoleState, Provider, ValidationItem } from './types';
-import { deepgramModelsForProviderType, VOICE_AGENT_STT_MODELS } from './defaults';
-import { composeOpening } from './opening';
-import { composeBehavioralPrompt } from './persona';
-import { campaignAgentIds, campaignHasAgent, primaryCampaignAgent } from './campaign-assignment';
+import { Agent, Campaign, ConsoleState, Provider, ValidationItem, ViciConfig } from './types';
+import { getSecret } from './env-store';
+import { llmModelsForProviderType } from './defaults';
+import { composeOpening, localizeGreeting, openingInstruction } from './opening';
+import { composeBehavioralPrompt, callPromptReport } from './persona';
+import { voiceFitsProvider } from './voice-pick';
+import { campaignAgentIds, campaignExtension, campaignHasAgent, campaignSlot, phoneBotPool, primaryCampaignAgent } from './campaign-assignment';
 
 export function isPlainObject(val: unknown): val is Record<string, any> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -48,21 +50,6 @@ export function parseJsonSchema(raw: string): { ok: true; value: Record<string, 
   };
 }
 
-export function isValidFluxSpeed(speed: number): boolean {
-  if (!Number.isFinite(speed) || speed < 0.5 || speed > 1.5) return false;
-  const scaled = Math.round(speed * 20);
-  return Math.abs(speed * 20 - scaled) < 1e-6;
-}
-
-// Flux TTS accepts speed only in 0.05 increments. Settings can also arrive
-// from imported or older browser state, so normalize before sending them to
-// Deepgram instead of allowing a speak failure to terminate the greeting.
-export function normalizeFluxSpeed(speed: number): number {
-  const safeSpeed = Number.isFinite(speed) ? speed : 1;
-  const clamped = Math.min(1.5, Math.max(0.5, safeSpeed));
-  return Math.round(clamped * 20) / 20;
-}
-
 export function allowedCampaignDispositionCodes(campaign?: Pick<Campaign, 'dispos'> | null): string[] {
   return String(campaign?.dispos || '')
     .split(/[ ,\t\r\n]+/)
@@ -71,11 +58,11 @@ export function allowedCampaignDispositionCodes(campaign?: Pick<Campaign, 'dispo
     .filter((code, index, all) => all.indexOf(code) === index);
 }
 
-export function buildDeepgramSettings(
+export function buildAgentSettings(
   state: ConsoleState,
   agent: Agent,
   explicitCampaign?: Campaign,
-  options?: { forceClientSideWebhooks?: boolean; greetingText?: string }
+  options?: { forceClientSideWebhooks?: boolean; greetingText?: string; openingLine?: string }
 ) {
   const sp: Partial<Provider> = state.providers.find((p) => p.kind === 'stt' && p.id === state.services?.stt?.providerId) || {};
   const lp: Partial<Provider> = state.providers.find((p) => p.kind === 'llm' && p.id === state.services?.llm?.providerId) || {};
@@ -92,65 +79,23 @@ export function buildDeepgramSettings(
     ? assignedExplicitCampaign
     : linkedCampaigns.length === 1 ? linkedCampaigns[0] : undefined;
 
-  // 1. Listen (STT) — Nova-3 / Flux v2 for Deepgram, or Faster-Whisper for Local Speech Service.
+  // 1. Listen (STT) — Faster-Whisper on the self-hosted speech service.
   const selectedSttModel = String(state.services?.stt?.model || '').trim();
   const isSpeechServiceStt = sp.type === 'speech_service';
   const spModels = String(sp.models || '')
     .split(',')
     .map((m) => m.trim())
     .filter(Boolean);
-  const sttModel = isSpeechServiceStt
-    ? spModels.includes(selectedSttModel)
-      ? selectedSttModel
-      : ''
-    : VOICE_AGENT_STT_MODELS.includes(selectedSttModel as (typeof VOICE_AGENT_STT_MODELS)[number])
-      ? selectedSttModel
-      : '';
-  const isFluxListen = !isSpeechServiceStt && sttModel.startsWith('flux-');
-  const listenProvider: Record<string, any> = {
-    type: sttModel ? (isSpeechServiceStt ? 'speech_service' : sp.type === 'deepgram' ? 'deepgram' : '') : '',
-    model: sttModel,
-  };
-  if (isFluxListen) {
-    listenProvider.version = 'v2';
-    listenProvider.eot_threshold = Number(agent.stt.eot);
-    listenProvider.eager_eot_threshold = Number(agent.stt.eager);
-    listenProvider.eot_timeout_ms = Math.round(Number(agent.stt.eotms));
-    if (sttModel === 'flux-general-multi' && agent.language) {
-      listenProvider.language_hints = agent.language
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-    }
-    const keyterms = (agent.stt.keyterms || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (keyterms.length > 0) listenProvider.keyterms = keyterms;
-  }
+  const sttModel = isSpeechServiceStt && spModels.includes(selectedSttModel) ? selectedSttModel : '';
+  const listenProvider: Record<string, any> = { type: sttModel ? 'speech_service' : '', model: sttModel };
 
   const spExtra = parseJsonObject(sp.extra || '{}');
   if (spExtra.ok) Object.assign(listenProvider, spExtra.value);
-  // Plugin extras may add provider options, but never replace the saved
-  // provider/model. Nova listen accepts only the provider/model pair, so
-  // Flux-only fields are stripped there to keep the payload wire-exact.
-  listenProvider.type = sttModel ? (isSpeechServiceStt ? 'speech_service' : sp.type === 'deepgram' ? 'deepgram' : '') : '';
+  // Plugin extras may add provider options, but never replace the saved provider/model.
+  listenProvider.type = sttModel ? 'speech_service' : '';
   listenProvider.model = sttModel;
   delete listenProvider.language;
   delete listenProvider.smart_format;
-  if (!isFluxListen) {
-    delete listenProvider.version;
-    delete listenProvider.eot_threshold;
-    delete listenProvider.eager_eot_threshold;
-    delete listenProvider.eot_timeout_ms;
-    delete listenProvider.language_hints;
-    delete listenProvider.keyterms;
-  } else {
-    listenProvider.version = 'v2';
-    if (sttModel !== 'flux-general-multi') {
-      delete listenProvider.language_hints;
-    }
-  }
   const listen: Record<string, any> = { provider: listenProvider };
   if (isSpeechServiceStt && sp.endpoint && sp.endpoint.trim()) {
     const shdrs = parseJsonObject(sp.headers || '{}');
@@ -162,11 +107,11 @@ export function buildDeepgramSettings(
 
   // 2. Think (LLM)
   const selectedLlmModel = String(state.services?.llm?.model || '').trim();
-  const llmModel = deepgramModelsForProviderType(lp.type || '').includes(selectedLlmModel) ? selectedLlmModel : '';
+  const llmModel = llmModelsForProviderType(lp.type || '').includes(selectedLlmModel) ? selectedLlmModel : '';
   const thinkProvider: Record<string, any> = {
     type: lp.kind === 'llm' ? lp.type || '' : '',
   };
-  // Deepgram-managed selection is global; never fall back to an agent's legacy model.
+  // The model is the one global selection; never fall back to an agent's legacy model.
   if (llmModel) thinkProvider.model = llmModel;
 
   if (lp.type === 'open_ai' && /^gpt-5/.test(llmModel)) {
@@ -224,70 +169,42 @@ export function buildDeepgramSettings(
     functions: fns,
   };
 
-  // LLMs are Deepgram-managed only; do not expose per-plugin BYO endpoints to agents.
-  // 3. Speak (TTS)
-  const selectedTtsModel = String(state.services?.tts?.model || '').trim();
+  // 3. Speak (TTS) — the self-hosted speech service (Kokoro voices or a cloned voice).
+  // A bot's own voice wins when the speech service can speak it; otherwise the global voice is used.
+  const botVoice = String(agent.tts?.voice || '').trim();
+  const selectedTtsModel =
+    botVoice && voiceFitsProvider(botVoice, tp.type || '') ? botVoice : String(state.services?.tts?.model || '').trim();
   const availableTtsModels = String(tp.models || '').split(',').map((entry) => entry.trim()).filter(Boolean);
-  const isDeepgramVoice = tp.type === 'deepgram' && /^(flux|aura)-/i.test(selectedTtsModel);
   const isSpeechServiceVoice =
     tp.type === 'speech_service' && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(selectedTtsModel);
   const ttsModel =
-    tp.kind === 'tts' && (availableTtsModels.includes(selectedTtsModel) || isDeepgramVoice || isSpeechServiceVoice)
+    tp.kind === 'tts' && tp.type === 'speech_service' && (availableTtsModels.includes(selectedTtsModel) || isSpeechServiceVoice)
       ? selectedTtsModel
       : '';
-  const speakProvider: Record<string, any> = {
-    type: tp.kind === 'tts' ? tp.type || '' : '',
-  };
-  const modelKey =
-    tp.type === 'deepgram' || tp.type === 'open_ai' || tp.type === 'speech_service' ? 'model' : tp.mk || 'model_id';
-  if (tp.type && ttsModel && tp.type !== 'aws_polly') {
-    speakProvider[modelKey] = ttsModel;
-  }
-
-  if (tp.type === 'deepgram' && ttsModel) {
-    // Voice Agent speak provider: exactly {type, version, model}.
-    // Aura voices are v1, Flux voices are v2 (the verified baseline).
-    speakProvider.version = ttsModel.startsWith('flux') ? 'v2' : 'v1';
-  } else if (tp.type === 'cartesia') {
-    speakProvider.speed = Number(agent.tts.speed);
-  }
-
-  const tpExtra = parseJsonObject(tp.extra || '{}');
-  if (tpExtra.ok && tp.type !== 'deepgram') {
-    const extraCopy = { ...tpExtra.value };
-    Object.assign(speakProvider, extraCopy);
-  }
-  // Plugin extras may add provider options, but the saved global choice is authoritative.
-  speakProvider.type = tp.type || '';
-  delete speakProvider.model;
-  delete speakProvider.model_id;
-  if (tp.type === 'deepgram') {
-    for (const k of Object.keys(speakProvider)) delete speakProvider[k];
-    speakProvider.type = ttsModel ? 'deepgram' : '';
-    if (ttsModel) {
-      speakProvider.version = ttsModel.startsWith('flux') ? 'v2' : 'v1';
-      speakProvider.model = ttsModel;
-    } else {
-      speakProvider.model = '';
-    }
-  } else if (tp.type && ttsModel && tp.type !== 'aws_polly') {
-    speakProvider[modelKey] = ttsModel;
-  }
-
+  const speakProvider: Record<string, any> = { type: ttsModel ? 'speech_service' : '' };
   const speak: Record<string, any> = { provider: speakProvider };
-  if (tp.endpoint && tp.endpoint.trim()) {
-    const hdrs = parseJsonObject(tp.headers || '{}');
-    speak.endpoint = {
-      url: tp.endpoint.trim(),
-      headers: hdrs.ok ? hdrs.value : {},
+  if (ttsModel) {
+    speakProvider.model = ttsModel.startsWith('clone:') ? 'chatterbox' : 'kokoro';
+    speakProvider.voice = ttsModel;
+    // How the voice should sound travels with the settings: the bot's speed, expressiveness and variation.
+    speak.style = {
+      speed: Math.min(4, Math.max(0.25, Number(agent.tts.speed) || 1)),
+      exaggeration: Math.min(2, Math.max(0.25, Number(agent.tts.expressiveness ?? 0.5))),
+      temperature: Math.min(1.5, Math.max(0.3, Number(agent.tts.variation ?? 0.8))),
     };
   }
 
   // The saved opening supplies the identity. A library draw varies its short
   // salutation/question instead of appending a second, unrelated greeting.
   // Previews have no draw and therefore never consume the rotation.
+  // A call's greeting is one short line picked from the bot's greeting list
+  // (or the library), spoken alone; the introduction comes after the caller
+  // answers. Without a picked line the saved opening is used as before.
   const variation = agent.randomGreetingEnabled !== false ? (options?.greetingText || '') : '';
-  const finalGreeting = composeOpening(agent.greeting, variation, agent.injectCampaignDisclosure, linkedCampaign?.disclosure || '');
+  const pickedLine = String(options?.openingLine || '').trim();
+  const finalGreeting = pickedLine
+    ? composeOpening(localizeGreeting(pickedLine, linkedCampaign?.tz), '', agent.injectCampaignDisclosure, linkedCampaign?.disclosure || '')
+    : composeOpening(agent.greeting, variation, agent.injectCampaignDisclosure, linkedCampaign?.disclosure || '');
 
   return {
     type: 'Settings',
@@ -312,6 +229,12 @@ export function buildDeepgramSettings(
   };
 }
 
+/** What of an agent's saved instructions and a campaign's rules reaches a phone call. */
+export function promptReachReport(agent: Agent, campaign: Campaign) {
+  const greeting = composeOpening(agent.greeting, '', agent.injectCampaignDisclosure, campaign.disclosure || '');
+  return callPromptReport(agent, campaign, greeting ? openingInstruction(greeting).length : 0);
+}
+
 export function validateAgent(state: ConsoleState, agent: Agent): ValidationItem[] {
   const items: ValidationItem[] = [];
   const push = (ok: boolean, message: string, warnOnly = false) => {
@@ -333,100 +256,73 @@ export function validateAgent(state: ConsoleState, agent: Agent): ValidationItem
   push(Boolean(sp), 'One global STT provider is selected in Plug-Ins');
   push(Boolean(lp), 'One global LLM provider is selected in Plug-Ins');
   push(Boolean(tp), 'One global TTS provider is selected in Plug-Ins');
-
-  // STT validations
-  const isLocalStt = Boolean(sp && sp.type === 'speech_service');
-  const spAllowedStt = sp ? sp.models.split(',').map((s) => s.trim()).filter(Boolean) : [];
-  push(
-    Boolean(sp && (sp.type === 'deepgram' || sp.type === 'speech_service')),
-    isLocalStt
-      ? 'Global STT provider is Local Speech Service (Faster-Whisper)'
-      : 'Global STT provider is Deepgram (required by Voice Agent API)'
-  );
-  push(
-    Boolean(
-      sp &&
-        (isLocalStt
-          ? spAllowedStt.includes(sttModel)
-          : VOICE_AGENT_STT_MODELS.includes(sttModel as (typeof VOICE_AGENT_STT_MODELS)[number]))
-    ),
-    isLocalStt
-      ? `Global STT model "${sttModel || 'not selected'}" is supported by Local Speech Service`
-      : `Global STT model "${sttModel || 'not selected'}" is supported by Voice Agent (Nova-3 or Flux v2)`
-  );
-  push(agent.greeting.trim().length > 10, 'Greeting is set (> 10 chars)');
-  const maxPromptOk = agent.prompt.trim().length > 0 && agent.prompt.length <= 25000;
-  push(maxPromptOk, 'System prompt is non-empty and within Deepgram 25,000-char managed limit');
-
-  if (sttModel.startsWith('flux')) {
-    const eot = Number(agent.stt.eot);
-    const eager = Number(agent.stt.eager);
-    const eotms = Number(agent.stt.eotms);
-    push(eot >= 0.5 && eot <= 1.0, `Flux STT eot_threshold (${eot}) is within 0.5–1.0`);
-    push(eager >= 0.3 && eager <= 0.9, `Flux STT eager_eot_threshold (${eager}) is within 0.3–0.9`);
-    push(eager <= eot, `eager_eot_threshold (${eager}) ≤ eot_threshold (${eot})`);
-    push(Number.isInteger(eotms) && eotms >= 500, `eot_timeout_ms (${eotms} ms) is a valid integer ≥ 500`);
-    push(!agent.stt.smartFormat, 'smart_format is disabled (not supported with Flux v2 STT)');
+  const ownVoice = String(agent.tts?.voice || '').trim();
+  if (ownVoice) {
+    push(
+      voiceFitsProvider(ownVoice, tp?.type || ''),
+      `This bot's own voice "${ownVoice}" can be spoken by the selected TTS provider (otherwise the global voice is used)`,
+      true
+    );
   }
 
-  // LLM validations (strictly Deepgram-managed LLM providers & models)
-  const dgManagedProviders = ['open_ai', 'anthropic', 'google', 'groq', 'nvidia'];
+  // STT validations
+  const spAllowedStt = sp ? sp.models.split(',').map((s) => s.trim()).filter(Boolean) : [];
   push(
-    Boolean(lp && dgManagedProviders.includes(lp.type) && !lp.endpoint.trim()),
-    `Selected global LLM provider (${lp?.name || 'none'}) is natively managed by Deepgram (no BYO endpoint)`
+    Boolean(sp && (sp.type === 'speech_service' || sp.type === 'deepgram')),
+    `Global STT provider is the self-hosted speech service or Deepgram (${sp?.type || 'none'})`
   );
-  const allowedModels = lp ? deepgramModelsForProviderType(lp.type) : [];
+  push(
+    Boolean(sp && spAllowedStt.includes(sttModel)),
+    `Global STT model "${sttModel || 'not selected'}" is supported by the selected provider`
+  );
+  // Drafts from the editor can carry a missing or non-text field; validate it as text.
+  const greetingText = typeof agent.greeting === 'string' ? agent.greeting : '';
+  const promptText = typeof agent.prompt === 'string' ? agent.prompt : '';
+  push(greetingText.trim().length > 10, 'Greeting is set (> 10 chars)');
+  const maxPromptOk = promptText.trim().length > 0 && promptText.length <= 25000;
+  push(maxPromptOk, 'System prompt is non-empty and within the 25,000-character limit');
+  // Over budget, the composer shortens the instructions from the END, so newly
+  // added lines were dropped without any warning. Report it per campaign.
+  for (const campaign of state.campaigns.filter((c) => campaignHasAgent(c, agent.id))) {
+    const r = promptReachReport(agent, campaign);
+    if (r.instructionsCutChars > 0) {
+      push(false, `On campaign “${campaign.name}”, the last ${r.cutLines.length} line(s) of the bot instructions (${r.instructionsCutChars.toLocaleString('en-US')} characters) do not reach calls — shorten the instructions or the campaign rules`);
+    } else if (r.callWillFail) {
+      push(false, `On campaign “${campaign.name}”, the call prompt is ${r.phoneChars.toLocaleString('en-US')} characters with the opening — over the 25,000 limit, so calls cannot start`);
+    }
+  }
+
+  // LLM validations: a supported provider (Google Gemini, OpenAI or Groq) and one of its models.
+  const supportedLlmTypes = ['google', 'open_ai', 'groq'];
+  push(
+    Boolean(lp && supportedLlmTypes.includes(lp.type) && !lp.endpoint.trim()),
+    `Selected global LLM provider (${lp?.name || 'none'}) is Google Gemini, OpenAI or Groq`
+  );
+  const allowedModels = lp ? llmModelsForProviderType(lp.type) : [];
   push(
     Boolean(lp && allowedModels.includes(llmModel)),
-    `Selected global LLM model "${llmModel || 'not selected'}" is offered by the chosen Deepgram-managed provider`
+    `Selected global LLM model "${llmModel || 'not selected'}" is offered by the chosen provider`
   );
 
   // TTS validations
-  const ttsNeedsEndpoint = Boolean(tp && !['deepgram', 'cartesia'].includes(tp.type));
-  push(Boolean(tp && (!ttsNeedsEndpoint || tp.endpoint.trim())), `TTS endpoint configured where required (${tp?.type || 'no provider'})`);
+  push(
+    Boolean(tp && (tp.type === 'speech_service' || tp.type === 'deepgram')),
+    `Global TTS provider is the self-hosted speech service or Deepgram (${tp?.type || 'no provider'})`
+  );
   const tpModelList = tp ? tp.models.split(',').map((s) => s.trim()).filter(Boolean) : [];
   const ttsModelBelongs = Boolean(
     tp &&
       ttsModel &&
       (tpModelList.includes(ttsModel) ||
-        (tp.type === 'deepgram' && /^(flux|aura)-/i.test(ttsModel)) ||
         (tp.type === 'speech_service' && /^(clone:[0-9a-f]{32}|[a-z]{2}_[a-z0-9]+)$/.test(ttsModel)))
   );
   push(
     ttsModelBelongs,
     `Selected global TTS model "${ttsModel || 'not selected'}" belongs to the chosen provider`
   );
-
-  if (tp?.type === 'deepgram') {
-    const isFluxOrAura = Boolean(ttsModel.startsWith('flux-') || ttsModel.startsWith('aura-'));
-    const speakVersion = ttsModel.startsWith('flux-') ? 'v2' : 'v1';
-    push(
-      isFluxOrAura,
-      `Deepgram speak model "${ttsModel || 'not selected'}" is a recognized Flux/Aura voice`
-    );
-    push(
-      isFluxOrAura,
-      `Speak provider sends only {type:"deepgram", version:"${speakVersion}", model:"${ttsModel || '…'}"}`,
-      !isFluxOrAura
-    );
-    if (ttsModel.startsWith('flux-')) {
-      const spd = Number(agent.tts.speed);
-      push(
-        isValidFluxSpeed(spd),
-        `Flux TTS speed (${spd}) is in 0.5–1.5 (0.05 increments)`
-      );
-      const expr = Number(agent.tts.expr);
-      push(
-        Number.isInteger(expr) && expr >= -2 && expr <= 2,
-        `Flux TTS expressivity (${expr}) is an integer in -2..+2`
-      );
-    } else if (ttsModel.startsWith('aura-')) {
-      const spd = Number(agent.tts.speed);
-      push(
-        spd >= 0.7 && spd <= 1.5,
-        `Aura TTS speed (${spd}) is within 0.7–1.5`
-      );
-    }
+  if (tp?.type === 'speech_service') {
+    const spd = Number(agent.tts.speed);
+    push(spd >= 0.25 && spd <= 4, `Voice speed (${spd}) is within 0.25–4`);
   }
 
   const hasPlaceholderVoice = Boolean(
@@ -448,10 +344,21 @@ export function validateAgent(state: ConsoleState, agent: Agent): ValidationItem
 
   // Call lifecycle & compliance checks
   const fnNames = fnsForAgent.map((f) => f.name);
-  push(agent.acceptViciCalls, 'Bridge VICIdial call-connect & lead hydration enabled', agent.mode === 'outbound');
-  push(fnNames.includes('transfer_to_live_agent'), 'transfer_to_live_agent function enabled');
+  // QA reviewers are intentionally excluded from the telephone path. They are
+  // still selectable in browser tests for every campaign, but must not be
+  // marked unhealthy for declining bridge/transfer capabilities.
+  const isQaReviewAgent = agent.id === 'a_qa';
   push(
-    !fnNames.includes('transfer_to_live_agent') || /transfer_to_live_agent/i.test(agent.prompt),
+    agent.acceptViciCalls || isQaReviewAgent,
+    isQaReviewAgent ? 'QA review agent — VICIdial bridge intentionally disabled' : 'Bridge VICIdial call-connect & lead hydration enabled',
+    agent.mode === 'outbound' && !isQaReviewAgent
+  );
+  push(
+    fnNames.includes('transfer_to_live_agent') || isQaReviewAgent,
+    isQaReviewAgent ? 'QA review agent — live transfer intentionally disabled' : 'transfer_to_live_agent function enabled'
+  );
+  push(
+    !fnNames.includes('transfer_to_live_agent') || /transfer_to_live_agent/i.test(agent.prompt) || isQaReviewAgent,
     'System prompt specifies when to call transfer_to_live_agent'
   );
   push(/(dnc|do not call|take me off|stop)/i.test(agent.prompt), 'System prompt handles Do-Not-Call requests');
@@ -460,6 +367,43 @@ export function validateAgent(state: ConsoleState, agent: Agent): ValidationItem
   push(state.campaigns.some((c) => campaignHasAgent(c, agent.id)), 'Explicitly assigned to at least one campaign before deployment');
 
   return items;
+}
+
+export function isValidCallingWindow(start: unknown, end: unknown, tz?: unknown): boolean {
+  const parseHhMm = (raw: unknown): number | null => {
+    if (typeof raw !== 'string') return null;
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(raw.trim());
+    if (!m) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  };
+  const s = parseHhMm(start);
+  const e = parseHhMm(end);
+  if (s === null || e === null || s >= e) return false;
+  if (tz !== undefined) {
+    const zone = String(tz || '').trim();
+    if (!zone) return false;
+    try {
+      Intl.DateTimeFormat(undefined, { timeZone: zone });
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isValidTransferTarget(xferType: unknown, target: unknown): boolean {
+  const t = String(target ?? '').trim();
+  if (!t || t.length > 32) return false;
+  if (/[;<>&|`$\\\r\n]/.test(t)) return false;
+  const kind = String(xferType || '').trim();
+  if (kind === 'ingroup') return /^[A-Za-z0-9_-]{1,32}$/.test(t);
+  if (kind === 'extension') return /^[A-Za-z0-9_*#-]{1,32}$/.test(t);
+  if (kind === 'number') {
+    if (!/^\+?[0-9][0-9\s().-]{2,24}$/.test(t)) return false;
+    const digits = t.replace(/\D/g, '');
+    return digits.length >= 3 && digits.length <= 15;
+  }
+  return false;
 }
 
 export function validateCampaign(state: ConsoleState, campaign: Campaign): ValidationItem[] {
@@ -480,10 +424,13 @@ export function validateCampaign(state: ConsoleState, campaign: Campaign): Valid
   const assignedAgents = campaignAgentIds(campaign).map((id) => state.agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
 
   push(Boolean(viciCampaign), 'VICIdial campaign ID is set');
-  push(Boolean(xferTarget), 'Live-agent transfer target (ingroup/extension/number) is set');
+  push(isValidTransferTarget(campaign.xferType, xferTarget), 'Live-agent transfer target (ingroup/extension/number) is set');
   push(Boolean(campaign.dnc), 'DNC scrub is enabled');
-  push(Boolean(String(campaign.disclosure || '').trim()), 'Call recording disclosure line is present', true);
-  push(campaign.start < campaign.end, `Calling window valid (${campaign.start} – ${campaign.end})`);
+  // Recording notice: always required for Medicare campaigns (CMS recording/disclaimer rules); optional elsewhere,
+  // checked only when a bot of the campaign is set to speak it.
+  const isMedicare = /medicare/i.test(`${campaign.name || ''} ${viciCampaign || ''}`);
+  if (isMedicare || assignedAgents.some((a) => a.injectCampaignDisclosure)) push(Boolean(String(campaign.disclosure || '').trim()), isMedicare ? 'Call recording disclosure line is present (required for Medicare)' : 'Recording notice is turned on, and its text is written', true);
+  push(isValidCallingWindow(campaign.start, campaign.end, campaign.tz), `Calling window valid (${campaign.start} – ${campaign.end})`);
   push(assignedAgents.length > 0 && assignedAgents.length === campaignAgentIds(campaign).length, 'Explicitly assigned to at least one existing bot agent');
   push(allowedDispositions.length > 0, 'At least one allowed VICIdial disposition code is configured');
   const transferFunction = state.functions.find((fn) => fn.name === 'transfer_to_live_agent');
@@ -517,6 +464,9 @@ export function getCampaignCallReadinessBlockers(state: ConsoleState, campaign: 
 
 export function getDeploymentReadinessBlockers(state: ConsoleState): string[] {
   const blockers: string[] = [];
+  for (const item of validateViciSip(state.vici)) {
+    if (item.level === 'er') blockers.push(`VICIdial SIP: ${item.message}.`);
+  }
   for (const agent of state.agents) {
     if (!state.campaigns.some((campaign) => campaignHasAgent(campaign, agent.id))) {
       blockers.push(`Agent “${agent.name}” must be explicitly assigned to at least one campaign.`);
@@ -535,8 +485,30 @@ export function getDeploymentReadinessBlockers(state: ConsoleState): string[] {
   return [...new Set(blockers)];
 }
 
+function validateViciSip(v: ViciConfig): ValidationItem[] {
+  if (v.sipConnectionMode === 'static_peer') return [];
+  const items: ValidationItem[] = [];
+  const push = (ok: boolean, message: string, warnOnly = false) => {
+    items.push({
+      level: ok ? 'ok' : warnOnly ? 'wn' : 'er',
+      icon: ok ? '✓' : warnOnly ? '!' : '✗',
+      scope: 'VICIdial SIP',
+      message,
+    });
+  };
+  const bridgeHost = String(v.bridgeHost || '').trim();
+  const loopbackBridge = !bridgeHost || /^(?:localhost|0\.0\.0\.0|127\.|::1$|\[::1\]$|::|\[::\])/i.test(bridgeHost);
+  push(Boolean(String(v.sipRegistrarHost || '').trim()), 'SIP registrar host is set');
+  push(Boolean(String(v.sipUsername || '').trim()), 'SIP username is set');
+  push(v.sipTransportProtocol === 'udp', 'SIP registration transport is UDP');
+  push(!loopbackBridge, 'Bridge Host is public/reachable (not loopback or 0.0.0.0)');
+  push(Boolean(getSecret('VICI_SIP_PASSWORD')), 'VICI_SIP_PASSWORD is configured in server secrets');
+  return items;
+}
+
 export function validateState(state: ConsoleState): ValidationItem[] {
   const results: ValidationItem[] = [];
+  results.push(...validateViciSip(state.vici));
   for (const agent of state.agents) {
     results.push(...validateAgent(state, agent));
   }
@@ -586,24 +558,28 @@ export function diffStates(prev: ConsoleState, next: ConsoleState): string[] {
 
 export function generateViciConfig(state: ConsoleState): string {
   const v = state.vici;
+  // Asterisk runs on the same host, so it must reach the port this process
+  // actually listens on (PORT may differ from the historical 533 default).
+  const configuredPort = Number(process.env.PORT);
+  const consolePort = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 533;
   const nonAgentUrl = `${v.viciBaseUrl}${v.nonAgentApiPath}`;
   const agentApiUrl = `${v.viciBaseUrl}${v.agentApiPath}`;
 
   const campaignLines = state.campaigns
     .map((c, idx) => {
-      const ag = primaryCampaignAgent(state, c);
       const pool = campaignAgentIds(c).map((id) => state.agents.find((a) => a.id === id)?.name || id).join(', ');
-      const ext = `${v.aiExten}${idx + 1}`;
+      const slot = campaignSlot(c, idx);
+      const ext = campaignExtension(v.aiExten, c, idx);
       const xferNote =
         c.xferType === 'ingroup'
           ? `Agent API ra_call_control (stage=INGROUPTRANSFER, ingroup_choices=${c.xferTarget}) -> preserves Vici lead screen-pop`
           : `Agent API ra_call_control (stage=EXTENSIONTRANSFER, consultative=NO, exten=${c.xferTarget})`;
       return [
-        `; [Campaign ${idx + 1}: ${c.name}]`,
-        `;   VICIdial Campaign ID : ${c.viciCampaign || '(unset)'} | Lists: ${c.lists || '(none)'} | Max Concurrent: ${c.maxCalls}`,
+        `; [Campaign slot ${slot}: ${c.name}]`,
+        `;   VICIdial Campaign ID : ${c.viciCampaign || '(unset)'} | Lists: ${c.lists || '(none)'} | Max Concurrent: ${c.maxCallsEnabled === false ? 'no campaign limit' : c.maxCalls}`,
         `;   Assigned Bot Pool    : ${pool || '(missing)'}`,
-        `;   Telephone Persona    : ${ag ? ag.name : '(missing)'} (${ag?.mode || 'outbound'}); browser tests may select any assigned bot`,
-        `;   Remote Agent Exten   : ${ext} (Remote Agent User: ${Number(v.remoteAgentUser || 9001) + idx})`,
+        `;   Phone Bots (in turn) : ${phoneBotPool(state, c).map((a) => a.name).join(', ') || '(missing)'}`,
+        `;   Remote Agent Exten   : ${ext} (Remote Agent User: ${Number(v.remoteAgentUser || 9001) + slot - 1})`,
         `;   Live Closer Transfer : ${xferNote}`,
         `;   Allowed Dispositions : ${c.dispos}`,
         `;   Campaign Rules       : ${String(c.complianceRules || '').trim() ? `${String(c.complianceRules).trim().length} characters; injected into the assigned bot prompt` : 'MISSING — deployment blocked'}`,
@@ -612,7 +588,12 @@ export function generateViciConfig(state: ConsoleState): string {
     .join('\n;\n');
 
   const sipCarrierBlock = [
-    `; === OPTION A (Universal — Asterisk 13 / 16 / 18+ on ViciBox 8/9/10/11/12): SIP + RTP Mode ===`,
+    `; === SIP + RTP MODE (${String(v.sipConnectionMode || 'static_peer').toUpperCase()}) ===`,
+    `; Static Peer: configure host=${v.bridgeHost}, port=${v.sipPort} and restrict source IPs.`,
+    `; Registration: Asterisk peer must be dynamic and accept REGISTER for ${v.sipUsername || '<sip-username>'}.`,
+    `; Hybrid: configure both the static peer and dynamic registration account.`,
+    `; Registration credentials are server-side only (VICI_SIP_PASSWORD); never paste them into this export.`,
+    `; This sample uses chan_sip syntax. For PJSIP, create an endpoint + auth + aor and map its contact to this bridge.`,
     `; 1) VICIdial Admin -> Admin -> Carriers -> Add New Carrier:`,
     `;    Carrier ID: AIBRIDGE | Registration String: (blank) | Server IP: ALL`,
     `;    Account Entry:`,
@@ -624,15 +605,22 @@ export function generateViciConfig(state: ConsoleState): string {
     `port=${v.sipPort}`,
     `dtmfmode=rfc2833`,
     `context=trunkinbound`,
+    `nat=force_rport,comedia`,
+    `canreinvite=no`,
+    `directmedia=no`,
     `qualify=yes`,
     `insecure=port,invite`,
     ``,
     `;    Dialplan Entry (under the same Carrier):`,
-    `exten => _${v.aiExten}X.,1,NoOp(VICIdial AI Bot SIP -> Ext \${EXTEN} | ViciCID: \${CALLERID(name)} | Phone: \${CALLERID(num)})`,
+    `exten => _${v.aiExten}.,1,NoOp(VICIdial AI Bot SIP -> Ext \${EXTEN} | ViciCID: \${CALLERID(name)} | Phone: \${CALLERID(num)})`,
     ` same => n,SIPAddHeader(X-Vici-CallName: \${CALLERID(name)})`,
     ` same => n,SIPAddHeader(X-Vici-UniqueID: \${CHANNEL(uniqueid)})`,
     ` same => n,SIPAddHeader(X-Vici-Channel: \${CHANNEL})`,
     ` same => n,SIPAddHeader(X-Vici-Exten: \${EXTEN})`,
+    `; Call screening: relay the native AMD result stored by MMA AMD extension 8370 (empty when AMD did not run)`,
+    ` same => n,Set(MMA_AMD=\${DB_DELETE(MMA_AMD/\${CALLERID(name)})})`,
+    ` same => n,ExecIf($["\${MMA_AMD}" != ""]?SIPAddHeader(X-MMA-AMD: \${CUT(MMA_AMD,/,1-2)}))`,
+    ` same => n,ExecIf($["\${CUT(MMA_AMD,/,3)}" != ""]?SIPAddHeader(X-MMA-AMD-Sig: \${CUT(MMA_AMD,/,3)}))`,
     ` same => n,Dial(SIP/\${EXTEN}@ai-bridge,60,tTo)`,
     ` same => n,Hangup()`,
   ].join('\n');
@@ -641,12 +629,19 @@ export function generateViciConfig(state: ConsoleState): string {
     `; === OPTION B (Asterisk 18+ on ViciBox 11/12): Native AudioSocket TCP Mode ===`,
     `; Verify module first: asterisk -rx "module show like audiosocket"`,
     `; /api/vici/register-call returns a canonical 36-char RFC4122 UUID & pre-hydrates the VICIdial lead!`,
-    `exten => _${v.aiExten}X.,1,NoOp(VICIdial AI Bot AudioSocket -> \${EXTEN} | ViciCID: \${CALLERID(name)})`,
+    `exten => _${v.aiExten}.,1,NoOp(VICIdial AI Bot AudioSocket -> \${EXTEN} | ViciCID: \${CALLERID(name)})`,
     ` same => n,Answer()`,
     ` same => n,Set(CHANNEL(audioreadformat)=slin)`,
     ` same => n,Set(CHANNEL(audiowriteformat)=slin)`,
-    ` same => n,Set(_BRIDGE_UUID=\${CURL(http://${v.bridgeHost}:533/api/vici/register-call,uniqueid=\${CHANNEL(uniqueid)}&vici_cid=\${URIENCODE(\${CALLERID(name)})}&phone=\${URIENCODE(\${CALLERID(num)})}&exten=\${EXTEN}&channel=\${URIENCODE(\${CHANNEL})})})`,
+    ` same => n,Set(MMA_AMD=\${DB_DELETE(MMA_AMD/\${CALLERID(name)})})`,
+    ` same => n,Set(_BRIDGE_UUID=\${CURL(http://${v.bridgeHost}:${consolePort}/api/vici/register-call,uniqueid=\${CHANNEL(uniqueid)}&vici_cid=\${URIENCODE(\${CALLERID(name)})}&phone=\${URIENCODE(\${CALLERID(num)})}&exten=\${EXTEN}&channel=\${URIENCODE(\${CHANNEL})}&amd=\${URIENCODE(\${CUT(MMA_AMD,/,1-2)})}&amd_sig=\${CUT(MMA_AMD,/,3)})})`,
+    ` same => n,GotoIf($["\${LEN(\${_BRIDGE_UUID})}" != "36"]?bridge_down)`,
     ` same => n,AudioSocket(\${_BRIDGE_UUID},${v.bridgeHost}:${v.bridgePort})`,
+    ` same => n,Hangup()`,
+    `; Failsafe: the console did not hand back a session id (console down or unreachable). End cleanly and log it,`,
+    `; so the dialer records a failed leg instead of the caller hearing dead air.`,
+    ` same => n(bridge_down),NoOp(AI bridge unavailable for \${EXTEN}: no session id from register-call)`,
+    ` same => n,Playback(sorry-youre-having-problems&goodbye)`,
     ` same => n,Hangup()`,
   ].join('\n');
 
@@ -663,28 +658,31 @@ export function generateViciConfig(state: ConsoleState): string {
     campaignLines,
     ``,
     `; === VICIdial Admin Setup Checklist (Co-Located on ViciBox ${v.bridgeHost}) ===`,
+    `; SIP connection model: ${v.sipConnectionMode || 'static_peer'}; registrar ${v.sipRegistrarHost || '(unset)'}:${v.sipRegistrarPort || 5060}; user ${v.sipUsername || '(unset)'}`,
     `; 1. Users -> API User "${v.apiUser}": User Level=8, Modify Leads=1, Modify Lists=1, Agent API Access=1`,
-    `; 2. Remote Agents -> Create Remote Agent User ${v.remoteAgentUser} (Lines=${state.campaigns[0]?.maxCalls || 10}, External Exten=${v.aiExten}1, On-Hook=N, Status=ACTIVE)`,
+    `; 2. Remote Agents -> Create Remote Agent User ${v.remoteAgentUser} (Lines=${state.campaigns[0]?.maxCalls || 10}, External Exten=${state.campaigns[0] ? campaignExtension(v.aiExten, state.campaigns[0], 0) : `${v.aiExten}1`}, On-Hook=N, Status=ACTIVE, Inbound Groups="${v.inIngroup}")`,
     `; 3. Inbound Groups -> Create Closer In-Group "${state.campaigns[0]?.xferTarget || 'FE_CLOSERS'}" & enable in Campaign "Allowed Transfer Groups"`,
-    `; 4. Inbound Routing -> Point "${v.inIngroup}" Drop/No-Agent Action -> EXTENSION ${v.aiExten}1`,
+    `; 4. Fronter -> Verifier -> Closer Route: Fronter bots transfer into In-Group "${v.inIngroup}" (routed to Remote Agent ${v.remoteAgentUser} / exten ${state.campaigns[0] ? campaignExtension(v.aiExten, state.campaigns[0], 0) : `${v.aiExten}1`}, preserving Y/V caller_code + lead_id); Verifier bot hydrates lead, verifies eligibility, writes closer screen-pop notes via update_lead, and transfers verified calls to "${state.campaigns[0]?.xferTarget || 'FE_CLOSERS'}" via ra_call_control`,
     ``,
     dialplanBlock,
     ``,
     `; === Call Lifecycle Executed by Bridge Server ===`,
     `; 1. On Connect : Extracts 20-char caller_code & lead_id from VICIdial CALLERID(name) (VmmddhhmmssLLLLLLLLL)`,
     `; 2. Hydrate    : GET ${nonAgentUrl}?function=lead_all_info (fallback: lead_field_info) &user=${v.apiUser}&source=${v.source}`,
-    `; 3. Converse   : Opens Deepgram Voice Agent WebSocket (8000 Hz) with hydrated lead prompt + campaign disclosure`,
+    `; 3. Converse   : Opens the own voice engine session (8000 Hz): speech service listens and speaks, Gemini thinks, with the hydrated lead prompt + campaign disclosure`,
     `; 4. Transfer   : Saves AI qualification notes via update_lead, then GET ${agentApiUrl}?function=ra_call_control&stage=INGROUPTRANSFER|EXTENSIONTRANSFER`,
     `; 5. Dispo/DNC  : Updates status via ${nonAgentUrl} (update_lead + add_dnc_phone) & releases Remote Agent via ${agentApiUrl} (stage=HANGUP)`,
     ``,
     `# === Bridge Server .env (Co-Located on ViciBox) ===`,
-    `PORT=533`,
+    `PORT=${consolePort}`,
     `# Set HOST explicitly for remote access after configuring authentication`,
     `HOST=127.0.0.1`,
-    `DEEPGRAM_API_KEY=***`,
+    `GEMINI_API_KEY=***`,
+    `SPEECH_SERVICE_URL=http://127.0.0.1:8000`,
     `VICI_API_PASS=***`,
     `AMI_SECRET=***`,
     `AUDIOSOCKET_PORT=${v.bridgePort}`,
     `BRIDGE_SIP_PORT=${v.sipPort}`,
+    `VICI_SIP_PASSWORD=***  # Required for registration/hybrid only`,
   ].join('\n');
 }

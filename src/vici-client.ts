@@ -5,9 +5,31 @@ import { ViciConfig } from './types';
 export interface ParsedViciCallerCode {
   callerCode: string;
   isVicidialCallId: boolean;
+  isRingAgent?: boolean;
   callType: 'outbound' | 'inbound' | 'manual' | 'direct';
   leadId: string | null;
   phone: string;
+}
+
+export interface AgentStatusRecord {
+  ok: boolean;
+  agentUser: string;
+  status: string;
+  callId: string;
+  leadId: string | null;
+  campaignId: string;
+  phone: string;
+  rawText: string;
+}
+
+export interface ResolvedLiveViciCall {
+  ok: boolean;
+  callerCode: string;
+  remoteAgentUser: string;
+  leadId: string | null;
+  phone: string;
+  campaignId: string;
+  status: string;
 }
 
 export interface HydratedViciLead {
@@ -32,7 +54,7 @@ export interface HydratedViciLead {
 
 export interface ViciApiAuditEntry {
   ts: string;
-  api: 'non_agent_api' | 'agent_api' | 'ami';
+  api: 'non_agent_api' | 'agent_api' | 'ami' | 'sip';
   fn: string;
   urlOrAction: string;
   ok: boolean;
@@ -97,9 +119,114 @@ export function parseVicidialCallerCode(
   return {
     callerCode: cleanName,
     isVicidialCallId: false,
+    isRingAgent: /^RINGAGENT/i.test(cleanName),
     callType: 'direct',
     leadId: /^\d{1,10}$/.test(cleanName) ? cleanName : null,
     phone: cleanPhone,
+  };
+}
+
+function splitCsvLine(line: string, delim: ',' | '|'): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delim && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/**
+ * Parses VICIdial non_agent_api.php?function=agent_status&stage=csv&header=YES
+ * (handles comma- or pipe-delimited output and optional header row).
+ */
+export function parseAgentStatusCsv(rawText: string, requestedUser: string): AgentStatusRecord {
+  const empty: AgentStatusRecord = {
+    ok: false,
+    agentUser: requestedUser,
+    status: '',
+    callId: '',
+    leadId: null,
+    campaignId: '',
+    phone: '',
+    rawText,
+  };
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^NOTICE:/i.test(l));
+  if (!lines.length || /^ERROR:/i.test(lines[0])) return empty;
+
+  const delim: ',' | '|' = lines[0].includes('|') && !lines[0].includes(',') ? '|' : ',';
+  const firstCols = splitCsvLine(lines[0], delim);
+  const looksLikeHeader = firstCols.some((c) => /^(status|call_id|lead_id|campaign_id)$/i.test(c));
+
+  let status = '';
+  let callId = '';
+  let leadId: string | null = null;
+  let campaignId = '';
+  let phone = '';
+  let agentUser = requestedUser;
+
+  if (looksLikeHeader && lines.length >= 2) {
+    const headers = firstCols.map((h) => h.toLowerCase().trim());
+    const values = splitCsvLine(lines[1], delim);
+    const map: Record<string, string> = {};
+    for (let i = 0; i < headers.length; i += 1) {
+      map[headers[i]] = (values[i] ?? '').trim();
+    }
+    status = map.status || '';
+    callId = map.call_id || map.callerid || map.caller_code || '';
+    leadId = map.lead_id && /^\d+$/.test(map.lead_id) && map.lead_id !== '0' ? map.lead_id : null;
+    campaignId = map.campaign_id || '';
+    phone = (map.phone_number || map.phone || '').replace(/[^\d+]/g, '');
+    if (map.user || map.agent_user) agentUser = map.user || map.agent_user;
+  } else {
+    // Headerless fallback: status,call_id,lead_id,campaign_id,...
+    status = firstCols[0] || '';
+    callId = firstCols[1] || '';
+    leadId = firstCols[2] && /^\d+$/.test(firstCols[2]) && firstCols[2] !== '0' ? firstCols[2] : null;
+    campaignId = firstCols[3] || '';
+    // Scan remaining columns for a 10+ digit phone number if present
+    for (let i = 4; i < firstCols.length; i += 1) {
+      const digits = firstCols[i].replace(/\D/g, '');
+      if (digits.length >= 10 && digits.length <= 15 && !/^[VYM]\d{17,21}$/i.test(firstCols[i])) {
+        phone = digits;
+      }
+    }
+  }
+
+  const parsedCid = parseVicidialCallerCode(callId, phone);
+  if (parsedCid.isVicidialCallId) {
+    callId = parsedCid.callerCode;
+    if (!leadId && parsedCid.leadId) leadId = parsedCid.leadId;
+  } else {
+    callId = '';
+  }
+
+  return {
+    ok: true,
+    agentUser,
+    status: status.toUpperCase(),
+    callId,
+    leadId,
+    campaignId,
+    phone,
+    rawText,
   };
 }
 
@@ -107,11 +234,13 @@ export function parseVicidialCallerCode(
  * Strips characters disallowed by VICIdial non_agent_api.php update_lead (' " & | \r \n)
  */
 export function sanitizeViciText(val: string, maxLen = 250): string {
-  return String(val || '')
+  const cleaned = String(val || '')
     .replace(/['"&|\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen);
+    .trim();
+  // Cut on whole characters (never half an emoji) and drop a space left at the cut.
+  const chars = Array.from(cleaned);
+  return (chars.length > maxLen ? chars.slice(0, maxLen).join('') : cleaned).trim();
 }
 
 function computeAgeFromDob(dob: string): string {
@@ -229,6 +358,27 @@ export class VicidialApiClient {
       });
       return { ok: false, status: 0, text: `ERROR: ${errMsg}` };
     }
+  }
+
+  /** Read-only call to a non-agent API function (reports, status). Never changes dialer data. */
+  async report(fnName: string, params: Record<string, string> = {}): Promise<{ ok: boolean; status: number; text: string }> {
+    if (!/^[a-z_]{3,40}$/.test(fnName)) return { ok: false, status: 0, text: 'ERROR: invalid function name' };
+    return this.callEndpoint('non_agent_api', fnName, this.nonAgentUrl, params, 8000);
+  }
+
+  /**
+   * Turns a campaign on or off in VICIdial (update_campaign, active=Y/N). Off stops the
+   * dialer from placing or hopping new calls for that campaign. Needs an API user that
+   * is allowed to modify campaigns; otherwise VICIdial answers ERROR and we return it.
+   */
+  async setCampaignActive(campaignId: string, active: boolean): Promise<{ ok: boolean; text: string }> {
+    const id = String(campaignId || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,20}$/.test(id)) return { ok: false, text: 'ERROR: invalid campaign id' };
+    const res = await this.callEndpoint('non_agent_api', 'update_campaign', this.nonAgentUrl, {
+      campaign_id: id,
+      active: active ? 'Y' : 'N',
+    });
+    return { ok: res.ok && /^SUCCESS/i.test(res.text), text: res.text.slice(0, 200) };
   }
 
   async checkVersion(): Promise<{ ok: boolean; versionText: string }> {
@@ -477,10 +627,119 @@ export class VicidialApiClient {
     return { ok: anyOk, responses };
   }
 
+  async getAgentStatus(agentUser: string): Promise<AgentStatusRecord> {
+    const cleanUser = String(agentUser || '').trim();
+    if (!cleanUser || !/^[A-Za-z0-9_.@-]{1,20}$/.test(cleanUser)) {
+      return { ok: false, agentUser: cleanUser, status: '', callId: '', leadId: null, campaignId: '', phone: '', rawText: '' };
+    }
+    const res = await this.callEndpoint(
+      'non_agent_api',
+      'agent_status',
+      this.nonAgentUrl,
+      { agent_user: cleanUser, stage: 'csv', header: 'YES' },
+      4000
+    );
+    if (!res.ok) {
+      return { ok: false, agentUser: cleanUser, status: '', callId: '', leadId: null, campaignId: '', phone: '', rawText: res.text };
+    }
+    return parseAgentStatusCsv(res.text, cleanUser);
+  }
+
+  /**
+   * Resolves the live VICIdial call_id (Y.../V.../M...) and active remote agent
+   * user (e.g. 9003..9010) from non_agent_api.php?function=agent_status&stage=csv&header=YES.
+   * Essential for On-Hook Remote Agents whose SIP INVITE arrives with RINGAGENT...
+   * instead of the customer's Y.../V... call ID.
+   */
+  async resolveLiveViciCall(opts: {
+    baseRemoteAgentUser: string;
+    candidateUsers?: string[];
+    maxLines?: number;
+    phone?: string;
+    campaignId?: string;
+    excludeCallIds?: Iterable<string>;
+    excludeAgentUsers?: Iterable<string>;
+  }): Promise<ResolvedLiveViciCall> {
+    const empty: ResolvedLiveViciCall = {
+      ok: false,
+      callerCode: '',
+      remoteAgentUser: opts.baseRemoteAgentUser || this.cfg.remoteAgentUser || '9001',
+      leadId: null,
+      phone: '',
+      campaignId: '',
+      status: '',
+    };
+
+    const excludedCalls = new Set<string>();
+    for (const cid of opts.excludeCallIds || []) {
+      const c = String(cid || '').trim();
+      if (c) excludedCalls.add(c);
+    }
+    const excludedUsers = new Set<string>();
+    for (const u of opts.excludeAgentUsers || []) {
+      const clean = String(u || '').trim();
+      if (clean) excludedUsers.add(clean);
+    }
+
+    const seen = new Set<string>();
+    const users: string[] = [];
+    const addUser = (u: string | undefined) => {
+      const clean = String(u || '').trim();
+      if (clean && /^[A-Za-z0-9_.@-]{1,20}$/.test(clean) && !seen.has(clean)) {
+        seen.add(clean);
+        users.push(clean);
+      }
+    };
+    for (const u of opts.candidateUsers || []) addUser(u);
+    addUser(opts.baseRemoteAgentUser);
+    const baseNum = Number(opts.baseRemoteAgentUser);
+    const lineCount = Math.max(1, Math.min(Number(opts.maxLines || 10), 16));
+    if (Number.isInteger(baseNum) && baseNum > 0) {
+      for (let i = 0; i < lineCount; i += 1) addUser(String(baseNum + i));
+    }
+    if (!users.length) return empty;
+
+    const targetDigits = String(opts.phone || '').replace(/\D/g, '').slice(-10);
+    const targetCampaign = String(opts.campaignId || '').trim().toLowerCase();
+
+    const results = await Promise.all(users.map((u) => this.getAgentStatus(u)));
+    const allWithCall = results.filter((r) => r.ok && Boolean(r.callId));
+    if (!allWithCall.length) return empty;
+
+    // Prefer lines/call_ids not already claimed by another active bridge call
+    // (critical for multi-line on-hook remote agents like 9003..9010).
+    const unclaimed = allWithCall.filter(
+      (r) => !excludedCalls.has(r.callId) && !excludedUsers.has(r.agentUser),
+    );
+    const withCall = unclaimed.length > 0 ? unclaimed : allWithCall;
+
+    const score = (r: AgentStatusRecord): number => {
+      let s = 0;
+      const rDigits = r.phone.replace(/\D/g, '').slice(-10);
+      if (targetDigits.length >= 7 && rDigits && rDigits === targetDigits) s += 100;
+      if (targetCampaign && r.campaignId.toLowerCase() === targetCampaign) s += 20;
+      if (/^(INCALL|QUEUE|CLOSER|LIVE)$/i.test(r.status)) s += 10;
+      if (r.agentUser === opts.baseRemoteAgentUser) s += 2;
+      return s;
+    };
+
+    withCall.sort((a, b) => score(b) - score(a));
+    const best = withCall[0];
+    return {
+      ok: true,
+      callerCode: best.callId,
+      remoteAgentUser: best.agentUser,
+      leadId: best.leadId,
+      phone: best.phone,
+      campaignId: best.campaignId,
+      status: best.status,
+    };
+  }
+
   /**
    * Executes Remote Agent call transfer via /agc/api.php?function=ra_call_control:
-   * - xferType === 'ingroup' -> stage=INGROUPTRANSFER&ingroup_choices=<target || DEFAULTINGROUP> (preserves closer screen-pop!)
-   * - xferType === 'extension' | 'number' -> stage=EXTENSIONTRANSFER&phone_number=<target>
+   * - xferType === 'ingroup' (non-numeric) -> stage=INGROUPTRANSFER&ingroup_choices=<target || DEFAULTINGROUP>
+   * - xferType === 'extension' | 'number' OR numeric target (e.g. 8200) -> stage=EXTENSIONTRANSFER&phone_number=<target>
    */
   async transferRemoteAgentCall(opts: {
     callerCode: string;
@@ -498,6 +757,8 @@ export class VicidialApiClient {
     }
 
     const target = (opts.xferTarget || '').trim();
+    const isNumericTarget = /^\d{2,15}$/.test(target);
+    const effectiveType = opts.xferType === 'ingroup' && isNumericTarget ? 'extension' : opts.xferType;
     const params: Record<string, string> = {
       agent_user: opts.remoteAgentUser || this.cfg.remoteAgentUser || '9001',
       value: opts.callerCode,
@@ -508,7 +769,7 @@ export class VicidialApiClient {
     }
 
     let stage = 'INGROUPTRANSFER';
-    if (opts.xferType === 'ingroup') {
+    if (effectiveType === 'ingroup') {
       stage = 'INGROUPTRANSFER';
       params.stage = stage;
       params.ingroup_choices = target || 'DEFAULTINGROUP';

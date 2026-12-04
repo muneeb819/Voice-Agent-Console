@@ -71,17 +71,17 @@ async function main() {
     console.log('✓ Legacy simulator and bridge SQLite history migrate without inventing audio or greeting IDs, or losing transcripts');
   } finally { fs.rmSync(migrationDir, { recursive: true, force: true }); }
   const old = {
-    key: process.env.DEEPGRAM_API_KEY, url: process.env.DEEPGRAM_AGENT_URL,
+    key: process.env.DEEPGRAM_API_KEY, url: process.env.VOICE_AGENT_URL,
     admin: process.env.ADMIN_PASSWORD,
   };
   const state = getConsoleState();
   const sttProvider = state.providers.find((provider) => provider.kind === 'stt')!;
-  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'open_ai')!;
-  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'deepgram')!;
+  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'google')!;
+  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: sttProvider.id, model: 'nova-3' },
-    llm: { providerId: llmProvider.id, model: 'gpt-4o-mini' },
-    tts: { providerId: ttsProvider.id, model: 'aura-2-thalia-en' },
+    stt: { providerId: sttProvider.id, model: 'large-v3-turbo' },
+    llm: { providerId: llmProvider.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: ttsProvider.id, model: 'af_heart' },
   };
   const campaign = state.campaigns.find((entry) => entry.agentId === 'a1') || state.campaigns[0];
   assert.ok(campaign, 'Recording fixture requires an explicit campaign');
@@ -100,7 +100,7 @@ async function main() {
     });
   });
   await new Promise<void>((resolve) => mock.listen(0, '127.0.0.1', resolve));
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${(mock.address() as any).port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${(mock.address() as any).port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic-test-key';
   process.env.ADMIN_PASSWORD = 'synthetic-recording-admin';
   const token = createSessionToken();
@@ -117,7 +117,7 @@ async function main() {
     const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws/simulator', { headers: auth });
     ws.on('message', (raw, binary) => { if (!binary) events.push(JSON.parse(raw.toString())); });
     await new Promise<void>((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-    ws.send(JSON.stringify({ type: 'start', agentId, campaignId: sessionCampaign.id, upstreamMode: 'deepgram', ...(recordAudio === undefined ? {} : { recordAudio }) }));
+    ws.send(JSON.stringify({ type: 'start', agentId, campaignId: sessionCampaign.id, upstreamMode: 'own', ...(recordAudio === undefined ? {} : { recordAudio }) }));
     const started = await waitFor(events, 'session_started');
     await waitFor(events, 'transcript');
     ws.send(JSON.stringify({ type: 'stop' }));
@@ -236,7 +236,7 @@ async function main() {
     const oldId = 'sim_old_abcdef';
     const oldFile = writeSimulatorRecording(oldId, audio, 'audio/webm');
     const record = {
-      id: oldId, agentId: 'old', agentName: 'Old', campaignId: null, upstreamMode: 'deepgram' as const,
+      id: oldId, agentId: 'old', agentName: 'Old', campaignId: null, upstreamMode: 'own' as const,
       sampleRateIn: 16000, sampleRateOut: 24000, startedAt: '2000-01-01T00:00:00.000Z', endedAt: '2000-01-01T00:00:01.000Z',
       durationMs: 1000, turns: 0, avgTtfbMs: null, disposition: null, transferredTo: null,
       recordingRequested: true, recordingStatus: 'available' as const, recordingFile: oldFile, recordingMime: 'audio/webm',
@@ -264,7 +264,7 @@ async function main() {
     console.log('✓ History retention removes audio for evicted test logs, exposes at most 100 retained entries and filters campaign analytics');
   } finally {
     if (old.key === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = old.key;
-    if (old.url === undefined) delete process.env.DEEPGRAM_AGENT_URL; else process.env.DEEPGRAM_AGENT_URL = old.url;
+    if (old.url === undefined) delete process.env.VOICE_AGENT_URL; else process.env.VOICE_AGENT_URL = old.url;
     if (old.admin === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = old.admin;
     wss.clients.forEach((ws) => ws.terminate());
     wss.close();

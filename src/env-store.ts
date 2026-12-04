@@ -1,4 +1,4 @@
-import dns from 'dns';
+﻿import dns from 'dns';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
@@ -16,18 +16,32 @@ const ENV_PATH = process.env.VAC_ENV_FILE
   : path.resolve(__dirname, '..', '.env');
 
 export const MANAGED_SECRET_KEYS = [
-  'DEEPGRAM_API_KEY',
   'SPEECH_SERVICE_URL',
   'SPEECH_SERVICE_API_KEY',
   'ELEVENLABS_API_KEY',
   'CARTESIA_API_KEY',
   'OPENAI_API_KEY',
   'GROQ_API_KEY',
+  'GEMINI_API_KEY',
+  // Optional legacy/alternate engine: one Deepgram key covers Voice Agent listen,
+  // think and speak. The default engine is the self-hosted speech service + Gemini.
+  'DEEPGRAM_API_KEY',
   'VICI_API_PASS',
+  'VICI_SIP_PASSWORD',
   'AMI_SECRET',
   'CUSTOM_WEBHOOK_SECRET',
   'ADMIN_PASSWORD',
   'BRIDGE_ALLOWED_IPS',
+  'BRIDGE_LOG_RETENTION',
+  'RDS_MSSQL_ENABLED',
+  'RDS_MSSQL_HOST',
+  'RDS_MSSQL_PORT',
+  'RDS_MSSQL_DATABASE',
+  'RDS_MSSQL_USER',
+  'RDS_MSSQL_PASSWORD',
+  'RDS_MSSQL_ENCRYPT',
+  'RDS_MSSQL_TRUST_SERVER_CERT',
+  'RDS_MSSQL_TABLE_PREFIX',
 ] as const;
 
 export type SecretKeyName = (typeof MANAGED_SECRET_KEYS)[number];
@@ -59,8 +73,59 @@ export function getSecret(key: SecretKeyName): string {
 export function maskSecret(val: string): string {
   const clean = sanitizeSecretValue(val || '');
   if (!clean) return '';
-  if (clean.length <= 8) return '••••••••';
-  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+  // Never reveal any characters of a stored secret. Some console views are
+  // readable by viewer/operator accounts, so a partial mask would leak the
+  // first and last four characters of ADMIN_PASSWORD and every provider key.
+  return '••••••••';
+}
+
+/**
+ * Secrets that may be interpolated into provider configuration (custom STT/TTS
+ * endpoint, headers and extra JSON). Administrative and PBX credentials are
+ * deliberately excluded: an authenticated operator can edit agent/provider
+ * configuration, so allowing {{ADMIN_PASSWORD}}, {{VICI_API_PASS}} or
+ * {{AMI_SECRET}} here would let them exfiltrate those secrets to a provider.
+ */
+export const PROVIDER_PLACEHOLDER_KEYS = [
+  'SPEECH_SERVICE_URL',
+  'SPEECH_SERVICE_API_KEY',
+  'ELEVENLABS_API_KEY',
+  'CARTESIA_API_KEY',
+  'OPENAI_API_KEY',
+  'GROQ_API_KEY',
+  'GEMINI_API_KEY',
+] as const;
+
+const PROVIDER_PLACEHOLDER_ALIASES: Record<string, SecretKeyName> = {
+  ELEVEN_KEY: 'ELEVENLABS_API_KEY',
+  ELEVEN_LABS_API_KEY: 'ELEVENLABS_API_KEY',
+  GROQ_KEY: 'GROQ_API_KEY',
+  GOOGLE_API_KEY: 'GEMINI_API_KEY',
+  CARTESIA_KEY: 'CARTESIA_API_KEY',
+};
+
+export function resolveProviderPlaceholder(name: string): string {
+  const key = PROVIDER_PLACEHOLDER_ALIASES[name] || name;
+  if (!(PROVIDER_PLACEHOLDER_KEYS as readonly string[]).includes(key)) return '';
+  return getSecret(key as SecretKeyName);
+}
+
+/** Recursively resolves only provider-scoped {{PLACEHOLDER}} values. */
+export function interpolateProviderPlaceholders(value: any): any {
+  if (typeof value === 'string') {
+    return value.replace(/\{\{\s*([A-Z0-9_]+)\s*\}\}/g, (_match, name: string) =>
+      resolveProviderPlaceholder(name)
+    );
+  }
+  if (Array.isArray(value)) return value.map((entry) => interpolateProviderPlaceholders(entry));
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = interpolateProviderPlaceholders(entry);
+    }
+    return out;
+  }
+  return value;
 }
 
 export function getSecretsStatus(): Record<SecretKeyName, { configured: boolean; masked: string }> {
@@ -123,6 +188,45 @@ export function updateSecrets(updates: Partial<Record<SecretKeyName, string>>): 
   for (const key of MANAGED_SECRET_KEYS) {
     if (normalized[key] !== undefined) process.env[key] = normalized[key];
   }
+}
+
+export interface GeminiKeyCheck {
+  ok: boolean;
+  /** True when Google answered. False means the check could not reach Google (offline, firewall), which proves nothing. */
+  reached: boolean;
+  status?: number;
+  error?: string;
+}
+
+/**
+ * Asks Google whether a Gemini key is accepted (lists models, which costs nothing). A key Google refuses (400/401/403)
+ * is reported at once, so a wrong paste is caught when it is saved instead of on the first call.
+ */
+export async function verifyGeminiKey(explicitKey?: string): Promise<GeminiKeyCheck> {
+  const apiKey = sanitizeSecretValue(explicitKey ?? getSecret('GEMINI_API_KEY'));
+  if (!apiKey) return { ok: false, reached: false, error: 'GEMINI_API_KEY is empty' };
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/models', {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) return { ok: true, reached: true, status: res.status };
+    if ([400, 401, 403].includes(res.status)) {
+      return { ok: false, reached: true, status: res.status, error: geminiKeyAdvice(apiKey) };
+    }
+    return { ok: false, reached: true, status: res.status, error: `Google answered HTTP ${res.status}.` };
+  } catch (err: any) {
+    return { ok: false, reached: false, error: `Could not reach Google to check the key: ${err?.message || 'network error'}` };
+  }
+}
+
+/** Plain-words explanation for a Gemini key Google refused. */
+export function geminiKeyAdvice(apiKey: string): string {
+  const key = sanitizeSecretValue(apiKey);
+  if (key && !/^AIza[0-9A-Za-z_-]{30,}$/.test(key)) {
+    return 'Google rejected this Gemini key, and it does not look like one (Gemini keys start with "AIza" and have no spaces). Copy the key again from aistudio.google.com/apikey.';
+  }
+  return 'Google rejected this Gemini key. Check it is the key from aistudio.google.com/apikey, that it is not deleted or restricted, and that the Gemini API is enabled for its project.';
 }
 
 export interface DeepgramDiagnosticResult {

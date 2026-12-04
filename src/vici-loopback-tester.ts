@@ -4,9 +4,10 @@ import http from 'http';
 import net from 'net';
 import WebSocket, { WebSocketServer } from 'ws';
 import { getConsoleState, listBridgeCallLogs } from './db';
-import { getSecret } from './env-store';
+import { synthesizeWithSpeechService } from './speech-service-client';
 import { buildRtpPacket, linear16ToUlaw, parseRtpPacket } from './g711';
 import { canonicalUuidToBytes, VicidialBridgeService } from './vici-bridge';
+import { campaignExtension } from './campaign-assignment';
 
 export type LoopbackScenario =
   | 'qualified_xfer'
@@ -21,7 +22,7 @@ export type LoopbackScenario =
 export interface LoopbackTestOptions {
   transport: 'audiosocket' | 'sip_rtp';
   scenario: LoopbackScenario;
-  upstream: 'deepgram' | 'mock_ai';
+  upstream: 'own' | 'mock_ai';
   callerCode?: string;
   phone?: string;
   campaignId: string;
@@ -29,26 +30,14 @@ export interface LoopbackTestOptions {
 }
 
 async function synthesizeCallerVoice8kPcm(text: string, isSpanish = false): Promise<Buffer> {
-  const apiKey = getSecret('DEEPGRAM_API_KEY');
-  if (!apiKey) {
-    throw new Error('DEEPGRAM_API_KEY required to synthesize live 8kHz caller audio');
-  }
-  const url = isSpanish
-    ? 'https://api.deepgram.com/v1/speak?model=aura-2-celeste-es&encoding=linear16&sample_rate=8000&container=none'
-    : 'https://api.deepgram.com/v2/speak?model=flux-cole-en&encoding=linear16&sample_rate=8000&container=none';
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ text }),
-    signal: AbortSignal.timeout(12000),
+  // The caller's side of the test is spoken by the speech service too (8 kHz, 16-bit raw audio).
+  const out = await synthesizeWithSpeechService({
+    text,
+    voice: isSpanish ? 'ef_dora' : 'am_adam',
+    format: 'pcm',
+    sampleRate: 8000,
   });
-  if (!res.ok) {
-    throw new Error(`Caller TTS synthesis failed (${res.status}): ${await res.text()}`);
-  }
-  return Buffer.from(await res.arrayBuffer());
+  return out.buffer;
 }
 
 export async function runSimulatedViciBridgeCall(
@@ -62,7 +51,7 @@ export async function runSimulatedViciBridgeCall(
   const selectedCampaignIndex = stForExten.campaigns.findIndex((campaign) => campaign.id === opts.campaignId);
   if (selectedCampaignIndex < 0) throw new Error('The selected loopback campaign no longer exists. Refresh and choose a campaign.');
   const selectedCampaign = stForExten.campaigns[selectedCampaignIndex];
-  const mappedExten = `${stForExten.vici.aiExten}${selectedCampaignIndex + 1}`;
+  const mappedExten = campaignExtension(stForExten.vici.aiExten, selectedCampaign, selectedCampaignIndex);
   if (opts.exten && String(opts.exten).trim() !== mappedExten) {
     throw new Error('The supplied campaign extension does not match the explicitly selected campaign.');
   }
@@ -84,9 +73,9 @@ export async function runSimulatedViciBridgeCall(
   // Prepare caller PCM before installing shared routing overrides or opening
   // mock servers, so a provider synthesis failure leaves neither behind.
   let callerPcm8k: Buffer;
-  if (opts.upstream === 'deepgram') {
+  if (opts.upstream === 'own') {
     const speech = await synthesizeCallerVoice8kPcm(callerSpeechText, opts.scenario === 'medicare_spanish_lang');
-    // Append 1.4 seconds of trailing silence so Flux v2 EOT detects end-of-turn cleanly!
+    // Append 1.4 seconds of trailing silence so the end of the caller's turn is detected cleanly
     callerPcm8k = Buffer.concat([speech, Buffer.alloc(8000 * 2 * 1.4, 0)]);
   } else {
     // Non-silent synthetic voice energy for mock_ai
@@ -158,9 +147,9 @@ export async function runSimulatedViciBridgeCall(
 
   await new Promise<void>((r) => viciServer.listen(0, 'localhost', () => r()));
   const viciPort = (viciServer.address() as net.AddressInfo).port;
-  const prevAgentUrl = process.env.DEEPGRAM_AGENT_URL;
+  const prevAgentUrl = process.env.VOICE_AGENT_URL;
 
-  // Optional fast local Mock Deepgram Voice Agent server when upstream === 'mock_ai'
+  // Optional fast local mock voice agent server when upstream === 'mock_ai'
   let mockDgHttp: http.Server | null = null;
   if (opts.upstream === 'mock_ai') {
     mockDgHttp = http.createServer();
@@ -298,7 +287,7 @@ export async function runSimulatedViciBridgeCall(
 
     await new Promise<void>((r) => mockDgHttp!.listen(0, 'localhost', () => r()));
     const mPort = (mockDgHttp.address() as net.AddressInfo).port;
-    process.env.DEEPGRAM_AGENT_URL = `ws://localhost:${mPort}/v1/agent/converse`;
+    process.env.VOICE_AGENT_URL = `ws://localhost:${mPort}/v1/agent/converse`;
   }
 
   bridge.setViciApiBaseOverride(`http://localhost:${viciPort}`);
@@ -328,7 +317,7 @@ export async function runSimulatedViciBridgeCall(
           if (speechTimer) clearInterval(speechTimer);
           sock.destroy();
           resolve();
-        }, opts.upstream === 'deepgram' ? 35000 : 5000);
+        }, opts.upstream === 'own' ? 35000 : 5000);
 
         sock.on('connect', () => {
           // Send 0x01 16-byte UUID frame
@@ -370,7 +359,7 @@ export async function runSimulatedViciBridgeCall(
                 if ((sock as any)._greetSilenceTimer) clearTimeout((sock as any)._greetSilenceTimer);
                 (sock as any)._greetSilenceTimer = setTimeout(() => {
                   startStreamingCallerPcm();
-                }, opts.upstream === 'deepgram' ? 420 : 120);
+                }, opts.upstream === 'own' ? 420 : 120);
               }
             } else if (kind === 0x00) {
               clearTimeout(maxWait);
@@ -423,7 +412,7 @@ export async function runSimulatedViciBridgeCall(
         const maxWait = setTimeout(() => {
           cleanup();
           resolve();
-        }, opts.upstream === 'deepgram' ? 35000 : 5000);
+        }, opts.upstream === 'own' ? 35000 : 5000);
 
         const startCallerRtp = () => {
           if (speechStarted || !remoteRtpPort) return;
@@ -465,7 +454,7 @@ export async function runSimulatedViciBridgeCall(
               if ((rtpClient as any)._greetSilenceTimer) clearTimeout((rtpClient as any)._greetSilenceTimer);
               (rtpClient as any)._greetSilenceTimer = setTimeout(() => {
                 startCallerRtp();
-              }, opts.upstream === 'deepgram' ? 420 : 120);
+              }, opts.upstream === 'own' ? 420 : 120);
             }
           }
         });
@@ -597,8 +586,8 @@ export async function runSimulatedViciBridgeCall(
     };
   } finally {
     bridge.setViciApiBaseOverride(undefined);
-    if (prevAgentUrl === undefined) delete process.env.DEEPGRAM_AGENT_URL;
-    else process.env.DEEPGRAM_AGENT_URL = prevAgentUrl;
+    if (prevAgentUrl === undefined) delete process.env.VOICE_AGENT_URL;
+    else process.env.VOICE_AGENT_URL = prevAgentUrl;
     viciServer.closeAllConnections?.();
     viciServer.close();
     if (mockDgHttp) {

@@ -18,7 +18,9 @@ class Settings(BaseSettings):
     cors_origins: str = ""  # comma-separated explicit browser origins; empty disables CORS
 
     # --- auth / limits ---
-    api_keys: str = ""  # "name:secret,name2:secret2" or bare secrets
+    api_keys: str = ""  # "name:secret,name2:secret2" or bare secrets (scopes: stt, tts, clone)
+    admin_keys: str = ""  # same format; full access incl. /v1/admin/* key management
+    realtime_token_ttl_s: int = 60  # lifetime of single-use browser WebSocket tokens
     auth_disabled: bool = False
     rate_limit_per_min: int = 240
     max_ws_per_key: int = 16
@@ -56,6 +58,19 @@ class Settings(BaseSettings):
     # --- voice cloning (separate Chatterbox container) ---
     clone_url: str = ""  # e.g. http://clone:8100 ; empty = cloning disabled
     clone_token: str = ""
+    clone_timeout_seconds: float = 300  # one sentence; CPU cloning can take tens of seconds
+
+    # --- MCP (Model Context Protocol) endpoint at /mcp ---
+    mcp_enabled: bool = True
+    mcp_allow_urls: bool = False  # let the hosted MCP tools download audio from public URLs
+    mcp_max_audio_mb: int = 25
+
+    # --- caller intents (POST /v1/intents/classify) ---
+    # Directory of a fine-tuned sentence-transformers model with intent_exemplars.json,
+    # "keywords" for the dependency-free rules, or empty to disable.
+    intent_model: str = "/srv/models/caller-intent"
+    # POST /v1/embeddings (FAQ / objection retrieval for agents without an LLM). "off" disables.
+    embed_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
     # --- jobs ---
     job_workers: int = 1
@@ -64,7 +79,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check(self) -> "Settings":
-        for name in ("rate_limit_per_min", "max_ws_per_key", "ws_handshake_per_min", "max_upload_mb", "max_audio_seconds", "sync_max_seconds", "max_tts_chars", "stt_concurrency", "tts_concurrency", "job_workers", "job_queue_max", "live_max_utterance_s", "live_idle_timeout_s"):
+        for name in ("rate_limit_per_min", "max_ws_per_key", "ws_handshake_per_min", "max_upload_mb", "max_audio_seconds", "sync_max_seconds", "max_tts_chars", "stt_concurrency", "tts_concurrency", "job_workers", "job_queue_max", "live_max_utterance_s", "live_idle_timeout_s", "realtime_token_ttl_s", "mcp_max_audio_mb"):
             if getattr(self, name) < 1:
                 raise ValueError(f"SPEECH_{name.upper()} must be positive")
         if self.gate_timeout_seconds <= 0 or self.live_endpoint_ms < 100:
@@ -75,9 +90,14 @@ class Settings(BaseSettings):
             raise ValueError("SPEECH_CLONE_TOKEN is required when SPEECH_CLONE_URL is set")
         return self
 
-    def validate_for_start(self) -> None:
-        if not self.auth_disabled and not self.api_keys.strip():
-            raise RuntimeError("Set SPEECH_API_KEYS (or SPEECH_AUTH_DISABLED=true for local development only)")
+    def validate_for_start(self, managed_keys: int = 0) -> None:
+        if self.auth_disabled:
+            return
+        if not (self.api_keys.strip() or self.admin_keys.strip() or managed_keys):
+            raise RuntimeError(
+                "Set SPEECH_ADMIN_KEYS (to issue keys via /v1/admin/keys) and/or SPEECH_API_KEYS "
+                "(or SPEECH_AUTH_DISABLED=true for local development only)"
+            )
 
 
 @lru_cache

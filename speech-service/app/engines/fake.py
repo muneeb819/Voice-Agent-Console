@@ -1,6 +1,7 @@
 """CPU test doubles so the whole service can be exercised without a GPU. Never use in production."""
 from __future__ import annotations
 
+import os
 from typing import Iterator
 
 import numpy as np
@@ -42,6 +43,7 @@ class FakeTTS:
     def stream(self, text: str, voice: str, speed: float) -> Iterator[np.ndarray]:
         if voice not in self.voices():
             raise ValueError(f"Unknown voice '{voice}'")
+        secs = float(os.environ.get("SPEECH_FAKE_TTS_SECONDS", "0.2"))  # browser tests need longer clips
         for _ in [p for p in text.replace("\n", ". ").split(".") if p.strip()]:
-            t = np.arange(int(0.2 * self.sample_rate)) / self.sample_rate
+            t = np.arange(int(secs * self.sample_rate)) / self.sample_rate
             yield (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)

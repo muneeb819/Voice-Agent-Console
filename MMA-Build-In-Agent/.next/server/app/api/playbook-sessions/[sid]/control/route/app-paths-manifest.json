@@ -1,0 +1,3 @@
+{
+  "/api/playbook-sessions/[sid]/control/route": "app/api/playbook-sessions/[sid]/control/route.js"
+}

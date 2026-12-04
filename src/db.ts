@@ -7,8 +7,9 @@ import { createDefaultState, normalizeState } from './defaults';
 import { diffStates } from './settings-builder';
 import { DATA_DIR } from './data-paths';
 import { GreetingRecord, loadBundledGreetings } from './greetings';
-import { composeOpening } from './opening';
-import { mirrorConsoleState } from './sqlserver';
+import { composeOpening, greetingLineList } from './opening';
+import { reconcileCampaignSlots } from './campaign-assignment';
+import { enqueueRdsBridgeCallSync } from './rds-mssql';
 
 interface SqliteStatementLike {
   get: (...params: any[]) => any;
@@ -97,7 +98,7 @@ export interface SimulatorCallLogRecord {
   agentName: string;
   campaignId: string | null;
   greetingId?: string | null; // Selected for this session, not proof that audio was heard.
-  upstreamMode: 'deepgram' | 'sandbox' | 'speech_service';
+  upstreamMode: 'own' | 'deepgram' | 'sandbox' | 'speech_service'; // 'deepgram' only appears on call logs saved by older versions
   sampleRateIn: number;
   sampleRateOut: number;
   startedAt: string;
@@ -123,6 +124,25 @@ export interface SimulatorCallLogRecord {
     response?: Record<string, any>;
   }>;
 }
+
+export const DEFAULT_BRIDGE_LOG_RETENTION = 5000;
+export const MIN_BRIDGE_LOG_RETENTION = 50;
+export const MAX_BRIDGE_LOG_RETENTION = 50000;
+
+/**
+ * Configurable via BRIDGE_LOG_RETENTION in .env (default 5,000, clamped 50–50,000).
+ * Controls how many newest local bridge calls + recordings are retained in SQLite.
+ */
+export function getBridgeLogRetention(): number {
+  const raw = String(process.env.BRIDGE_LOG_RETENTION || '').trim();
+  if (!raw) return DEFAULT_BRIDGE_LOG_RETENTION;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_BRIDGE_LOG_RETENTION;
+  return Math.max(MIN_BRIDGE_LOG_RETENTION, Math.min(MAX_BRIDGE_LOG_RETENTION, Math.floor(parsed)));
+}
+
+/** How many of the newest calls are kept (and their recordings). Reports can only cover this many. */
+export const BRIDGE_LOG_RETENTION = getBridgeLogRetention();
 
 export interface BridgeCallLogRecord {
   id: string;
@@ -176,10 +196,25 @@ export function closeDb(): void {
 }
 
 
+/**
+ * The SQL Server mirror was removed. Drop its change-capture triggers and
+ * tables from installs that had it, so nothing keeps queueing changes.
+ */
+function removeRetiredSqlServerMirror(d: SqliteDbLike): void {
+  try {
+    const triggers = d.prepare(`SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'mirror\\_%' ESCAPE '\\'`).all() as Array<{ name: string }>;
+    for (const t of triggers) if (/^mirror_[A-Za-z0-9_]+$/.test(t.name)) d.exec(`DROP TRIGGER IF EXISTS "${t.name}"`);
+    d.exec('DROP TABLE IF EXISTS mirror_outbox; DROP TABLE IF EXISTS mirror_settings;');
+  } catch (err) {
+    console.error('[db] could not remove retired SQL Server mirror objects:', err instanceof Error ? err.message : err);
+  }
+}
+
 export function getDb(): SqliteDbLike {
   if (db) return db;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   db = openSqliteEngine(DB_PATH);
+  removeRetiredSqlServerMirror(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS console_store (
       key TEXT PRIMARY KEY,
@@ -191,6 +226,18 @@ export function getDb(): SqliteDbLike {
       saved_at TEXT NOT NULL,
       summary TEXT NOT NULL,
       snapshot TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS voice_clone_consents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      voice_id TEXT NOT NULL,
+      voice_name TEXT NOT NULL,
+      speaker_name TEXT NOT NULL,
+      consent_statement TEXT NOT NULL,
+      recorded_by TEXT NOT NULL,
+      sample_sha256 TEXT NOT NULL,
+      sample_bytes INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS greeting_library (
       greeting_id TEXT PRIMARY KEY,
@@ -207,6 +254,14 @@ export function getDb(): SqliteDbLike {
     CREATE TABLE IF NOT EXISTS greeting_rotation_state (
       agent_id TEXT PRIMARY KEY,
       last_greeting_id TEXT NOT NULL
+    );
+    -- Lines already spoken from each bot's own greeting list (a shuffle bag:
+    -- every line is used once before any repeats).
+    CREATE TABLE IF NOT EXISTS greeting_line_used (
+      agent_id TEXT NOT NULL,
+      line_key TEXT NOT NULL,
+      used_at INTEGER NOT NULL,
+      PRIMARY KEY (agent_id, line_key)
     );
     CREATE TABLE IF NOT EXISTS simulator_calls (
       id TEXT PRIMARY KEY,
@@ -353,13 +408,54 @@ export function selectGreetingForAgent(agentId: string, savedOpening = ''): Gree
   })();
 }
 
-/** Continue with the configured opening if the library or rotation is unavailable. */
-export function trySelectGreeting(agentId: string, enabled: boolean, savedOpening = ''): GreetingRecord | null {
-  if (!enabled) return null;
+function lineKey(line: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < line.length; i++) { h ^= line.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36) + ':' + line.length;
+}
+
+/**
+ * Pick the opening greeting for one call from the bot's own greeting list:
+ * random, every line used once before any repeats, never the same line twice
+ * in a row. Returns null when the bot has no usable lines.
+ */
+export function selectGreetingLine(agentId: string, linesText: string, maxWords: number): string | null {
+  const lines = greetingLineList(linesText, maxWords);
+  if (!agentId || !lines.length) return null;
+  const conn = getDb();
+  return conn.transactionImmediate(() => {
+    const used = new Set((conn.prepare('SELECT line_key FROM greeting_line_used WHERE agent_id = ?').all(agentId) as Array<{ line_key: string }>).map((r) => r.line_key));
+    const last = conn.prepare('SELECT line_key FROM greeting_line_used WHERE agent_id = ? ORDER BY used_at DESC LIMIT 1').get(agentId) as { line_key: string } | undefined;
+    let fresh = lines.filter((line) => !used.has(lineKey(line)));
+    if (!fresh.length) {
+      conn.prepare('DELETE FROM greeting_line_used WHERE agent_id = ?').run(agentId);
+      fresh = lines.length > 1 && last ? lines.filter((line) => lineKey(line) !== last.line_key) : lines;
+    }
+    const line = fresh[Math.floor(Math.random() * fresh.length)];
+    // Strictly increasing timestamp: two picks in the same millisecond must not tie,
+    // or "the last line used" becomes ambiguous and a line could repeat.
+    const prev = conn.prepare('SELECT MAX(used_at) AS m FROM greeting_line_used WHERE agent_id = ?').get(agentId) as { m: number | null } | undefined;
+    const usedAt = Math.max(Date.now(), Number(prev?.m || 0) + 1);
+    conn.prepare(`INSERT INTO greeting_line_used (agent_id, line_key, used_at) VALUES (?, ?, ?)
+      ON CONFLICT(agent_id, line_key) DO UPDATE SET used_at = excluded.used_at`).run(agentId, lineKey(line), usedAt);
+    return line;
+  })();
+}
+
+/**
+ * The greeting for the next call. With greeting lines on the bot, one short
+ * line from that list (spoken alone). With an empty list, the shared library
+ * row that varies the saved opening, as before. Never throws.
+ */
+export function chooseOpeningLine(agent: { id: string; randomGreetingEnabled?: boolean; greeting?: string; flow?: { greetingLines?: string; greetingMaxWords?: number } }): { line: string; row: GreetingRecord | null } | null {
+  if (agent.randomGreetingEnabled === false) return null;
   try {
-    return selectGreetingForAgent(agentId, savedOpening);
+    const own = selectGreetingLine(agent.id, String(agent.flow?.greetingLines || ''), Number(agent.flow?.greetingMaxWords) || 20);
+    if (own) return { line: own, row: null };
+    const row = selectGreetingForAgent(agent.id, String(agent.greeting || ''));
+    return row ? { line: '', row } : null;
   } catch (err) {
-    console.error('[greetings] Could not select a greeting; using the configured opening:', err instanceof Error ? err.message : err);
+    console.error('[greetings] Could not pick a greeting; using the saved opening:', err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -422,7 +518,7 @@ export function saveConsoleState(
   const conn = getDb();
   const nextState = normalizeState(rawState);
   nextState.updatedAt = new Date().toISOString();
-  const serialized = JSON.stringify(nextState);
+  let serialized = '';
   let changes: string[] = [];
   let summary = explicitSummary || '';
 
@@ -431,6 +527,9 @@ export function saveConsoleState(
     // concurrent console processes cannot lose a revision or diff stale state.
     const prevRow = conn.prepare('SELECT value FROM console_store WHERE key = ?').get('active_state') as { value: string } | undefined;
     const prevState = prevRow?.value ? normalizeState(JSON.parse(prevRow.value)) : null;
+    // Retired campaign extensions are never re-issued (stable telephone routing).
+    reconcileCampaignSlots(prevState, nextState);
+    serialized = JSON.stringify(nextState);
     changes = prevState ? diffStates(prevState, nextState) : ['Initial console configuration created'];
     summary = explicitSummary || (changes.length ? changes.join('; ') : 'Saved with verification check');
     conn
@@ -457,11 +556,39 @@ export function saveConsoleState(
   try { writeJsonMirror(nextState); } catch (err) {
     console.error('[state] SQLite save succeeded but JSON mirror write failed:', err instanceof Error ? err.message : err);
   }
-  // Optional SQL Server mirror. Fire-and-forget: the SQLite transaction above
-  // has already committed, so a database outage must not fail the save.
-  void mirrorConsoleState(serialized, nextState.updatedAt);
 
   return { state: nextState, changes, revisionId };
+}
+
+/** Recent saved snapshots (newest first), for "what did my last save change?". */
+export function recentRevisionSnapshots(limit = 50): Array<{ id: number; saved_at: string; state: any }> {
+  const conn = getDb();
+  const rows = conn
+    .prepare('SELECT id, saved_at, snapshot FROM state_revisions ORDER BY id DESC LIMIT ?')
+    .all(limit) as Array<{ id: number; saved_at: string; snapshot: string }>;
+  const out: Array<{ id: number; saved_at: string; state: any }> = [];
+  for (const row of rows) {
+    try { out.push({ id: row.id, saved_at: row.saved_at, state: JSON.parse(row.snapshot) }); } catch { /* skip unreadable */ }
+  }
+  return out;
+}
+
+export interface VoiceCloneConsent {
+  id: number; created_at: string; provider: string; voice_id: string; voice_name: string;
+  speaker_name: string; consent_statement: string; recorded_by: string; sample_sha256: string; sample_bytes: number;
+}
+
+/** Consent record kept for every cloned voice (who, whose voice, how permission was given, which sample). */
+export function recordVoiceCloneConsent(entry: Omit<VoiceCloneConsent, 'id' | 'created_at'>): number {
+  const info = getDb()
+    .prepare(`INSERT INTO voice_clone_consents (created_at, provider, voice_id, voice_name, speaker_name, consent_statement, recorded_by, sample_sha256, sample_bytes)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(new Date().toISOString(), entry.provider, entry.voice_id, entry.voice_name, entry.speaker_name, entry.consent_statement, entry.recorded_by, entry.sample_sha256, entry.sample_bytes);
+  return Number(info.lastInsertRowid);
+}
+
+export function listVoiceCloneConsents(limit = 200): VoiceCloneConsent[] {
+  return getDb().prepare('SELECT * FROM voice_clone_consents ORDER BY id DESC LIMIT ?').all(limit) as unknown as VoiceCloneConsent[];
 }
 
 export function listRevisions(limit = 15): Array<{ id: number; saved_at: string; summary: string }> {
@@ -624,13 +751,15 @@ export function saveBridgeCallLog(record: BridgeCallLogRecord): void {
       JSON.stringify(record.viciApiAudit)
     );
 
-  const stale = conn.prepare('SELECT recording_file FROM bridge_calls WHERE id NOT IN (SELECT id FROM bridge_calls ORDER BY started_at DESC LIMIT 200)').all() as Array<{ recording_file: string | null }>;
+  const retention = getBridgeLogRetention();
+  const stale = conn.prepare(`SELECT recording_file FROM bridge_calls WHERE id NOT IN (SELECT id FROM bridge_calls ORDER BY started_at DESC LIMIT ?)`).all(retention) as Array<{ recording_file: string | null }>;
   for (const row of stale) removeBridgeRecording(row.recording_file);
   conn.prepare(`
     DELETE FROM bridge_calls
-    WHERE id NOT IN (SELECT id FROM bridge_calls ORDER BY started_at DESC LIMIT 200)
-  `).run();
+    WHERE id NOT IN (SELECT id FROM bridge_calls ORDER BY started_at DESC LIMIT ?)
+  `).run(retention);
   })();
+  enqueueRdsBridgeCallSync(record);
 }
 
 export function listBridgeCallLogs(limit = 25): BridgeCallLogRecord[] {
@@ -677,7 +806,8 @@ export function clearBridgeCallLogs(): void {
 }
 
 export function getBridgeAnalyticsSummary() {
-  const logs = listBridgeCallLogs(200);
+  const retention = getBridgeLogRetention();
+  const logs = listBridgeCallLogs(retention);
   const simLogs = listSimulatorCallLogs(undefined, 100);
 
   const totalCalls = logs.length;
@@ -729,7 +859,7 @@ export function getBridgeAnalyticsSummary() {
 
   return {
     // Counts and rates cover retained logs only, not lifetime call volume.
-    retentionLimits: { bridgeCalls: 200, simulatorCalls: 100 },
+    retentionLimits: { bridgeCalls: retention, simulatorCalls: 100 },
     totalBridgeCalls: totalCalls,
     totalSimulatorCalls: simLogs.length,
     transfersCount: xferCount,
@@ -755,7 +885,7 @@ function csvCell(val: unknown): string {
   return s;
 }
 
-export function exportBridgeLogsCsv(limit = 200): string {
+export function exportBridgeLogsCsv(limit = getBridgeLogRetention()): string {
   const logs = listBridgeCallLogs(limit);
   const headers = [
     'call_id',

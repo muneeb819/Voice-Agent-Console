@@ -23,12 +23,12 @@ async function main() {
   const original = getConsoleState();
   const state = structuredClone(original);
   const sttProvider = state.providers.find((provider) => provider.kind === 'stt')!;
-  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'open_ai')!;
-  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'deepgram')!;
+  const llmProvider = state.providers.find((provider) => provider.kind === 'llm' && provider.type === 'google')!;
+  const ttsProvider = state.providers.find((provider) => provider.kind === 'tts' && provider.type === 'speech_service')!;
   state.services = {
-    stt: { providerId: sttProvider.id, model: 'nova-3' },
-    llm: { providerId: llmProvider.id, model: 'gpt-4o-mini' },
-    tts: { providerId: ttsProvider.id, model: 'aura-2-thalia-en' },
+    stt: { providerId: sttProvider.id, model: 'large-v3-turbo' },
+    llm: { providerId: llmProvider.id, model: 'gemini-2.5-flash' },
+    tts: { providerId: ttsProvider.id, model: 'af_heart' },
   };
   const campaign = state.campaigns.find((entry) => entry.agentId === 'a1') || state.campaigns[0];
   assert.ok(campaign, 'Live Bot fixture requires an explicit campaign');
@@ -105,9 +105,9 @@ async function main() {
   });
   await new Promise<void>((resolve) => mock.listen(0, '127.0.0.1', () => resolve()));
   const port = (mock.address() as any).port;
-  const previousUrl = process.env.DEEPGRAM_AGENT_URL;
+  const previousUrl = process.env.VOICE_AGENT_URL;
   const previousKey = process.env.DEEPGRAM_API_KEY;
-  process.env.DEEPGRAM_AGENT_URL = `ws://127.0.0.1:${port}/agent`;
+  process.env.VOICE_AGENT_URL = `ws://127.0.0.1:${port}/agent`;
   process.env.DEEPGRAM_API_KEY = 'synthetic-test-key';
 
   const { server } = createServerWithSimulator();
@@ -124,7 +124,7 @@ async function main() {
     const client = new WebSocket(`ws://127.0.0.1:${simPort}/ws/simulator`);
     client.on('message', (raw, binary) => { if (!binary) events.push(JSON.parse(raw.toString())); });
     await new Promise<void>((resolve, reject) => { client.once('open', () => resolve()); client.once('error', reject); });
-    client.send(JSON.stringify({ type: 'start', agentId: 'a1', campaignId: campaign.id, upstreamMode: 'deepgram', allowWebhooks,
+    client.send(JSON.stringify({ type: 'start', agentId: 'a1', campaignId: campaign.id, upstreamMode: 'own', allowWebhooks,
       lead: { lead_id: 'test-472', first_name: 'Example', phone_number: '+15550000123', state: 'TX', age: '70' },
       draftState: draft }));
     await waitFor(events, (e) => e.type === 'session_started', 'provider-confirmed session');
@@ -146,8 +146,10 @@ async function main() {
     assert.strictEqual(response('webhook').ok, allowWebhooks && !fail);
     assert.strictEqual(response('missing').ok, false);
     assert.strictEqual(response('unknown').ok, false);
-    assert.strictEqual(response('xfer').ok, false);
+    // A qualified browser-test transfer reports success but never moves a real call.
+    assert.strictEqual(response('xfer').ok, true);
     assert.strictEqual(response('xfer').simulated, true);
+    assert.strictEqual(response('xfer').real_transfer_made, false);
     assert.strictEqual(response('dispo').ok, false);
     assert.strictEqual(response('dispo').simulated, true);
     assert.strictEqual(upstreamResponses.find((e) => e.id === `webhook-${suffix}`).thought_signature, 'sig-123');
@@ -222,8 +224,8 @@ async function main() {
 
     for (const [id, mode, latency] of [
       ['historical-scripted', 'sandbox', 1],
-      ['real-test-one', 'deepgram', 120],
-      ['real-test-two', 'deepgram', 300],
+      ['real-test-one', 'own', 120],
+      ['real-test-two', 'own', 300],
     ] as const) {
       saveSimulatorCallLog({ id, agentId: 'a1', agentName: 'Test', campaignId: null, upstreamMode: mode,
         sampleRateIn: 16000, sampleRateOut: 24000, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(),
@@ -233,26 +235,26 @@ async function main() {
     assert.strictEqual(telemetry.telemetry.traffic.avgTtfbMs, 210, 'Historic scripted latency must be excluded');
     console.log('✓ Dashboard latency excludes old scripted demo values');
 
-    const oldKey = process.env.DEEPGRAM_API_KEY;
-    const oldProviderUrl = process.env.DEEPGRAM_AGENT_URL;
+    const oldKey = process.env.SPEECH_SERVICE_URL;
+    const oldProviderUrl = process.env.VOICE_AGENT_URL;
     const bridgeOverrides: unknown[] = [];
-    process.env.DEEPGRAM_API_KEY = '';
+    process.env.SPEECH_SERVICE_URL = 'http://127.0.0.1:1'; // nothing listens here, so caller synthesis fails
     try {
       await assert.rejects(
         runSimulatedViciBridgeCall({ setViciApiBaseOverride: (url: unknown) => bridgeOverrides.push(url) } as any,
-          { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'deepgram', campaignId: campaign.id }),
-        /DEEPGRAM_API_KEY required/
+          { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'own', campaignId: campaign.id }),
+        /speech|fetch|ECONN|refused|reach/i
       );
       assert.deepEqual(bridgeOverrides, [], 'Failed caller synthesis must not change shared bridge routing');
-      assert.strictEqual(process.env.DEEPGRAM_AGENT_URL, oldProviderUrl);
+      assert.strictEqual(process.env.VOICE_AGENT_URL, oldProviderUrl);
     } finally {
-      if (oldKey === undefined) delete process.env.DEEPGRAM_API_KEY;
-      else process.env.DEEPGRAM_API_KEY = oldKey;
+      if (oldKey === undefined) delete process.env.SPEECH_SERVICE_URL;
+      else process.env.SPEECH_SERVICE_URL = oldKey;
     }
     console.log('✓ Failed bridge caller synthesis leaves shared routing untouched');
   } finally {
     saveConsoleState(original, 'Restore local mock test state');
-    if (previousUrl === undefined) delete process.env.DEEPGRAM_AGENT_URL; else process.env.DEEPGRAM_AGENT_URL = previousUrl;
+    if (previousUrl === undefined) delete process.env.VOICE_AGENT_URL; else process.env.VOICE_AGENT_URL = previousUrl;
     if (previousKey === undefined) delete process.env.DEEPGRAM_API_KEY; else process.env.DEEPGRAM_API_KEY = previousKey;
     upstream.clients.forEach((client) => client.terminate());
     upstream.close();

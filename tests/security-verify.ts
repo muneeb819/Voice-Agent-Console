@@ -266,6 +266,15 @@ async function run() {
       const forwarded = { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'console.example', Cookie: cookie };
       assert.strictEqual((await fetch(`http://127.0.0.1:${trustedPort}/api/state`, { headers: { ...forwarded, Origin: 'https://console.example' } })).status, 200, 'Trusted proxy may convey the external origin');
       assert.strictEqual((await fetch(`http://127.0.0.1:${trustedPort}/api/state`, { headers: { ...forwarded, Origin: 'https://attacker.example' } })).status, 403);
+      assert.strictEqual((await fetch(`http://127.0.0.1:${trustedPort}/api/state`, {
+        headers: { 'X-Forwarded-Proto': 'http', 'X-Forwarded-Host': 'console.example', Cookie: cookie, Origin: 'https://console.example' },
+      })).status, 200, 'A TLS-terminating proxy may report an http upstream scheme without rejecting a same-host origin');
+      assert.strictEqual((await fetch(`http://127.0.0.1:${trustedPort}/api/state`, {
+        headers: { Cookie: cookie, Origin: 'https://console.example', 'Sec-Fetch-Site': 'same-origin' },
+      })).status, 200, 'A browser same-origin assertion survives host rewriting');
+      assert.strictEqual((await fetch(`http://127.0.0.1:${trustedPort}/api/state`, {
+        headers: { Cookie: cookie, Origin: 'https://attacker.example', 'Sec-Fetch-Site': 'cross-site' },
+      })).status, 403, 'Cross-site browser requests remain blocked');
     } finally { await close(trusted); delete process.env.TRUST_PROXY; }
     console.log('✓ 4. Trusted proxy origin, HTTPS cookies and cross-origin HTTP/WebSocket defenses');
 
@@ -328,6 +337,12 @@ async function run() {
     const probe = http.createServer();
     const fixturePort = await listen(probe);
     await close(probe);
+    // A fresh install now has its services preselected, so seed one unreviewed campaign to prove the gate still blocks.
+    childProcess.execFileSync(process.execPath, ['-e', "const d=require('./dist/db');const s=d.getConsoleState();s.campaigns[0].complianceRules='REVIEW REQUIRED: Add and review campaign-specific compliance and call rules before deployment.';d.saveConsoleState(s);"], {
+      cwd: fixture,
+      env: { ...process.env, VAC_DATA_DIR: outDir, VAC_ENV_FILE: path.join(outDir, '.env') },
+      stdio: 'pipe',
+    });
     const child = childProcess.spawn(process.execPath, [path.join(fixture, 'dist/server.js')], {
       cwd: fixture,
       env: { ...process.env, HOST: '127.0.0.1', PORT: String(fixturePort), BRIDGE_BIND_HOST: '127.0.0.1', AUDIOSOCKET_PORT: '0', BRIDGE_SIP_PORT: '0', VAC_DATA_DIR: outDir, VAC_ENV_FILE: path.join(outDir, '.env'), ADMIN_PASSWORD: 'fixture-admin', TRUST_PROXY: '' },
@@ -340,7 +355,7 @@ async function run() {
       assert.strictEqual(download.status, 409, 'An unreviewed default campaign must not produce a deployable archive');
       const blocked = await download.json() as any;
       assert.strictEqual(blocked.ok, false);
-      assert.ok(blocked.blockers.some((message: string) => /One global (STT|LLM|TTS) provider is selected/i.test(message)), 'The readiness response identifies unconfigured global services rather than a retired automatic-silence code');
+      assert.ok(blocked.blockers.some((message: string) => /campaign/i.test(message)), 'The readiness response names the unreviewed campaign');
       assert.strictEqual(fs.existsSync(path.join(outDir, 'voice-agent-vicibox-release.tar.gz')), false, 'Readiness failure must not create an archive');
     } finally { child.kill(); await waitExit(child); }
     console.log('✓ 6. Real archive download excludes synthetic secrets and unlisted files');

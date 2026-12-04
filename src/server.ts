@@ -1,8 +1,32 @@
+import { getBotSleep, setBotSleep } from './bot-sleep';
+import { applyCampaignDialing, getCampaignDialing, setCampaignDialingFlag } from './campaign-dialing';
+import { acknowledgeAlerts, listAlerts } from './alerts';
+import { buildUsageReport, readLedger, reconcileOpenConnections } from './usage-ledger';
+import { installProcessGuards } from './process-guards';
+import {
+  CloneError,
+  MAX_SAMPLE_BYTES,
+  elevenCreateClone,
+  elevenDelete,
+  elevenListClones,
+  elevenListLibrary,
+  elevenSetExpressiveness,
+  EXPRESSIVE_PRESETS,
+  ELEVEN_LIVE_MODELS,
+  elevenPreview,
+  sampleSha256,
+  selfHostedCreateClone,
+  selfHostedDelete,
+  selfHostedListClones,
+  validateCloneRequest,
+} from './voice-clone';
+import { smokeTestAgent, smokeTestCampaign } from './smoke-test';
 import dns from 'dns';
 import fs from 'fs';
 import http from 'http';
 import net from 'net';
 import path from 'path';
+import compression from 'compression';
 import express, { Request, Response } from 'express';
 
 dns.setDefaultResultOrder('ipv4first');
@@ -11,7 +35,6 @@ if (typeof net.setDefaultAutoSelectFamily === 'function') {
 }
 
 import { AsteriskAmiClient } from './ami-client';
-import { fetchPbxLive } from './pbx-live';
 import {
   apiAuthMiddleware,
   clearAuthCookie,
@@ -38,6 +61,9 @@ import {
   deleteSimulatorRecording,
   exportBridgeLogsCsv,
   getBridgeAnalyticsSummary,
+  getBridgeLogRetention,
+  MIN_BRIDGE_LOG_RETENTION,
+  MAX_BRIDGE_LOG_RETENTION,
   getConsoleState,
   closeDb,
   getSimulatorCallLog,
@@ -46,16 +72,39 @@ import {
   listRevisions,
   listSimulatorCallLogs,
   saveConsoleState,
+  recentRevisionSnapshots,
+  recordVoiceCloneConsent,
+  listVoiceCloneConsents,
 } from './db';
-import { createDefaultState } from './defaults';
-import { DATA_DIR } from './data-paths';
 import {
-  fetchAllowedSampleAudio,
-  fetchDeepgramLlmModels,
-  fetchDeepgramVoiceCatalog,
-  synthesizeTtsPreview,
-} from './deepgram-catalog';
-import { buildDeepgramServiceStatus } from './deepgram-services';
+  backfillToRds,
+  getRdsStatus,
+  queryRdsCalls,
+  resetRdsPool,
+  testRdsConnection,
+} from './rds-mssql';
+import { listScreeningResultsForBackfill } from './screening/store';
+import { createDefaultState, llmModelsForProviderType, normalizeState } from './defaults';
+
+import { credentialRoutingChanges, enforceLockedProfiles } from './state-guard';
+import { DATA_DIR } from './data-paths';
+import { pickDistinctFemaleVoice } from './voice-pick';
+import { probeSpeechService, runDiagnostics } from './diagnostics';
+import { buildCarrierSheet, compareCarrierWithDialer, scanDialerSettings } from './carrier-sync';
+import { buildDialerConfig } from './dialer-config';
+import { runPathProbes } from './transfer-probes';
+import { askAssistant, cleanTurns, synthesizeViaSpeechService, transcribeViaSpeechService } from './cto-assistant';
+import {
+  buildBotReport,
+  buildCampaignReport,
+  buildListReport,
+  buildProblems,
+  buildRealtime,
+  buildSources,
+  buildUserActivityStats,
+} from './dialer-reports';
+import { synthesizeTtsPreview } from './tts-preview';
+import { listVoiceCatalog } from './voice-catalog';
 import {
   getSecret,
   getSecretsStatus,
@@ -63,8 +112,11 @@ import {
   MANAGED_SECRET_KEYS,
   SecretKeyName,
   updateSecrets,
+  verifyGeminiKey,
   verifyDeepgramConnection,
 } from './env-store';
+import { buildDeepgramServiceStatus } from './deepgram-services';
+import { buildDeepgramSettings, ensureDeepgramProviders, isDeepgramEngineSelected } from './deepgram-settings';
 import { attachLiveSimulator } from './live-simulator';
 import {
   isSupportedRecording,
@@ -74,7 +126,7 @@ import {
   writeSimulatorRecording,
 } from './simulator-recordings';
 import {
-  buildDeepgramSettings,
+  buildAgentSettings,
   generateViciConfig,
   getDeploymentReadinessBlockers,
   validateState,
@@ -84,6 +136,8 @@ import { VicidialBridgeService, ViciBridgeOptions } from './vici-bridge';
 import { parseVicidialCallerCode, VicidialApiClient } from './vici-client';
 import { runSimulatedViciBridgeCall } from './vici-loopback-tester';
 import { executeCustomFunctionWebhook } from './webhook-executor';
+import { createOwnAgentServer } from './own-agent';
+import { isScreeningEnabled, lastTestRun, loadScreeningConfig, recentScreeningResults, runScreeningVerification, screeningCounts, screeningSettingsRow, setScreeningEnabled } from './screening';
 import {
   authenticateUser,
   changeUserPassword,
@@ -99,6 +153,7 @@ import {
   setUserActive,
   setUserRole,
 } from './user-store';
+import { AuthRole, LEVELS, canManageAccount, isAuthRole, levelOf } from './auth-levels';
 import {
   discoverActiveTunnelUrl,
   getCachedTunnelUrlSync,
@@ -109,9 +164,17 @@ import {
 } from './demo-tunnel';
 import {
   getSpeechServiceBaseUrl,
+  getSpeechServiceHeaders,
+  normalizeSpeechServiceUrl,
+  setSpeechSelfHostsProvider,
   runSpeechServiceRoundTripSmoke,
   verifySpeechServiceConnection,
+  synthesizeWithSpeechService,
+  SPEECH_SERVICE_STT_MODELS,
 } from './speech-service-client';
+
+/** The address this process last gave the own voice engine (so a restart in the same process can replace it). */
+let lastOwnAgentUrl = '';
 
 loadEnv();
 
@@ -122,6 +185,7 @@ export function asyncRoute(handler: AsyncRoute): express.RequestHandler {
 
 export function createApp(viciBridge?: VicidialBridgeService) {
   const app = express();
+  app.disable('x-powered-by');
   // Proxy headers are untrusted by default. Configure only known proxy IPs or
   // CIDRs (for example TRUST_PROXY=loopback) when running behind a proxy.
   const trustedProxies = String(process.env.TRUST_PROXY || '').trim();
@@ -133,9 +197,32 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   const loginAttemptLimit = 5;
   const signupAttemptLimit = 10;
 
+  // Baseline browser hardening for every response. The console UI uses a small
+  // inline boot script and inline style attributes, so those must stay allowed;
+  // external scripts, objects, framing and cross-origin API connections do not.
+  const contentSecurityPolicy = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
   app.use((req, res, next) => {
     // Avoid leaking console URLs to external providers or sample hosts.
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy);
+    // Only advertise HSTS when the request actually arrived over TLS (directly
+    // or through a proxy that Express has been explicitly told to trust).
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
     // Session cookies are first-party (SameSite=Lax).
     // Do not grant cross-origin API access, and reject browser requests with a
     // mismatched Origin even when they would not need a CORS preflight.
@@ -146,6 +233,17 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       return;
     }
     if (requestPath.startsWith('/api/') && !isSameOriginRequest(req, app.get('trust proxy fn'))) {
+      if (process.env.VAC_DEBUG === '1') {
+        console.log('[VAC:DEBUG] origin rejected', JSON.stringify({
+          origin: req.headers.origin || null,
+          host: req.headers.host || null,
+          forwardedHost: req.headers['x-forwarded-host'] || null,
+          forwardedProto: req.headers['x-forwarded-proto'] || null,
+          fetchSite: req.headers['sec-fetch-site'] || null,
+          peer: req.socket?.remoteAddress || null,
+          url: req.originalUrl,
+        }));
+      }
       res.status(403).json({ ok: false, error: 'Cross-origin API requests are not allowed.' });
       return;
     }
@@ -164,6 +262,29 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
     next();
   });
+
+  // Gzip text responses (app.js, styles, /api/state). The console is often used
+  // far from the server, and these are large: about 1.2 MB shrinks to about 250 KB.
+  // Live streams are left alone so events and audio are never held back.
+  app.use(compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      const type = String(res.getHeader('Content-Type') || '');
+      if (type.includes('text/event-stream') || req.headers['x-no-compression']) return false;
+      return compression.filter(req, res);
+    },
+  }));
+
+  // API answers hold account, key-status and bot data: never let a browser or proxy cache them.
+  app.use('/api', (_req: Request, res: Response, next: express.NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    next();
+  });
+
+  // Authenticate and authorize /api/* requests BEFORE parsing JSON/raw bodies,
+  // so unauthenticated or under-privileged callers receive 401/403 instead of
+  // 400/413 parser responses and cannot consume body-parsing resources.
+  app.use('/api', apiAuthMiddleware);
 
   app.use(express.json({ limit: '4mb' }));
   app.use(express.urlencoded({ extended: false }));
@@ -193,7 +314,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     if (!hasActiveAuthSession(req)) return false;
     const account = getAuthenticatedUser(req);
     // Legacy ADMIN_PASSWORD sessions remain owner-equivalent for recovery.
-    return !account || account.role === 'owner' || account.role === 'admin';
+    return !account || levelOf(account.role) >= LEVELS.admin;
   };
 
   const rateLimited = (
@@ -229,6 +350,15 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
     attempts.count += 1;
   };
+
+  // Authentication state must never be cached: a cached anonymous status is
+  // what makes a just-signed-in browser bounce back to the login shell.
+  app.use('/api/auth', (_req: Request, res: Response, next: express.NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Vary', 'Cookie');
+    next();
+  });
 
   app.get('/api/auth/status', (req: Request, res: Response) => {
     const user = getAuthenticatedUser(req);
@@ -305,7 +435,9 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   }));
 
   app.post('/api/auth/login', asyncRoute(async (req: Request, res: Response) => {
-    const ip = req.socket?.remoteAddress || 'unknown';
+    // Use Express's resolved client IP so a trusted reverse proxy does not make
+    // every operator share one coarse sign-in bucket.
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
     const ipNow = Date.now();
     let ipBucket = loginIpAttempts.get(ip);
     if (!ipBucket || ipBucket.resetAt <= ipNow) {
@@ -382,10 +514,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     res.json({ ok: true, authEnabled: true, authenticated: false });
   });
 
-  app.use('/api', apiAuthMiddleware);
-
   // ---------------- account security: password change and session revocation
-  // Registered after apiAuthMiddleware. /api/auth/* is intentionally reachable
+  // apiAuthMiddleware is mounted before express.json() above. /api/auth/* is intentionally reachable
   // before authentication, so each handler below re-resolves the account from
   // the session itself; no client supplied identifier can act on another
   // account. /api/users/* additionally passes the middleware adminOnly check.
@@ -458,7 +588,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   const requireAccountAdmin = (req: Request, res: Response): boolean => {
     const account = getAuthenticatedUser(req);
     // A legacy ADMIN_PASSWORD session has no account row and stays owner-equivalent.
-    if (account && account.role !== 'owner' && account.role !== 'admin') {
+    if (account && levelOf(account.role) < LEVELS.admin) {
       res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Administrator permission required.' });
       return false;
     }
@@ -466,16 +596,31 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   };
 
   /**
-   * Owner accounts are managed only by another owner (or the legacy
-   * ADMIN_PASSWORD recovery session). Without this, an admin could disable the
-   * owner or grant itself ownership and escape the intended privilege boundary.
+   * Numeric-level hierarchical dominance (see auth-levels.ts): an actor may act on an
+   * account only at a strictly lower level than its own, and may hand out a role only
+   * at or below one level under its own — never its own level or higher, so no one can
+   * self-promote, grant a peer their own rank, or manage an equal or higher account.
+   * Acting on one's own account is otherwise always allowed; a legacy ADMIN_PASSWORD
+   * session has no account row and stays owner-equivalent.
    */
-  const mayManageTarget = (req: Request, res: Response, targetRole: string, grantingOwner = false): boolean => {
+  const mayManageTarget = (
+    req: Request,
+    res: Response,
+    targetUserId: string,
+    targetRole: string,
+    requestedRole?: string
+  ): boolean => {
     const actor = getAuthenticatedUser(req);
-    if (!actor) return true; // legacy ADMIN_PASSWORD session is owner-equivalent
-    if (actor.role === 'owner') return true;
-    if (targetRole === 'owner' || grantingOwner) {
-      res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner can manage owner accounts or grant ownership.' });
+    if (!actor) return true;
+    const ok = canManageAccount({
+      actorLevel: levelOf(actor.role),
+      isSelf: actor.id === targetUserId,
+      targetLevel: levelOf(targetRole),
+      currentRole: isAuthRole(targetRole) ? targetRole : undefined,
+      requestedRole: requestedRole !== undefined && isAuthRole(requestedRole) ? (requestedRole as AuthRole) : undefined,
+    });
+    if (!ok) {
+      res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only a higher-authority account can manage this account.' });
       return false;
     }
     return true;
@@ -497,7 +642,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       return;
     }
     const target = listUsers().find((user) => user.id === String(req.params.id));
-    if (target && !mayManageTarget(req, res, target.role)) return;
+    if (target && !mayManageTarget(req, res, target.id, target.role)) return;
     const result = setUserActive(String(req.params.id), active);
     if (!result.ok) {
       res.status(result.field ? 409 : 404).json({ ok: false, code: 'ACCOUNT_UPDATE_FAILED', error: result.error });
@@ -511,7 +656,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     if (!requireAccountAdmin(req, res)) return;
     const role = String(req.body?.role ?? '');
     const target = listUsers().find((user) => user.id === String(req.params.id));
-    if (target && !mayManageTarget(req, res, target.role, role === 'owner')) return;
+    if (target && !mayManageTarget(req, res, target.id, target.role, role)) return;
     const result = setUserRole(String(req.params.id), role as any);
     if (!result.ok) {
       res.status(result.field === 'role' && result.error === 'Unknown role.' ? 400 : result.field ? 409 : 404)
@@ -524,7 +669,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.post('/api/users/:id/revoke-sessions', (req: Request, res: Response) => {
     if (!requireAccountAdmin(req, res)) return;
     const target = listUsers().find((user) => user.id === String(req.params.id));
-    if (target && !mayManageTarget(req, res, target.role)) return;
+    if (target && !mayManageTarget(req, res, target.id, target.role)) return;
     const revoked = destroyUserSessions(String(req.params.id));
     res.json({ ok: true, revokedSessions: revoked });
   });
@@ -544,14 +689,14 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     const bridgeAnalytics = getBridgeAnalyticsSummary();
     const simLogs = listSimulatorCallLogs(undefined, 100);
     // Older sandbox/local-speech logs contained synthetic latency; never mix them
-    // into the measured Deepgram/bridge figures. Keep the logs themselves intact.
+    // into the measured voice-engine/bridge figures. Keep the logs themselves intact.
     const simTtfbValues = simLogs
-      .filter((s) => s.upstreamMode === 'deepgram')
+      .filter((s) => s.upstreamMode === 'own')
       .map((s) => s.avgTtfbMs)
       .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
     // Average the retained per-session means, rather than assigning equal
     // weight to channels with different numbers of sessions.
-    const bridgeTtfbValues = listBridgeCallLogs(200)
+    const bridgeTtfbValues = listBridgeCallLogs(getBridgeLogRetention())
       .map((call) => call.avgTtfbMs)
       .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
     const retainedTtfbValues = [...bridgeTtfbValues, ...simTtfbValues];
@@ -561,7 +706,6 @@ export function createApp(viciBridge?: VicidialBridgeService) {
 
     const secrets = getSecretsStatus();
     const configuredKeysCount = Object.values(secrets).filter((s) => s.configured).length;
-    const dgConfigured = Boolean(secrets.DEEPGRAM_API_KEY?.configured);
 
     let recordingsFilesCount = 0;
     let recordingsTotalBytes = 0;
@@ -596,7 +740,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     const activeSttProv = state.providers.find((p) => p.kind === 'stt' && p.id === state.services?.stt?.providerId);
     const activeTtsProv = state.providers.find((p) => p.kind === 'tts' && p.id === state.services?.tts?.providerId);
     const localSpeechActive = activeSttProv?.type === 'speech_service' && activeTtsProv?.type === 'speech_service';
-    const pipelineScore = hasPipelineModels ? (dgConfigured || localSpeechActive ? 100 : 92) : 55;
+    const pipelineScore = hasPipelineModels ? (localSpeechActive ? 100 : 92) : 55;
     const bridgeScore = bridgeStatus?.audioSocketListening && bridgeStatus?.sipRtpListening ? 100 : 0;
     const authEnforced = isAuthEnabled();
     const allowedIps = getSecret('BRIDGE_ALLOWED_IPS').trim();
@@ -644,10 +788,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
             label: 'Neural Speech Pipeline',
             score: pipelineScore,
             detail: localSpeechActive
-              ? 'Local speech providers selected (health not assessed)'
-              : dgConfigured
-                ? 'API key configured (health not assessed)'
-                : 'Model selection only',
+              ? 'Self-hosted speech service selected (health not assessed)'
+              : 'Model selection only',
           },
           { id: 'bridge', label: 'VICIdial Dual Bridge', score: bridgeScore, detail: bridgeStatus?.audioSocketListening ? `TCP :${bridgeStatus.audioSocketPort} · UDP :${bridgeStatus.sipPort}` : 'Standby' },
           { id: 'security', label: 'Auth & Peer Configuration', score: securityScore, detail: `${authEnforced ? 'Auth enforced' : 'Local bootstrap only'} · ${restrictedPeers ? 'Peer allowlist configured/default' : 'Peer allowlist open'}; not a security assessment` },
@@ -660,7 +802,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
         agentsBargeInInstant: state.agents.filter((a) => a.behavior?.bargeIn === 'instant').length,
         agentsExpressive: state.agents.filter((a) => a.behavior?.vocalGestures).length,
         campaignsTotal: state.campaigns.length,
-        totalMaxCallsCapacity: state.campaigns.reduce((s, c) => s + Number(c.maxCalls || 0), 0),
+        totalMaxCallsCapacity: state.campaigns.reduce((s, c) => s + (c.maxCallsEnabled === false ? 0 : Number(c.maxCalls || 0)), 0),
         functionsTotal: state.functions.length,
         providersTotal: state.providers.length,
         qaTotal: allQaTests.length,
@@ -671,7 +813,6 @@ export function createApp(viciBridge?: VicidialBridgeService) {
         authEnforced,
         revisionsCount: revs.length,
         configuredSecretsCount: configuredKeysCount,
-        deepgramConfigured: dgConfigured,
       },
       traffic: {
         activeCalls: bridgeStatus?.activeCallsCount || 0,
@@ -724,6 +865,11 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       wn: validations.filter((v) => v.level === 'wn').length,
       er: validations.filter((v) => v.level === 'er').length,
     };
+    const pubUrl = publicDemoUrlOverride !== undefined ? publicDemoUrlOverride : getCachedTunnelUrlSync();
+    // The settings preview must reflect the engine that will actually be sent.
+    const deepgramEngine = isDeepgramEngineSelected(state);
+    const buildSettings = (agent: any, campaign?: any) =>
+      deepgramEngine ? buildDeepgramSettings(state, agent, campaign) : buildAgentSettings(state, agent, campaign);
     const settingsByCampaignId = Object.fromEntries(
       state.campaigns.map((campaign) => {
         const agent = primaryCampaignAgent(state, campaign);
@@ -733,8 +879,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           campaignName: campaign.name,
           agentId: agent?.id || null,
           agentIds: agents.map((entry) => entry.id),
-          settings: agent ? buildDeepgramSettings(state, agent, campaign) : null,
-          settingsByAgentId: Object.fromEntries(agents.map((entry) => [entry.id, buildDeepgramSettings(state, entry, campaign)])),
+          settings: agent ? buildSettings(agent, campaign) : null,
+          settingsByAgentId: Object.fromEntries(agents.map((entry) => [entry.id, buildSettings(entry, campaign)])),
         }];
       })
     );
@@ -746,11 +892,10 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           agentId: agent.id,
           agentName: agent.name,
           campaignIds: campaigns.map((campaign) => campaign.id),
-          settings: selectedCampaign ? buildDeepgramSettings(state, agent, selectedCampaign) : null,
+          settings: selectedCampaign ? buildSettings(agent, selectedCampaign) : null,
         }];
       })
     );
-    const pubUrl = publicDemoUrlOverride !== undefined ? publicDemoUrlOverride : getCachedTunnelUrlSync();
     return {
       state,
       validations,
@@ -791,6 +936,15 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   });
 
+  // Read-only viewers must not see the SIP registrar address (audit SIP-07):
+  // it appears in the bridge status, in state.vici and inside the generated
+  // VICIdial config sheet. Operators and admins keep the full picture.
+  const isViewerRequest = (req: Request): boolean => {
+    const account = getAuthenticatedUser(req);
+    return Boolean(account && levelOf(account.role) <= LEVELS.viewer);
+  };
+  const bridgeStatusFor = (req: Request) => (viciBridge ? viciBridge.getStatus(isViewerRequest(req)) : null);
+
   app.get('/api/health', (req: Request, res: Response) => {
     const authed = isRequestAuthorized(req);
     res.json({
@@ -802,14 +956,25 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       authenticated: authed,
       websocket: '/ws/simulator',
       viciMonitorWs: '/ws/vici-monitor',
-      ...(authed ? { viciBridge: viciBridge ? viciBridge.getStatus() : null } : {}),
+      ...(authed ? { viciBridge: bridgeStatusFor(req) } : {}),
       ...(authed ? { secrets: getSecretsStatus() } : {}),
     });
   });
 
-  app.get('/api/state', asyncRoute(async (_req: Request, res: Response) => {
+  app.get('/api/state', asyncRoute(async (req: Request, res: Response) => {
     const liveTunnel = await discoverActiveTunnelUrl();
-    res.json({ ok: true, ...buildPayload(getConsoleState(), liveTunnel) });
+    const payload = buildPayload(getConsoleState(), liveTunnel);
+    if (isViewerRequest(req)) {
+      const host = String(payload.state?.vici?.sipRegistrarHost || '');
+      if (host) {
+        payload.state.vici.sipRegistrarHost = '••••';
+        if (typeof payload.viciConfig === 'string' && payload.viciConfig.includes(host)) {
+          payload.viciConfig = payload.viciConfig.split(host).join('••••');
+        }
+      }
+      if (payload.viciBridge) payload.viciBridge = bridgeStatusFor(req);
+    }
+    res.json({ ok: true, ...payload });
   }));
 
   app.get('/api/telemetry/overview', asyncRoute(async (_req: Request, res: Response) => {
@@ -863,10 +1028,46 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     res.json({ ok: true, active: false, publicUrl: null });
   });
 
+  // Smoke test: did my saved change reach the running server and the next call?
+  // Read-only; any signed-in role may run it. `draft` is the on-screen copy, to flag unsaved edits.
+  app.post('/api/smoke-test', (req: Request, res: Response) => {
+    const kind = String(req.body?.kind || '');
+    const id = String(req.body?.id || '').slice(0, 200);
+    if ((kind !== 'agent' && kind !== 'campaign') || !id) {
+      res.status(400).json({ ok: false, error: 'kind must be "agent" or "campaign", with an id.' });
+      return;
+    }
+    try {
+      const state = getConsoleState();
+      const draft = req.body?.draft && typeof req.body.draft === 'object' ? req.body.draft : undefined;
+      const revisions = recentRevisionSnapshots(50);
+      res.json({ ok: true, result: kind === 'agent' ? smokeTestAgent(state, id, draft, revisions) : smokeTestCampaign(state, id, draft, revisions) });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
   app.put('/api/state', (req: Request, res: Response) => {
     try {
       const bodyState = req.body?.state ?? req.body;
-      const { state, changes, revisionId } = saveConsoleState(bodyState);
+      // Only owners/admins may change where stored credentials are sent
+      // (VICIdial/AMI/SIP hosts, provider endpoints, webhook URLs). A legacy
+      // ADMIN_PASSWORD session has no account and is owner-equivalent.
+      const account = getAuthenticatedUser(req);
+      if (account && levelOf(account.role) < LEVELS.admin) {
+        const blocked = credentialRoutingChanges(getConsoleState(), normalizeState(bodyState));
+        if (blocked.length) {
+          res.status(403).json({
+            ok: false,
+            code: 'FORBIDDEN',
+            error: `Administrator permission required to change ${blocked.join(', ')}.`,
+            blocked,
+          });
+          return;
+        }
+      }
+      const guarded = enforceLockedProfiles(getConsoleState(), normalizeState(bodyState));
+      const { state, changes, revisionId } = saveConsoleState(guarded);
       res.json({
         ok: true,
         changes,
@@ -993,15 +1194,29 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       res.status(503).send('ERROR: VICIdial Bridge not initialized');
       return;
     }
-    const merged = { ...(req.query as Record<string, any>), ...(req.body || {}) };
-    const reg = viciBridge.registerPreCall({
-      uniqueid: merged.uniqueid,
-      vici_cid: merged.vici_cid || merged.caller_code,
-      phone: merged.phone,
-      exten: merged.exten,
-      channel: merged.channel,
-      agent_user: merged.agent_user,
-    });
+    // Only plain string fields are accepted from the dialer; anything else is ignored.
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const merged: Record<string, string> = {};
+    for (const [k, v] of Object.entries({ ...(req.query as Record<string, unknown>), ...body })) {
+      if (typeof v === 'string' || typeof v === 'number') merged[k] = String(v);
+    }
+    let reg: ReturnType<NonNullable<typeof viciBridge>['registerPreCall']>;
+    try {
+      reg = viciBridge.registerPreCall({
+        uniqueid: merged.uniqueid,
+        vici_cid: merged.vici_cid || merged.caller_code,
+        phone: merged.phone,
+        exten: merged.exten,
+        channel: merged.channel,
+        agent_user: merged.agent_user,
+        amd: merged.amd,
+        amd_sig: merged.amd_sig,
+      });
+    } catch (err) {
+      // A wrong or unassigned extension is the dialer's mistake, not a server failure.
+      res.status(400).type('text/plain').send(`ERROR: ${err instanceof Error ? err.message : 'Call registration failed.'}`);
+      return;
+    }
 
     const wantsJson =
       merged.format === 'json' ||
@@ -1020,21 +1235,560 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.get('/api/vici/precall', handleRegisterCall);
   app.post('/api/vici/precall', handleRegisterCall);
 
-  app.get('/api/vici/status', (_req: Request, res: Response) => {
+  reconcileOpenConnections();
+
+  app.get('/api/usage/report', asyncRoute(async (req: Request, res: Response) => {
+    const requested = typeof req.query.days === 'string' ? Number(req.query.days) : 7;
+    const days = Number.isFinite(requested) ? Math.max(1, Math.min(60, Math.floor(requested))) : 7;
+    res.json({ ok: true, ...buildUsageReport(readLedger(), undefined, days) });
+  }));
+
+  app.get('/api/alerts', (_req: Request, res: Response) => {
+    res.json({ ok: true, ...listAlerts() });
+  });
+
+  app.post('/api/alerts/ack', (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const id = typeof body.id === 'string' && body.id ? body.id.slice(0, 40) : undefined;
+    res.json({ ok: true, changed: acknowledgeAlerts(id), ...listAlerts() });
+  });
+
+  app.get('/api/bot-sleep', (_req: Request, res: Response) => {
+    res.json({ ok: true, ...getBotSleep() });
+  });
+
+  app.post('/api/bot-sleep', (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (typeof body.sleeping !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'Send {"sleeping": true} or {"sleeping": false}.' });
+      return;
+    }
+    setBotSleep(body.sleeping, 'console');
+    // Optionally cut calls already in progress; by default they finish normally.
+    const ended = body.sleeping && body.endActiveCalls === true && viciBridge ? viciBridge.hangupAllCalls() : 0;
+    res.json({ ok: true, ...getBotSleep(), endedActiveCalls: ended });
+  });
+
+  // Campaign dialing: a separate switch from bot sleep. Off turns the console's campaigns off in
+  // VICIdial so it stops dialing; on turns back exactly the ones this switch turned off.
+  // Calls already in progress are never touched.
+  app.get('/api/campaign-dialing', (_req: Request, res: Response) => {
+    res.json({ ok: true, ...getCampaignDialing() });
+  });
+
+  app.post('/api/campaign-dialing', async (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (typeof body.off !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'Send {"off": true} or {"off": false}.' });
+      return;
+    }
+    setCampaignDialingFlag(body.off, 'console');
+    let dialer: Awaited<ReturnType<typeof applyCampaignDialing>>;
+    try {
+      const st = getConsoleState();
+      dialer = await applyCampaignDialing(body.off, st.campaigns, new VicidialApiClient(st.vici));
+    } catch (err: any) {
+      dialer = { changed: [], failed: [{ campaign: '', error: String(err?.message || err).slice(0, 200) }], skipped: '' };
+    }
+    res.json({ ok: true, ...getCampaignDialing(), dialer });
+  });
+
+  app.get('/api/vici/status', (req: Request, res: Response) => {
     res.json({
       ok: true,
-      bridge: viciBridge ? viciBridge.getStatus() : null,
+      bridge: bridgeStatusFor(req),
+      campaignDialing: getCampaignDialing(),
       logs: listBridgeCallLogs(20),
     });
   });
 
+  // Apply saved SIP registration settings without restarting the console
+  // (audit finding SIP-09). Admin-only; the REGISTER client is cycled in place.
+  app.post('/api/vici/sip/reload', asyncRoute(async (_req: Request, res: Response) => {
+    if (!viciBridge) {
+      res.status(409).json({ ok: false, error: 'The bridge is not running, so there is no SIP registration to reload.' });
+      return;
+    }
+    const result = await viciBridge.reloadSipRegistration();
+    res.json({ ok: result.ok, sipRegistration: result.sipRegistration, error: result.error });
+  }));
+
+  // Carrier & dialplan: what to paste into VICIdial, and whether the dialer's live carrier agrees with this console.
+  app.get('/api/vici/carrier', (_req: Request, res: Response) => {
+    res.json({ ok: true, sheet: buildCarrierSheet(getConsoleState()) });
+  });
+  app.post('/api/vici/carrier/compare', asyncRoute(async (_req: Request, res: Response) => {
+    res.json({ ok: true, comparison: await compareCarrierWithDialer(getConsoleState()) });
+  }));
+  app.post('/api/vici/carrier/check', asyncRoute(async (_req: Request, res: Response) => {
+    // Read-only hop checks. The optional test dial (which can ring a closer) is only available from the command line.
+    res.json({ ok: true, rows: await runPathProbes(getConsoleState().vici) });
+  }));
+
+  // Copy the dialer's carrier settings into this console (scan first; apply only when asked).
+  app.post('/api/vici/dialer-import', asyncRoute(async (req: Request, res: Response) => {
+    const scan = await scanDialerSettings(getConsoleState());
+    let applied: string[] = [];
+    if (req.body?.apply === true && scan.readOk) {
+      const st = getConsoleState();
+      const next = JSON.parse(JSON.stringify(st));
+      for (const c of scan.changes) {
+        if (!c.differs) continue;
+        if (c.key === 'bridgeHost') next.vici.bridgeHost = c.dialer;
+        if (c.key === 'sipPort') next.vici.sipPort = Number(c.dialer);
+        applied.push(c.label);
+      }
+      if (applied.length) saveConsoleState(next, `Imported from dialer: ${applied.join(', ')}`);
+    }
+    res.json({ ok: true, scan, applied, state: applied.length ? buildPayload(getConsoleState()) : undefined });
+  }));
+
+  // Read-only report of everything the console and the dialer say about statuses, in-groups, campaigns, carrier and call routing.
+  // Admin-only (auth-guard). ?live=0 skips every call to the dialer. Secrets are never included.
+  app.get('/api/vici/dialer-config', asyncRoute(async (req: Request, res: Response) => {
+    const st = getConsoleState();
+    const report = await buildDialerConfig(st, {
+      query: (fn, params) => new VicidialApiClient(st.vici).report(fn, params),
+      ami: new AsteriskAmiClient(st.vici),
+      logs: listBridgeCallLogs(getBridgeLogRetention()),
+      live: String(req.query.live ?? '1') !== '0',
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(report);
+  }));
+
+  // One-button check before deploying: simulated qualified call through the real bridge (mock dialer), then the live route hops.
+  app.post('/api/vici/predeploy-test', asyncRoute(async (_req: Request, res: Response) => {
+    const rows: Array<{ id: string; hop: string; ok: boolean | null; detail: string }> = [];
+    const st = getConsoleState();
+    const campaign = st.campaigns[0];
+    if (!viciBridge || !campaign) {
+      rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: !campaign ? 'No campaign exists to test with.' : 'The bridge service is not running.' });
+    } else {
+      try {
+        const sim: any = await runSimulatedViciBridgeCall(viciBridge, { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'mock_ai', campaignId: campaign.id });
+        const reqs: any[] = (sim.viciRequestsReceived || sim.viciRequests || []).map((r: any) => r.query || r);
+        const xfer = reqs.find((r) => r.function === 'ra_call_control' && /TRANSFER/.test(String(r.stage || '')));
+        const hung = reqs.some((r) => r.function === 'ra_call_control' && r.stage === 'HANGUP');
+        rows.push({
+          id: 'sim',
+          hop: 'Simulated call: bot qualifies the caller and asks the dialer to transfer',
+          ok: !!xfer && !hung,
+          detail: xfer ? `the bridge sent ${xfer.stage} to ${xfer.ingroup_choices || xfer.phone_number || 'the target'}${hung ? ', but then hung the caller up' : ' and kept the caller connected'} (practice dialer: proves the console's logic, not your real dialer)` : 'the bot never asked the dialer to transfer the call',
+        });
+      } catch (e: any) {
+        rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: `${String(e?.message || e)}${/Timed out/i.test(String(e?.message || e)) ? ' (the practice call did not finish: check that the first campaign has a bot assigned and its compliance rules filled in)' : ''}` });
+      }
+    }
+    const live = await runPathProbes(st.vici);
+    res.json({ ok: true, rows: [...rows, ...live.filter((r) => r.id !== 'dial')] });
+  }));
+
+  // CTO Assistant (read-only advisor, text + voice). Admin-only; capped so a stuck client cannot run up LLM/voice costs.
+  let assistantWindowStart = Date.now();
+  let assistantCount = 0;
+  const assistantAllowed = (res: Response): boolean => {
+    if (Date.now() - assistantWindowStart > 60_000) { assistantWindowStart = Date.now(); assistantCount = 0; }
+    if (++assistantCount > 30) {
+      res.status(429).json({ ok: false, error: 'The assistant is rate limited (30 requests a minute). Wait a moment.' });
+      return false;
+    }
+    return true;
+  };
+  app.post('/api/assistant/chat', asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const reply = await askAssistant({
+        state: getConsoleState(),
+        bridgeStatus: viciBridge ? viciBridge.getStatus() : null,
+        turns: cleanTurns(req.body?.messages),
+        voice: req.body?.voice === true,
+      });
+      res.json({ ok: true, reply });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+  app.post('/api/assistant/stt', express.raw({ type: () => true, limit: 10 * 1024 * 1024 }), asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const type = String(req.headers['content-type'] || 'audio/webm');
+      const text = await transcribeViaSpeechService(body, type, getSpeechServiceBaseUrl(), getSpeechServiceHeaders());
+      res.json({ ok: true, text });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+  app.post('/api/assistant/tts', asyncRoute(async (req: Request, res: Response) => {
+    if (!assistantAllowed(res)) return;
+    try {
+      const say = String(req.body?.text || '');
+      const audio = await synthesizeViaSpeechService(say, getSpeechServiceBaseUrl(), getSpeechServiceHeaders());
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(audio);
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 300) });
+    }
+  }));
+
+  // Dialer reports: read-only. Dialer numbers come from the dialer; bot numbers from this console's own call records.
+  const reportSources = () => buildSources(getConsoleState(), (st) => (fn, params) => new VicidialApiClient(st.vici).report(fn, params));
+  const pickSource = (req: Request, res: Response) => {
+    const id = String(req.query.dialer || 'default');
+    const src = reportSources().find((s) => s.id === id);
+    if (!src) res.status(404).json({ ok: false, error: `No dialer called "${id.slice(0, 40)}".` });
+    return src;
+  };
+  const reportDate = (raw: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(raw || '')) ? String(raw) : new Date().toISOString().slice(0, 10));
+
+  app.get('/api/reports/dialers', (_req: Request, res: Response) => {
+    res.json({ ok: true, dialers: reportSources().map(({ id, label, type }) => ({ id, label, type })) });
+  });
+
+  app.get('/api/reports/realtime', asyncRoute(async (req: Request, res: Response) => {
+    const src = pickSource(req, res);
+    if (!src) return;
+    const st = viciBridge ? viciBridge.getStatus() : null;
+    res.json({ ok: true, report: await buildRealtime(src, getConsoleState(), { activeCalls: st?.activeCalls?.length || 0, capacity: null }) });
+  }));
+
+  app.get('/api/reports/campaigns', asyncRoute(async (req: Request, res: Response) => {
+    const src = pickSource(req, res);
+    if (!src) return;
+    res.json({ ok: true, report: await buildCampaignReport(src, getConsoleState(), listBridgeCallLogs(getBridgeLogRetention()), reportDate(req.query.date)) });
+  }));
+
+  app.get('/api/reports/lists', asyncRoute(async (req: Request, res: Response) => {
+    const src = pickSource(req, res);
+    if (!src) return;
+    res.json({ ok: true, report: await buildListReport(src, getConsoleState()) });
+  }));
+
+  app.get('/api/reports/bots', (req: Request, res: Response) => {
+    const hours = Math.min(24 * 30, Math.max(1, Number(req.query.hours) || 24));
+    res.json({ ok: true, report: buildBotReport(listBridgeCallLogs(getBridgeLogRetention()), hours) });
+  });
+
+  app.get('/api/reports/problems', (_req: Request, res: Response) => {
+    res.json({ ok: true, problems: buildProblems(listBridgeCallLogs(getBridgeLogRetention()), listAlerts().alerts) });
+  });
+
+  // VICIdial User Activities & Stats API (read-only via non_agent_api.php using saved VICI API user & .env VICI_API_PASS).
+  const handleViciUserActivity = asyncRoute(async (req: Request, res: Response) => {
+    const src = pickSource(req, res);
+    if (!src) return;
+    const rawUser = String(req.query.user || req.query.users || req.query.agent_user || '').trim();
+    const users = rawUser
+      ? rawUser.split(/[\s,]+/).map((u) => u.trim()).filter(Boolean)
+      : [];
+    const date = reportDate(req.query.date);
+    const dtRe = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/;
+    const rawStart = String(req.query.start || req.query.datetime_start || '').trim();
+    const rawEnd = String(req.query.end || req.query.datetime_end || '').trim();
+    const datetimeStart = dtRe.test(rawStart) ? rawStart.replace('T', ' ') : `${date} 00:00:00`;
+    const datetimeEnd = dtRe.test(rawEnd) ? rawEnd.replace('T', ' ') : `${date} 23:59:59`;
+    const campaign = String(req.query.campaign || req.query.campaign_id || '').trim();
+    const userGroup = String(req.query.userGroup || req.query.user_group || '').trim();
+
+    const report = await buildUserActivityStats(src, {
+      users,
+      datetimeStart,
+      datetimeEnd,
+      campaign: campaign || undefined,
+      userGroup: userGroup || undefined,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ ok: true, apiUser: getConsoleState().vici.apiUser, report });
+  });
+  app.get('/api/vici/users/activity', handleViciUserActivity);
+  app.get('/api/reports/users', handleViciUserActivity);
+
+  // Configure & optionally verify the VICIdial API User credentials (password stored strictly in server .env, never returned).
+  app.post('/api/vici/api-user', asyncRoute(async (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const apiUser = String(body.apiUser || body.username || body.user || '').trim();
+    const apiPass = typeof body.apiPass === 'string'
+      ? body.apiPass
+      : typeof body.password === 'string'
+        ? body.password
+        : '';
+    const source = String(body.source || apiUser || '').trim();
+    const rawBaseUrl = typeof body.viciBaseUrl === 'string' ? body.viciBaseUrl.trim() : '';
+    const verify = body.verify === true;
+
+    if (!apiUser || !/^[A-Za-z0-9_.@-]{1,20}$/.test(apiUser)) {
+      res.status(400).json({ ok: false, error: 'Valid VICIdial API username is required (1–20 alphanumeric/._@- characters).' });
+      return;
+    }
+    if (rawBaseUrl) {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawBaseUrl);
+      } catch {
+        res.status(400).json({ ok: false, error: 'viciBaseUrl must be a valid http(s) URL.' });
+        return;
+      }
+      if (!/^https?:$/i.test(parsedUrl.protocol)) {
+        res.status(400).json({ ok: false, error: 'viciBaseUrl must use http:// or https://.' });
+        return;
+      }
+    }
+
+    const cur = getConsoleState();
+    const nextVici = {
+      ...cur.vici,
+      apiUser,
+      source: source || apiUser,
+      ...(rawBaseUrl ? { viciBaseUrl: rawBaseUrl.replace(/\/+$/, '') } : {}),
+    };
+
+    let verification: { ok: boolean; versionText?: string; error?: string } | null = null;
+    if (verify) {
+      const probe = await new VicidialApiClient(nextVici, apiPass || undefined).checkVersion();
+      verification = probe.ok
+        ? { ok: true, versionText: probe.versionText.split('\n')[0].slice(0, 140) }
+        : { ok: false, error: probe.versionText.slice(0, 200) || 'VICIdial did not respond to version check.' };
+      if (!probe.ok) {
+        res.status(502).json({ ok: false, error: verification.error, verification });
+        return;
+      }
+    }
+
+    if (apiPass) {
+      updateSecrets({ VICI_API_PASS: apiPass });
+    }
+    const saved = saveConsoleState({ ...cur, vici: nextVici }, `Configured VICIdial API user "${apiUser}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      ok: true,
+      vici: {
+        viciBaseUrl: saved.state.vici.viciBaseUrl,
+        nonAgentApiPath: saved.state.vici.nonAgentApiPath,
+        agentApiPath: saved.state.vici.agentApiPath,
+        apiUser: saved.state.vici.apiUser,
+        source: saved.state.vici.source,
+        hasViciApiPass: Boolean(getSecret('VICI_API_PASS')),
+      },
+      verification,
+      endpoints: {
+        userActivityStats: '/api/vici/users/activity',
+        usersReport: '/api/reports/users',
+      },
+    });
+  }));
+
+  // ==================== AWS RDS SQL SERVER ARCHIVE & RETENTION API ====================
+
+  app.get('/api/rds/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      ok: true,
+      bridgeLogRetention: getBridgeLogRetention(),
+      rds: getRdsStatus(),
+    });
+  });
+
+  app.post('/api/rds/config', asyncRoute(async (req: Request, res: Response) => {
+    const body = req.body || {};
+    const envUpdates: Partial<Record<SecretKeyName, string>> = {};
+
+    if (body.bridgeLogRetention !== undefined) {
+      const n = Number(body.bridgeLogRetention);
+      if (!Number.isInteger(n) || n < MIN_BRIDGE_LOG_RETENTION || n > MAX_BRIDGE_LOG_RETENTION) {
+        res.status(400).json({
+          ok: false,
+          error: `bridgeLogRetention must be an integer between ${MIN_BRIDGE_LOG_RETENTION} and ${MAX_BRIDGE_LOG_RETENTION}.`,
+        });
+        return;
+      }
+      envUpdates.BRIDGE_LOG_RETENTION = String(n);
+    }
+
+    if (body.host !== undefined) {
+      const host = String(body.host || '').trim();
+      if (host && !/^[A-Za-z0-9._:-]{1,253}$/.test(host)) {
+        res.status(400).json({ ok: false, error: 'Invalid RDS SQL Server hostname or IP.' });
+        return;
+      }
+      envUpdates.RDS_MSSQL_HOST = host;
+    }
+    if (body.port !== undefined) {
+      const port = Number(body.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        res.status(400).json({ ok: false, error: 'port must be an integer between 1 and 65535.' });
+        return;
+      }
+      envUpdates.RDS_MSSQL_PORT = String(port);
+    }
+    if (body.database !== undefined) {
+      const dbName = String(body.database || '').trim();
+      if (dbName && !/^[A-Za-z0-9_.-]{1,128}$/.test(dbName)) {
+        res.status(400).json({ ok: false, error: 'Invalid SQL Server database name.' });
+        return;
+      }
+      envUpdates.RDS_MSSQL_DATABASE = dbName;
+    }
+    if (body.user !== undefined) {
+      const user = String(body.user || '').trim();
+      if (user && !/^[A-Za-z0-9_.@\\-]{1,128}$/.test(user)) {
+        res.status(400).json({ ok: false, error: 'Invalid SQL Server username.' });
+        return;
+      }
+      envUpdates.RDS_MSSQL_USER = user;
+    }
+    if (body.password !== undefined) {
+      const pwd = String(body.password || '');
+      if (/[\r\n\0]/.test(pwd)) {
+        res.status(400).json({ ok: false, error: 'Password contains invalid control characters.' });
+        return;
+      }
+      envUpdates.RDS_MSSQL_PASSWORD = pwd;
+    }
+    if (body.enabled !== undefined) {
+      envUpdates.RDS_MSSQL_ENABLED = body.enabled ? '1' : '0';
+    }
+    if (body.encrypt !== undefined) {
+      envUpdates.RDS_MSSQL_ENCRYPT = body.encrypt ? 'true' : 'false';
+    }
+    if (body.trustServerCertificate !== undefined) {
+      envUpdates.RDS_MSSQL_TRUST_SERVER_CERT = body.trustServerCertificate ? 'true' : 'false';
+    }
+    if (body.tablePrefix !== undefined) {
+      const pref = String(body.tablePrefix || '').trim();
+      if (pref && !/^[A-Za-z_][A-Za-z0-9_]{0,20}$/.test(pref)) {
+        res.status(400).json({ ok: false, error: 'tablePrefix must start with a letter or underscore and be <= 21 alphanumeric/underscore chars.' });
+        return;
+      }
+      envUpdates.RDS_MSSQL_TABLE_PREFIX = pref || 'vac_';
+    }
+
+    if (Object.keys(envUpdates).length > 0) {
+      try {
+        updateSecrets(envUpdates);
+      } catch (err: any) {
+        res.status(400).json({ ok: false, error: err?.message || 'Failed to update .env settings.' });
+        return;
+      }
+      await resetRdsPool();
+    }
+
+    let verification: Awaited<ReturnType<typeof testRdsConnection>> | null = null;
+    if (body.verify === true) {
+      verification = await testRdsConnection();
+      if (!verification.ok) {
+        res.status(502).json({
+          ok: false,
+          error: verification.error || 'AWS RDS SQL Server connection verification failed.',
+          bridgeLogRetention: getBridgeLogRetention(),
+          rds: getRdsStatus(),
+          verification,
+        });
+        return;
+      }
+    }
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      ok: true,
+      bridgeLogRetention: getBridgeLogRetention(),
+      rds: getRdsStatus(),
+      verification,
+    });
+  }));
+
+  app.post('/api/rds/test', asyncRoute(async (_req: Request, res: Response) => {
+    const result = await testRdsConnection();
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(result.ok ? 200 : 502).json({
+      ok: result.ok,
+      result,
+      rds: getRdsStatus(),
+    });
+  }));
+
+  app.post('/api/rds/backfill', asyncRoute(async (req: Request, res: Response) => {
+    const retention = getBridgeLogRetention();
+    const limit = Math.max(1, Math.min(retention, Number(req.body?.limit) || retention));
+    const calls = listBridgeCallLogs(limit);
+    const screening = listScreeningResultsForBackfill(limit);
+    const result = await backfillToRds(calls, screening);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(result.ok ? 200 : 502).json({
+      ...result,
+      rds: getRdsStatus(),
+    });
+  }));
+
+  app.get('/api/rds/calls', asyncRoute(async (req: Request, res: Response) => {
+    try {
+      const data = await queryRdsCalls({
+        limit: typeof req.query.limit === 'string' ? Number(req.query.limit) : 50,
+        campaign: typeof req.query.campaign === 'string' ? req.query.campaign : undefined,
+        disposition: typeof req.query.disposition === 'string' ? req.query.disposition : undefined,
+        start: typeof req.query.start === 'string' ? req.query.start : undefined,
+        end: typeof req.query.end === 'string' ? req.query.end : undefined,
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ ok: true, ...data });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: err?.message || 'Failed to query AWS RDS SQL Server.' });
+    }
+  }));
+
+  // One-button health scan: every check says what it found and what to do about it.
+  app.get('/api/diagnostics', asyncRoute(async (req: Request, res: Response) => {
+    const st = getConsoleState();
+    const report = await runDiagnostics({
+      state: st,
+      secrets: getSecretsStatus(),
+      bridge: bridgeStatusFor(req),
+      botSleep: getBotSleep(),
+      alerts: listAlerts().alerts,
+      ownLlmUrl: Boolean(String(process.env.OWN_LLM_BASE_URL || '').trim()),
+      probes: {
+        speech: () => probeSpeechService(getSpeechServiceBaseUrl()),
+        gemini: async () => {
+          const r = await verifyGeminiKey();
+          return { ok: r.ok, kind: r.reached ? 'auth' : 'unreachable', detail: r.ok ? 'Google accepted the Gemini key.' : r.error || 'Google did not accept the key.' };
+        },
+        viciApi: async () => {
+          const r = await new VicidialApiClient(st.vici).checkVersion();
+          return { ok: r.ok, detail: r.ok ? String(r.versionText || 'The dialer answered.').split('\n')[0].slice(0, 120) : 'The dialer web server answered, but not with its version.' };
+        },
+        ami: async () => {
+          const r = await new AsteriskAmiClient(st.vici).ping();
+          return { ok: r.ok, detail: r.ok ? 'AMI answered the ping.' : String(r.message || 'AMI refused the login or the connection.').slice(0, 160) };
+        },
+        disk: async () => {
+          const probeFile = path.join(DATA_DIR, `.diag-${process.pid}`);
+          let writable = false;
+          try {
+            fs.writeFileSync(probeFile, 'x');
+            fs.unlinkSync(probeFile);
+            writable = true;
+          } catch {}
+          let freeBytes: number | null = null;
+          try {
+            const sf = fs.statfsSync(DATA_DIR);
+            freeBytes = Number(sf.bavail) * Number(sf.bsize);
+          } catch {}
+          return { writable, freeBytes };
+        },
+      },
+    });
+    res.json({ ok: true, report });
+  }));
+
   app.get('/api/vici/logs', (req: Request, res: Response) => {
+    const retention = getBridgeLogRetention();
     const requested = typeof req.query.limit === 'string' ? Number(req.query.limit) : 25;
-    const limit = Number.isFinite(requested) && requested > 0 ? Math.max(1, Math.min(200, Math.floor(requested))) : 25;
+    const limit = Number.isFinite(requested) && requested > 0 ? Math.max(1, Math.min(retention, Math.floor(requested))) : 25;
     const campaignId = typeof req.query.campaignId === 'string' ? req.query.campaignId : undefined;
     const logs = listBridgeCallLogs(limit).filter((row) => !campaignId || row.campaignId === campaignId);
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json({ ok: true, count: logs.length, logs });
+    res.json({ ok: true, count: logs.length, retentionLimit: retention, logs });
   });
 
   app.delete('/api/vici/logs', (_req: Request, res: Response) => {
@@ -1090,7 +1844,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       const scenario = validScenarios.includes(req.body?.scenario)
         ? req.body.scenario
         : 'qualified_xfer';
-      const upstream = req.body?.upstream === 'mock_ai' ? 'mock_ai' : 'deepgram';
+      const upstream = req.body?.upstream === 'mock_ai' ? 'mock_ai' : 'own';
 
       const result = await runSimulatedViciBridgeCall(viciBridge, {
         transport,
@@ -1138,23 +1892,16 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     res.sendFile(wavPath);
   });
 
-  app.get('/api/vici/analytics', (_req: Request, res: Response) => {
+  app.get('/api/vici/analytics', (req: Request, res: Response) => {
     res.json({
       ok: true,
       analytics: getBridgeAnalyticsSummary(),
-      bridge: viciBridge ? viciBridge.getStatus() : null,
+      bridge: bridgeStatusFor(req),
     });
   });
 
-  // Live Asterisk state for the "PBX Live" tab. Read-only: the AMI account it
-  // uses holds `write = reporting` only, so no call control is possible.
-  app.get('/api/pbx/live', asyncRoute(async (_req: Request, res: Response) => {
-    const snapshot = await fetchPbxLive(getConsoleState().vici);
-    res.status(snapshot.ok ? 200 : 502).json(snapshot);
-  }));
-
   app.get('/api/vici/logs.csv', (_req: Request, res: Response) => {
-    const csv = exportBridgeLogsCsv(200);
+    const csv = exportBridgeLogsCsv(getBridgeLogRetention());
     const stamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="vici-bridge-cdrs-${stamp}.csv"`);
@@ -1243,7 +1990,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   });
 
-  // ==================== SECRETS & DEEPGRAM ENDPOINTS ====================
+  // ==================== SECRETS ENDPOINTS ====================
 
   app.get('/api/secrets', (_req: Request, res: Response) => {
     res.json({ ok: true, secrets: getSecretsStatus() });
@@ -1259,30 +2006,22 @@ export function createApp(viciBridge?: VicidialBridgeService) {
         }
       }
 
-      let deepgramDiagnostic = null;
-      const hasCustomMockUpstream = Boolean((process.env.DEEPGRAM_AGENT_URL || '').trim());
-      if (updates.DEEPGRAM_API_KEY && updates.DEEPGRAM_API_KEY.trim() && !hasCustomMockUpstream) {
-        deepgramDiagnostic = await verifyDeepgramConnection(updates.DEEPGRAM_API_KEY);
-        if (!deepgramDiagnostic.restAuth.ok) {
-          res.status(400).json({
-            ok: false,
-            error: `Deepgram API key rejected — ${deepgramDiagnostic.restAuth.error}`,
-            deepgramDiagnostic,
-            secrets: getSecretsStatus(),
-          });
+      // A Gemini key Google refuses is caught here, while the person is still looking at the box.
+      let geminiCheck = null;
+      if (updates.GEMINI_API_KEY && updates.GEMINI_API_KEY.trim() && !String(process.env.OWN_LLM_BASE_URL || '').trim()) {
+        geminiCheck = await verifyGeminiKey(updates.GEMINI_API_KEY);
+        if (!geminiCheck.ok && geminiCheck.reached) {
+          res.status(400).json({ ok: false, error: geminiCheck.error, geminiCheck, secrets: getSecretsStatus() });
           return;
         }
       }
 
       updateSecrets(updates);
-      if (updates.DEEPGRAM_API_KEY && updates.DEEPGRAM_API_KEY.trim() && !hasCustomMockUpstream) {
-        await fetchDeepgramVoiceCatalog(true).catch(() => {});
-      }
 
       res.json({
         ok: true,
-        deepgramVerified: Boolean(deepgramDiagnostic?.ok),
-        deepgramDiagnostic,
+        geminiVerified: Boolean(geminiCheck?.ok),
+        geminiCheck,
         secrets: getSecretsStatus(),
       });
     } catch (err: any) {
@@ -1294,103 +2033,188 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   }));
 
-  app.post('/api/deepgram/verify', asyncRoute(async (req: Request, res: Response) => {
+  app.post('/api/gemini/verify', asyncRoute(async (req: Request, res: Response) => {
     try {
       const explicitKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
-      const diagnostic = await verifyDeepgramConnection(explicitKey);
-      res.status(diagnostic.ok ? 200 : 400).json({
-        ok: diagnostic.ok,
-        diagnostic,
-        secrets: getSecretsStatus(),
-      });
+      const check = await verifyGeminiKey(explicitKey);
+      res.status(check.ok ? 200 : 400).json({ ok: check.ok, check, secrets: getSecretsStatus() });
     } catch (err: any) {
-      res.status(400).json({
-        ok: false,
-        error: err?.message || 'Deepgram diagnostic check failed',
-      });
+      res.status(400).json({ ok: false, error: err?.message || 'Gemini key check failed' });
     }
   }));
 
-  app.get('/api/deepgram/voices', asyncRoute(async (req: Request, res: Response) => {
-    try {
-      const force = req.query.refresh === '1' || req.query.refresh === 'true';
-      const catalog = await fetchDeepgramVoiceCatalog(force);
-
-      const q = String(req.query.q || '').trim().toLowerCase();
-      const family = String(req.query.family || '').trim().toLowerCase();
-      const lang = String(req.query.language || '').trim().toLowerCase();
-      const accent = String(req.query.accent || '').trim().toLowerCase();
-      const gender = String(req.query.gender || '').trim().toLowerCase();
-      const useCase = String(req.query.useCase || '').trim().toLowerCase();
-
-      const filtered = catalog.voices.filter((v) => {
-        if (family && v.family !== family) return false;
-        if (
-          lang &&
-          v.primaryLanguage !== lang &&
-          !v.languages.some((l) => l.toLowerCase().startsWith(lang))
-        ) {
-          return false;
-        }
-        if (accent && v.accent.toLowerCase() !== accent) return false;
-        if (gender && v.gender !== gender) return false;
-        if (useCase && !v.useCases.some((u) => u.toLowerCase().includes(useCase))) return false;
-        if (q) {
-          const hay = `${v.id} ${v.displayName} ${v.accent} ${v.age} ${v.tags.join(' ')} ${v.useCases.join(' ')}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-
-      const accents = Array.from(new Set(catalog.voices.map((v) => v.accent))).sort();
-      const languages = Array.from(new Set(catalog.voices.map((v) => v.primaryLanguage))).sort();
-      const useCases = Array.from(new Set(catalog.voices.flatMap((v) => v.useCases))).sort();
-
-      res.json({
-        ok: true,
-        source: catalog.source,
-        authenticated: catalog.authenticated,
-        totalCatalogCount: catalog.voices.length,
-        count: filtered.length,
-        facets: {
-          families: ['flux-v2', 'aura-2', 'aura-1'],
-          languages,
-          accents,
-          genders: ['feminine', 'masculine'],
-          useCases,
-        },
-        sttModels: catalog.sttModels,
-        voices: filtered,
-      });
-    } catch (err: any) {
-      res.status(400).json({
-        ok: false,
-        error: err?.message || 'Failed to load Deepgram voice catalog',
-      });
-    }
-  }));
-
-  app.get('/api/deepgram/llm-models', asyncRoute(async (_req: Request, res: Response) => {
-    const models = await fetchDeepgramLlmModels();
-    res.json({ ok: true, count: models.length, models });
-  }));
-
-  // One key (DEEPGRAM_API_KEY) covers Listen, Think and Speak. This endpoint
-  // reports how each selected stage is routed and which secret it needs.
+  // One Deepgram key covers listen, think and speak. These routes report how
+  // each stage is routed, verify the key end-to-end, and route all three
+  // stages to Deepgram in one action. The default engine stays local.
   app.get('/api/deepgram/services', asyncRoute(async (_req: Request, res: Response) => {
     res.json({ ok: true, ...buildDeepgramServiceStatus(getConsoleState()) });
   }));
 
-  app.get('/api/deepgram/sample', asyncRoute(async (req: Request, res: Response) => {
+  app.post('/api/deepgram/verify', asyncRoute(async (req: Request, res: Response) => {
     try {
-      const sampleUrl = String(req.query.url || '');
-      const { buffer, contentType } = await fetchAllowedSampleAudio(sampleUrl);
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(buffer);
+      const explicitKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
+      const diagnostic = await verifyDeepgramConnection(explicitKey);
+      res.status(diagnostic.ok ? 200 : 400).json({ ok: diagnostic.ok, diagnostic, secrets: getSecretsStatus() });
     } catch (err: any) {
-      res.status(err?.statusCode || 400).json({ ok: false, code: err?.code, error: err?.message || 'Unable to stream sample audio' });
+      res.status(400).json({ ok: false, error: err?.message || 'Deepgram diagnostic check failed' });
     }
+  }));
+
+  app.post('/api/deepgram/enable', (req: Request, res: Response) => {
+    // Provider routing decides where credentials are sent, so it carries the
+    // same admin requirement as the other credential-routing changes.
+    const account = getAuthenticatedUser(req);
+    if (account && levelOf(account.role) < LEVELS.admin) {
+      res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Administrator permission required to change provider routing.' });
+      return;
+    }
+    try {
+      const state = getConsoleState();
+      const ids = ensureDeepgramProviders(state);
+      const { state: saved, changes, revisionId } = saveConsoleState(state, 'Route STT, LLM and TTS to Deepgram');
+      res.json({ ok: true, ...ids, changes, revisionId, ...buildPayload(saved) });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || 'Failed to enable Deepgram services' });
+    }
+  });
+
+  // Suggests a female English voice that no other bot is using, for duplicated bots.
+  app.get('/api/voices/suggest', asyncRoute(async (req: Request, res: Response) => {
+    const taken = String(req.query.taken || '').split(',').map((v) => v.trim()).filter(Boolean);
+    const pick = pickDistinctFemaleVoice(listVoiceCatalog(), taken);
+    if (!pick.voice) {
+      res.status(404).json({ ok: false, error: 'No female English voice is available in the catalog' });
+      return;
+    }
+    res.json({ ok: true, voice: pick.voice.id, displayName: pick.voice.displayName, reused: pick.reused });
+  }));
+
+  app.get('/api/voices', asyncRoute(async (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const accent = String(req.query.accent || '').trim().toLowerCase();
+    const gender = String(req.query.gender || '').trim().toLowerCase();
+    const all = listVoiceCatalog();
+    const filtered = all.filter((v) => {
+      if (accent && v.accent.toLowerCase() !== accent) return false;
+      if (gender && v.gender !== gender) return false;
+      if (q && !`${v.id} ${v.displayName} ${v.accent} ${v.tags.join(' ')}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    res.json({
+      ok: true,
+      source: 'speech_service',
+      totalCatalogCount: all.length,
+      count: filtered.length,
+      facets: {
+        families: ['kokoro'],
+        languages: ['en'],
+        accents: Array.from(new Set(all.map((v) => v.accent))).sort(),
+        genders: ['feminine', 'masculine'],
+        useCases: Array.from(new Set(all.flatMap((v) => v.useCases))).sort(),
+      },
+      sttModels: Array.from(SPEECH_SERVICE_STT_MODELS),
+      voices: filtered,
+    });
+  }));
+
+  // ==================== VOICE LAB: CONSENTED VOICE CLONING ====================
+  // ElevenLabs (cloud; usable on live calls) and the self-hosted speech service
+  // (Chatterbox on a GPU; Voice Lab previews). Creating, deleting and switching
+  // the call voice are owner/admin actions; listing and previewing are not.
+  const isOwnerOrAdmin = (req: Request): boolean => {
+    if (!isAuthEnabled() && isRequestAuthorized(req)) return true;
+    const account = getAuthenticatedUser(req);
+    return !account || levelOf(account.role) >= LEVELS.admin;
+  };
+  const cloneFail = (res: Response, err: any) => {
+    const status = err instanceof CloneError ? err.statusCode : 500;
+    res.status(status).json({ ok: false, code: err?.code || 'VOICE_CLONE_FAILED', error: err?.message || String(err) });
+  };
+  const sampleBody = express.raw({ type: () => true, limit: MAX_SAMPLE_BYTES });
+
+  app.get('/api/voice-clone', asyncRoute(async (_req: Request, res: Response) => {
+    const settle = async (fn: () => Promise<any>) => {
+      try { return { ok: true, voices: await fn() }; } catch (err: any) { return { ok: false, code: err?.code || 'ERROR', error: err?.message || String(err) }; }
+    };
+    const [elevenlabs, elevenlabsLibrary, selfhosted] = await Promise.all([settle(() => elevenListClones()), settle(() => elevenListLibrary()), settle(() => selfHostedListClones())]);
+    const state = getConsoleState();
+    const tts = state.providers.find((p) => p.kind === 'tts' && p.id === state.services?.tts?.providerId);
+    const liveVoiceId = tts?.type === 'eleven_labs' ? (String(tts.endpoint || '').match(/text-to-speech\/([A-Za-z0-9]+)\//)?.[1] || null) : null;
+    const liveModel = liveVoiceId ? String(state.services?.tts?.model || ELEVEN_LIVE_MODELS[0]) : null;
+    const presets = Object.entries(EXPRESSIVE_PRESETS).map(([id, p]) => ({ id, label: p.label }));
+    res.json({ ok: true, elevenlabs, elevenlabsLibrary, selfhosted, liveVoiceId, liveModel, presets, consents: listVoiceCloneConsents(100) });
+  }));
+
+  app.post('/api/voice-clone', sampleBody, asyncRoute(async (req: Request, res: Response) => {
+    if (!isOwnerOrAdmin(req)) { res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner or admin can create cloned voices.' }); return; }
+    try {
+      const q = req.query as Record<string, string>;
+      const provider = q.provider === 'selfhosted' ? 'selfhosted' : q.provider === 'elevenlabs' ? 'elevenlabs' : '';
+      if (!provider) throw new CloneError('Choose ElevenLabs or Self-hosted.');
+      const clone = validateCloneRequest({
+        name: q.name, speakerName: q.speaker, consentStatement: q.statement, consentConfirmed: q.confirm === '1',
+        description: q.description, removeBackgroundNoise: q.noise === '1', filename: q.filename,
+        mimeType: String(req.headers['content-type'] || q.mime || ''), sample: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
+      });
+      const voice = provider === 'elevenlabs' ? await elevenCreateClone(clone) : await selfHostedCreateClone(clone);
+      const account = getAuthenticatedUser(req);
+      recordVoiceCloneConsent({
+        provider, voice_id: voice.id, voice_name: clone.name, speaker_name: clone.speakerName, consent_statement: clone.consentStatement,
+        recorded_by: account?.email || account?.fullName || 'admin', sample_sha256: sampleSha256(clone.sample), sample_bytes: clone.sample.length,
+      });
+      res.json({ ok: true, voice });
+    } catch (err) { cloneFail(res, err); }
+  }));
+
+  app.post('/api/voice-clone/preview', asyncRoute(async (req: Request, res: Response) => {
+    if (!isOwnerOrAdmin(req)) { res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner or admin can preview cloned voices.' }); return; }
+    try {
+      const provider = String(req.body?.provider || '');
+      const rawText = req.body?.text !== undefined ? String(req.body.text) : 'Hello! This is a preview of my cloned voice.';
+      const text = rawText.trim().slice(0, 600);
+      if (!text) throw new CloneError('Enter preview text to synthesize.');
+      if (provider === 'elevenlabs') {
+        const audio = await elevenPreview(String(req.body?.id || ''), text);
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(audio);
+      } else if (provider === 'selfhosted') {
+        const id = String(req.body?.id || '');
+        if (!/^[0-9a-f]{32}$/.test(id)) throw new CloneError('Unknown self-hosted voice id.');
+        const out = await synthesizeWithSpeechService({ text, voice: `clone:${id}`, format: 'mp3' });
+        res.setHeader('Content-Type', out.contentType);
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(out.buffer);
+      } else throw new CloneError('Choose ElevenLabs or Self-hosted.');
+    } catch (err) { cloneFail(res, err); }
+  }));
+
+  app.delete('/api/voice-clone/:provider/:id', asyncRoute(async (req: Request, res: Response) => {
+    if (!isOwnerOrAdmin(req)) { res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner or admin can delete cloned voices.' }); return; }
+    try {
+      const id = String(req.params.id || '');
+      if (req.params.provider === 'elevenlabs') {
+        // Never delete the voice live calls are using: calls would point at a voice that no longer exists.
+        const st = getConsoleState();
+        const tts = st.providers.find((p) => p.kind === 'tts' && p.id === st.services?.tts?.providerId);
+        if (tts?.type === 'eleven_labs' && String(tts.endpoint || '').includes(`/text-to-speech/${id}/`)) {
+          throw new CloneError('This voice is live on calls. Pick another call voice in Voice Lab first, then delete it.', 409, 'VOICE_IN_USE');
+        }
+        await elevenDelete(id);
+      }
+      else if (req.params.provider === 'selfhosted') await selfHostedDelete(id);
+      else throw new CloneError('Unknown provider.');
+      res.json({ ok: true });
+    } catch (err) { cloneFail(res, err); }
+  }));
+
+  // Change how expressive an ElevenLabs voice sounds (applies to live calls and previews).
+  app.post('/api/voice-clone/expressive', asyncRoute(async (req: Request, res: Response) => {
+    if (!isOwnerOrAdmin(req)) { res.status(403).json({ ok: false, code: 'FORBIDDEN', error: 'Only an owner or admin can change the call voice.' }); return; }
+    try {
+      const preset = await elevenSetExpressiveness(String(req.body?.id || ''), String(req.body?.preset || ''));
+      res.json({ ok: true, preset });
+    } catch (err) { cloneFail(res, err); }
   }));
 
   app.post('/api/tts/preview', asyncRoute(async (req: Request, res: Response) => {
@@ -1410,11 +2234,62 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   }));
 
+  // ==================== CALL SCREENING (ANSWERING MACHINE DETECTION) ====================
+  // Two controls only: turn screening on/off, and run Testing & Verification.
+
+  const screeningStatusPayload = () => {
+    const cfg = loadScreeningConfig();
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const settings = screeningSettingsRow();
+    const last = lastTestRun();
+    return {
+      ok: true,
+      enabled: settings.enabled,
+      updatedAt: settings.updatedAt,
+      updatedBy: settings.updatedBy,
+      last24h: screeningCounts(since),
+      recent: recentScreeningResults(20),
+      dispositions: cfg.dispositions,
+      maxScreeningSec: cfg.thresholds.maxScreeningMs / 1000,
+      lastTest: last ? { ranAt: last.ranAt, ranBy: last.ranBy, passed: last.passed, failed: last.failed, warnings: last.warnings, items: last.report?.items || [] } : null,
+    };
+  };
+
+  app.get('/api/screening/status', asyncRoute(async (_req: Request, res: Response) => {
+    res.json(screeningStatusPayload());
+  }));
+
+  app.post('/api/screening/toggle', asyncRoute(async (req: Request, res: Response) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      res.status(400).json({ ok: false, code: 'INVALID_BODY', error: 'Send {"enabled": true} or {"enabled": false}.' });
+      return;
+    }
+    const who = getAuthenticatedUser(req)?.email || 'admin';
+    setScreeningEnabled(req.body.enabled, who);
+    res.json({ ...screeningStatusPayload(), enabled: isScreeningEnabled() });
+  }));
+
+  let screeningVerifyRunning = false;
+  app.post('/api/screening/verify', asyncRoute(async (req: Request, res: Response) => {
+    if (screeningVerifyRunning) {
+      res.status(409).json({ ok: false, code: 'VERIFY_RUNNING', error: 'A verification run is already in progress.' });
+      return;
+    }
+    screeningVerifyRunning = true;
+    try {
+      const who = getAuthenticatedUser(req)?.email || 'admin';
+      const report = await runScreeningVerification({ live: req.body?.live !== false, by: who });
+      res.json({ ok: report.failed === 0, ...report });
+    } finally {
+      screeningVerifyRunning = false;
+    }
+  }));
+
   // ==================== LOCAL SPEECH SERVICE (1-CLICK STT + TTS) ====================
 
   app.get('/api/speech-service/status', asyncRoute(async (req: Request, res: Response) => {
     try {
-      const explicitUrl = typeof req.query.url === 'string' ? req.query.url : undefined;
+      const explicitUrl = typeof req.query.url === 'string' ? normalizeSpeechServiceUrl(req.query.url, speechSelfHosts(req)) || undefined : undefined;
       const diagnostic = await verifySpeechServiceConnection(explicitUrl);
       const state = getConsoleState();
       const activeStt = state.providers.find((p) => p.kind === 'stt' && p.id === state.services?.stt?.providerId);
@@ -1437,7 +2312,7 @@ export function createApp(viciBridge?: VicidialBridgeService) {
   app.post('/api/speech-service/test', asyncRoute(async (req: Request, res: Response) => {
     try {
       const result = await runSpeechServiceRoundTripSmoke({
-        url: typeof req.body?.url === 'string' ? req.body.url : undefined,
+        url: typeof req.body?.url === 'string' ? normalizeSpeechServiceUrl(req.body.url, speechSelfHosts(req)) || undefined : undefined,
         apiKey: typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined,
         voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined,
         text: typeof req.body?.text === 'string' ? req.body.text : undefined,
@@ -1451,20 +2326,29 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     }
   }));
 
+  /** This server's own public names: the address the browser used, the bridge host and deploy settings. */
+  const speechSelfHosts = (req: Request) => [
+    String(req.hostname || ''), getConsoleState().vici?.bridgeHost || '', process.env.PUBLIC_HOST || '', process.env.PUBLIC_IP || '',
+  ];
+
   app.post('/api/speech-service/activate', asyncRoute(async (req: Request, res: Response) => {
     try {
       const secretUpdates: Partial<Record<SecretKeyName, string>> = {};
+      let candidateUrl: string | undefined;
+      let candidateKey: string | undefined;
       if (typeof req.body?.url === 'string' && req.body.url.trim()) {
-        secretUpdates.SPEECH_SERVICE_URL = req.body.url.trim();
+        // Normalize the address the console can actually use (see normalizeSpeechServiceUrl).
+        candidateUrl = normalizeSpeechServiceUrl(req.body.url, speechSelfHosts(req));
+        secretUpdates.SPEECH_SERVICE_URL = candidateUrl;
       }
       if (typeof req.body?.apiKey === 'string') {
-        secretUpdates.SPEECH_SERVICE_API_KEY = req.body.apiKey;
-      }
-      if (Object.keys(secretUpdates).length > 0) {
-        updateSecrets(secretUpdates);
+        candidateKey = req.body.apiKey;
+        secretUpdates.SPEECH_SERVICE_API_KEY = candidateKey;
       }
 
-      const diagnostic = await verifySpeechServiceConnection();
+      // Verify connectivity and authentication BEFORE persisting .env secrets so
+      // a bad URL, unreachable host, or wrong API key never overwrites working config.
+      const diagnostic = await verifySpeechServiceConnection(candidateUrl, candidateKey);
       if (!diagnostic.ok) {
         res.status(400).json({
           ok: false,
@@ -1473,6 +2357,10 @@ export function createApp(viciBridge?: VicidialBridgeService) {
           secrets: getSecretsStatus(),
         });
         return;
+      }
+
+      if (Object.keys(secretUpdates).length > 0) {
+        updateSecrets(secretUpdates);
       }
 
       const state = getConsoleState();
@@ -1489,23 +2377,23 @@ export function createApp(viciBridge?: VicidialBridgeService) {
         localTts.models = mergedVoices.join(',');
       }
 
-      const chosenSttModel =
-        typeof req.body?.sttModel === 'string' && req.body.sttModel.trim()
-          ? req.body.sttModel.trim()
-          : 'large-v3-turbo';
       const chosenVoice =
         typeof req.body?.voice === 'string' && req.body.voice.trim() ? req.body.voice.trim() : 'af_heart';
 
-      state.services.stt = { providerId: localStt.id, model: chosenSttModel };
+      // The own voice engine speaks and listens through this speech service and thinks with the selected LLM.
       state.services.tts = { providerId: localTts.id, model: chosenVoice };
+      if (localStt && (state.services.stt?.providerId !== localStt.id || !state.services.stt?.model)) {
+        const allowed = String(localStt.models || '').split(',').map((m) => m.trim()).filter(Boolean);
+        state.services.stt = { providerId: localStt.id, model: allowed.includes('large-v3-turbo') ? 'large-v3-turbo' : allowed[0] || 'large-v3-turbo' };
+      }
       if (!state.services.llm?.providerId || !state.services.llm?.model) {
-        const defaultLlm = state.providers.find((p) => p.kind === 'llm' && p.type === 'open_ai') || state.providers.find((p) => p.kind === 'llm');
+        const defaultLlm = state.providers.find((p) => p.kind === 'llm' && p.type === 'google') || state.providers.find((p) => p.kind === 'llm');
         if (defaultLlm) {
-          state.services.llm = { providerId: defaultLlm.id, model: 'gpt-4o-mini' };
+          state.services.llm = { providerId: defaultLlm.id, model: llmModelsForProviderType(defaultLlm.type)[0] || 'gemini-2.5-flash' };
         }
       }
 
-      const saved = saveConsoleState(state, `1-Click Activated Local Speech Service (${chosenSttModel} + ${chosenVoice})`);
+      const saved = saveConsoleState(state, `Voice activated (${chosenVoice}); listening and thinking unchanged`);
       res.json({
         ok: true,
         diagnostic,
@@ -1529,11 +2417,18 @@ export function createApp(viciBridge?: VicidialBridgeService) {
     if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\x00-\x1f\x7f]/.test(value)) return '/';
     try {
       const parsed = new URL(value, 'http://local.invalid');
-      return parsed.origin === 'http://local.invalid' ? `${parsed.pathname}${parsed.search}` : '/';
+      if (parsed.origin !== 'http://local.invalid') return '/';
+      // Never bounce a signed-in account back to the authentication shells;
+      // /login?next=/login would otherwise redirect forever.
+      if (['/login', '/login.html', '/signup'].includes(parsed.pathname)) return '/';
+      return `${parsed.pathname}${parsed.search}`;
     } catch { return '/'; }
   };
 
   const serveAuthShell = (req: Request, res: Response) => {
+    // Never cache an auth-shell redirect or page; a stale copy would keep
+    // signed-in operators on the login screen.
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     // A signed-in operator can explicitly open /signup to provision an account.
     if (hasActiveAuthSession(req) && req.path !== '/signup') {
       res.redirect(safeNextPath(req.query.next));
@@ -1549,6 +2444,8 @@ export function createApp(viciBridge?: VicidialBridgeService) {
 
   // Gate the web console entry point so Sign Up / Sign In is always the very first page
   const serveConsoleEntry = (req: Request, res: Response) => {
+    // A cached "not signed in" redirect is a login bounce; forbid caching.
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     if (!hasActiveAuthSession(req)) {
       const entryPath = isAuthEnabled() ? '/login' : '/signup';
       const qsIdx = req.originalUrl.indexOf('?');
@@ -1568,9 +2465,13 @@ export function createApp(viciBridge?: VicidialBridgeService) {
 
   app.use(express.static(publicDir, { index: false }));
 
+  // An unknown API address is an error, not the console page: answer JSON 404.
+  app.all(/^\/api(?:\/|$)/, (_req: Request, res: Response) => {
+    res.status(404).json({ ok: false, code: 'NOT_FOUND', error: 'No such API endpoint.' });
+  });
   app.get('*', serveConsoleEntry);
 
-  app.use((err: any, req: Request, res: Response, next: express.NextFunction) => {
+  app.use((err: any, _req: Request, res: Response, next: express.NextFunction) => {
     if (res.headersSent) { next(err); return; }
     const explicit = Number(err?.statusCode || err?.status);
     const status = err?.type === 'entity.too.large' ? 413 : err?.type === 'entity.parse.failed' ? 400 : explicit >= 400 && explicit < 500 ? explicit : 500;
@@ -1593,10 +2494,17 @@ export function createServerWithSimulator(bridgeOpts?: ViciBridgeOptions & { ena
 
   const simWss = attachLiveSimulator(undefined, true);
   const monitorWss = viciBridge ? viciBridge.createMonitorWebSocketServer() : null;
+  const listenWss = viciBridge ? viciBridge.createListenWebSocketServer() : null;
 
+  // The own voice engine: the bridge and the Live Bot connect here. It is not a browser, so it is checked by a
+  // random per-process token on loopback instead of origin and sign-in.
+  const ownAgent = createOwnAgentServer();
+  (server as any).ownAgentUrl = ownAgent.url;
+  server.on('close', () => ownAgent.close());
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
     try {
+    if (ownAgent.handleUpgrade(req, socket, head)) return;
     if (!isSameOriginRequest(req, app.get('trust proxy fn'))) {
       socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nForbidden');
       socket.destroy();
@@ -1612,8 +2520,32 @@ export function createServerWithSimulator(bridgeOpts?: ViciBridgeOptions & { ena
       simWss.handleUpgrade(req, socket, head, (ws) => {
         simWss.emit('connection', ws, req);
       });
+    } else if (pathname === '/ws/vici-listen' && listenWss && viciBridge) {
+      // Listen-only live audio: owners and admins (a legacy admin-password session has no account and counts as admin).
+      const account = getAuthenticatedUser(req);
+      if (account && levelOf(account.role) < LEVELS.admin) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nForbidden');
+        socket.destroy();
+        return;
+      }
+      const callId = new URL(req.url || '/', 'http://local').searchParams.get('callId') || '';
+      if (!/^vici_[a-z0-9]{4,16}_[0-9a-f-]{1,8}$/i.test(callId)) {
+        socket.write('HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: 11\r\n\r\nBad Request');
+        socket.destroy();
+        return;
+      }
+      listenWss.handleUpgrade(req, socket, head, (ws) => {
+        const err = viciBridge.attachListener(callId, ws, account?.email || 'Administrator');
+        if (err) {
+          ws.send(JSON.stringify({ type: 'error', error: err }));
+          ws.close(4004, 'not available');
+        }
+      });
     } else if (pathname === '/ws/vici-monitor' && monitorWss) {
       monitorWss.handleUpgrade(req, socket, head, (ws) => {
+        // Viewers receive bridge snapshots with the SIP registrar redacted.
+        const account = getAuthenticatedUser(req);
+        if (account && levelOf(account.role) <= LEVELS.viewer) (ws as any).__redactSipRegistrar = true;
         monitorWss.emit('connection', ws, req);
       });
     } else {
@@ -1628,7 +2560,11 @@ export function createServerWithSimulator(bridgeOpts?: ViciBridgeOptions & { ena
 }
 
 if (require.main === module) {
-  const requestedPort = Number(process.env.PORT || 533);
+  const requestedPort = Number(process.env.PORT ?? 533);
+  if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65535) {
+    console.error(`[VoiceAgentConsole] Invalid PORT "${process.env.PORT}": expected an integer from 0 to 65535.`);
+    process.exit(1);
+  }
   const initialPort =
     process.env.E2B_SANDBOX === 'true' && requestedPort > 0 && requestedPort < 1024
       ? requestedPort + 5000
@@ -1644,7 +2580,7 @@ if (require.main === module) {
   (async () => {
     if (initialPort !== requestedPort) {
       console.warn(
-        `[VoiceAgentConsole] Cloud preview proxy blocks privileged ports <1024 (port ${requestedPort}) — mapping preview listener to port ${initialPort} (production ViciBox/115.186.137.240 keeps port ${requestedPort}).`
+        `[VoiceAgentConsole] Cloud preview proxy blocks privileged ports <1024 (port ${requestedPort}); mapping this preview listener to port ${initialPort}.`
       );
     }
 
@@ -1669,6 +2605,13 @@ if (require.main === module) {
         onListening = () => {
           server.removeListener('error', onError);
           process.env.PORT = String(candidatePort);
+          // A VOICE_AGENT_URL the operator set on purpose (an external engine, a test double) is left alone.
+          const presetAgentUrl = String(process.env.VOICE_AGENT_URL || '').trim();
+          if (!presetAgentUrl || presetAgentUrl === lastOwnAgentUrl) {
+            lastOwnAgentUrl = (server as any).ownAgentUrl(candidatePort);
+            process.env.VOICE_AGENT_URL = lastOwnAgentUrl;
+            console.log('[VoiceAgentConsole] Voice engine on: calls use your speech service (listen and speak) and your language model (think).');
+          }
           console.log(
             `[VoiceAgentConsole] Server listening on ${bindHost}:${candidatePort}${debugMode ? ' [DEBUG MODE]' : ''}`
           );
@@ -1682,7 +2625,8 @@ if (require.main === module) {
               `[VAC:DEBUG] Active state loaded: ${currentState.agents.length} agents (${currentState.agents.map((a) => `"${a.name}"`).join(', ')}), ${currentState.campaigns.length} campaigns (${currentState.campaigns.map((c) => `"${c.name}"`).join(', ')}) | TTS=${currentState.services.tts.model || 'none'} | Pre-flight checks: ${okCount} passed, ${wnCount} warnings, ${erCount} errors`
             );
           }
-          fetchDeepgramVoiceCatalog().catch(() => {});
+          // A speech-service URL saved with this server's own public IP is used as loopback.
+          setSpeechSelfHostsProvider(() => [getConsoleState().vici?.bridgeHost || '', process.env.PUBLIC_HOST || '', process.env.PUBLIC_IP || '']);
           resolveListen();
         };
         server.once('error', onError);
@@ -1690,9 +2634,26 @@ if (require.main === module) {
         server.listen(candidatePort, bindHost);
       };
 
-      listenWithFallback(initialPort, 0);
+      // A privileged port on a non-root Linux process fails deterministically
+      // with EACCES. Fall back once to an unprivileged port so `npm start` works
+      // for local development; an actually occupied port (EADDRINUSE) still
+      // fails fast instead of silently moving.
+      //
+      // In production (systemd/Docker set NODE_ENV=production) a reverse proxy
+      // is pointed at the configured PORT, so silently moving would turn every
+      // request into a 502. Fail loudly there instead.
+      const allowFallback = process.env.NODE_ENV !== 'production' && process.env.VAC_NO_PORT_FALLBACK !== '1';
+      if (!allowFallback && initialPort > 0 && initialPort < 1024) {
+        server.once('error', (err: NodeJS.ErrnoException) => {
+          if (err.code === 'EACCES') {
+            console.error(`[VoiceAgentConsole] Cannot bind privileged port ${initialPort} (EACCES). Grant CAP_NET_BIND_SERVICE (AmbientCapabilities in the systemd unit) or set PORT>=1024 and point the reverse proxy at it.`);
+          }
+        });
+      }
+      listenWithFallback(initialPort, allowFallback && initialPort > 0 && initialPort < 1024 ? 1 : 0);
     });
 
+    installProcessGuards();
     let shuttingDown = false;
     const shutdown = async (signal: string) => {
       if (shuttingDown) return;
@@ -1704,8 +2665,11 @@ if (require.main === module) {
       for (const client of liveSimulator.clients) client.terminate();
       await new Promise<void>((resolve) => liveSimulator.close(() => resolve()));
       if (viciBridge) await viciBridge.stop().catch(() => {});
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      // Initiate the close first, then drop idle/keep-alive sockets so the
+      // close callback cannot be held open until the force-exit timer fires.
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections?.();
+      await closed;
       closeDb();
       clearTimeout(force);
       process.exit(0);

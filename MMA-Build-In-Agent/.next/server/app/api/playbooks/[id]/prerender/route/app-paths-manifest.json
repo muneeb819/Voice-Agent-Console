@@ -1,0 +1,3 @@
+{
+  "/api/playbooks/[id]/prerender/route": "app/api/playbooks/[id]/prerender/route.js"
+}

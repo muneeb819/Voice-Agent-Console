@@ -1,0 +1,372 @@
+{
+  "id": "credit-recovery",
+  "name": "Credit recovery: payment arrangement",
+  "version": 1,
+  "persona": {
+    "agent": "Sam",
+    "company": "Northgate Recovery Services",
+    "role": "a payment assistant",
+    "voice": "am_michael",
+    "language": "en",
+    "speed": 0.98,
+    "style": "Calm, respectful, never pushy. Confirms identity before any account detail. No threats, no urgency that isn't real."
+  },
+  "opening": "Hi, this is Sam, an automated assistant calling from Northgate Recovery Services.",
+  "start": "right_party",
+  "steps": [
+    {
+      "id": "right_party",
+      "type": "ask",
+      "ask": "Am I speaking with {customer.first_name} {customer.last_name}?",
+      "reask": "Just to check, is this {customer.first_name} {customer.last_name}?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "dob"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "wrong_party"
+        }
+      ]
+    },
+    {
+      "id": "wrong_party",
+      "type": "end",
+      "say": "Sorry to bother you. I'll make a note so we don't call this number for them. Have a good day.",
+      "outcome": "WRONG-PARTY"
+    },
+    {
+      "id": "dob",
+      "type": "ask",
+      "ask": "Thanks. For your privacy, could you confirm your date of birth?",
+      "reask": "Could you tell me your date of birth, with the month, day and year?",
+      "slot": "date",
+      "branches": [
+        {
+          "eq": "{customer.dob}",
+          "goto": "disclosure"
+        }
+      ],
+      "next": "dob_retry",
+      "maxAttempts": 2,
+      "onFail": "dob_mismatch"
+    },
+    {
+      "id": "dob_retry",
+      "type": "ask",
+      "ask": "Hmm, that doesn't match what I have. Could you say it once more, with the month, day and year?",
+      "reask": "Could you say your date of birth once more?",
+      "slot": "date",
+      "branches": [
+        {
+          "eq": "{customer.dob}",
+          "goto": "disclosure"
+        }
+      ],
+      "next": "dob_mismatch",
+      "maxAttempts": 2,
+      "onFail": "dob_mismatch"
+    },
+    {
+      "id": "dob_mismatch",
+      "type": "end",
+      "say": "I'm sorry, I still can't match that, so I can't go further on this call. We'll send you a letter with the details. Have a good day.",
+      "outcome": "RPV-FAIL"
+    },
+    {
+      "id": "disclosure",
+      "type": "say",
+      "compliance": true,
+      "say": "Thank you. This is an attempt to collect a debt, and any information obtained will be used for that purpose. This call may be recorded.",
+      "next": "balance"
+    },
+    {
+      "id": "balance",
+      "type": "say",
+      "say": "I'm calling about your {customer.creditor} account. The balance is {customer.balance}.",
+      "next": "pay_full"
+    },
+    {
+      "id": "pay_full",
+      "type": "ask",
+      "ask": "Would you be able to pay the full balance today?",
+      "reask": "Could you pay the full balance today, yes or no?",
+      "slot": "yesno",
+      "branches": [
+        {
+          "in": [
+            "yes"
+          ],
+          "goto": "to_payments"
+        },
+        {
+          "in": [
+            "no"
+          ],
+          "goto": "offer_amount"
+        }
+      ]
+    },
+    {
+      "id": "to_payments",
+      "type": "handoff",
+      "say": "Thank you. I'll connect you to our secure payment line now, so you never have to read card details to me. It'll take a few seconds.",
+      "to": "payments",
+      "outcome": "PAY-NOW"
+    },
+    {
+      "id": "offer_amount",
+      "type": "ask",
+      "ask": "That's okay. What amount could you manage, even if it's only part of it?",
+      "reask": "What amount could you pay?",
+      "slot": "money",
+      "confirm": "So that's {value}, is that right?",
+      "branches": [
+        {
+          "lt": 1,
+          "goto": "hardship_offer"
+        }
+      ],
+      "next": "promise_date"
+    },
+    {
+      "id": "promise_date",
+      "type": "ask",
+      "ask": "And on what date could you make that payment?",
+      "reask": "What date works for that payment?",
+      "slot": "date",
+      "confirm": "That's {value}, is that right?",
+      "next": "summary"
+    },
+    {
+      "id": "summary",
+      "type": "say",
+      "say": "Thank you, {customer.first_name}. I've noted a payment of {slots.offer_amount} on {slots.promise_date}. You'll get a text confirming it, with the ways to pay.",
+      "next": "close_ptp"
+    },
+    {
+      "id": "close_ptp",
+      "type": "end",
+      "say": "Thanks for working this out with me. Take care.",
+      "outcome": "PTP"
+    },
+    {
+      "id": "hardship_offer",
+      "type": "handoff",
+      "say": "A specialist can go through our hardship options with you. I'll connect you now. It'll take a few seconds.",
+      "to": "hardship",
+      "outcome": "HARDSHIP"
+    },
+    {
+      "id": "dispute",
+      "type": "handoff",
+      "say": "I'll connect you to our disputes team so they can look into it with you. It'll take a few seconds.",
+      "to": "disputes",
+      "outcome": "DISPUTE"
+    },
+    {
+      "id": "callback",
+      "type": "ask",
+      "ask": "No problem. When would be a better time to call you back?",
+      "slot": "datetime",
+      "next": "callback_set"
+    },
+    {
+      "id": "callback_set",
+      "type": "end",
+      "say": "Got it, we'll call you {slots.callback}. Thanks, and take care.",
+      "outcome": "CALLBACK"
+    }
+  ],
+  "faq": [
+    {
+      "id": "what_about",
+      "q": [
+        "what is this about",
+        "why are you calling",
+        "what's this regarding",
+        "what do you want",
+        "kis baare mein hai",
+        "kyun call kiya",
+        "de qué se trata",
+        "por qué me llama"
+      ],
+      "a": "It's a personal business matter. I can only go through it with {customer.first_name} once I've confirmed who I'm speaking with."
+    },
+    {
+      "id": "how_much",
+      "q": [
+        "how much do i owe",
+        "what's the balance",
+        "what is the amount",
+        "how much is it",
+        "kitna dena hai",
+        "kitne paise hain",
+        "balance kitna hai",
+        "cuánto debo",
+        "cuál es el saldo"
+      ],
+      "a": "The balance is {customer.balance}.",
+      "requires": [
+        "dob"
+      ]
+    },
+    {
+      "id": "who_creditor",
+      "q": [
+        "who is the original creditor",
+        "what company is this for",
+        "which account is this",
+        "where is this debt from",
+        "kis company ka hai",
+        "de qué compañía es"
+      ],
+      "a": "The account is with {customer.creditor}.",
+      "requires": [
+        "dob"
+      ]
+    },
+    {
+      "id": "pay_online",
+      "q": [
+        "can i pay online",
+        "is there a website",
+        "how can i pay",
+        "can i pay by card",
+        "online payment ho sakti hai",
+        "puedo pagar en línea"
+      ],
+      "a": "Yes. You can pay at {facts.payment_site}, or through our secure payment line. I never take card details myself."
+    },
+    {
+      "id": "plan",
+      "q": [
+        "can i set up a payment plan",
+        "can i pay in installments",
+        "can i pay monthly",
+        "can i pay a little at a time",
+        "kiston mein de sakta hoon",
+        "qiston mein",
+        "puedo pagar en cuotas"
+      ],
+      "a": "Yes. Tell me an amount you can manage and a date, and I'll note it as your plan."
+    },
+    {
+      "id": "number",
+      "q": [
+        "how did you get my number",
+        "where did you get this number",
+        "who gave you my number",
+        "mera number kahan se mila",
+        "de dónde sacó mi número"
+      ],
+      "a": "Your number is on file with the account. If you'd prefer we don't call, just say so and I'll take care of it."
+    },
+    {
+      "id": "proof",
+      "q": [
+        "send me proof",
+        "i want it in writing",
+        "can you mail me the details",
+        "send me a validation letter",
+        "i need a letter",
+        "mándeme una carta"
+      ],
+      "a": "Of course. We'll send you a letter with the full details of the account to the address we have on file."
+    },
+    {
+      "id": "scam",
+      "q": [
+        "is this a scam",
+        "how do i know this is real",
+        "this sounds like a scam",
+        "are you legit",
+        "ye fraud hai",
+        "es una estafa"
+      ],
+      "a": "That's a fair question. You don't have to share anything on this call. You can call us back on {facts.phone}, the number on our letters, or pay only through {facts.payment_site}."
+    }
+  ],
+  "objections": [
+    {
+      "id": "not_mine",
+      "when": [
+        "this isn't my debt",
+        "i don't owe this",
+        "i already paid this",
+        "that's not mine",
+        "i never had that account",
+        "maine pay kar diya hai",
+        "ye mera nahi hai",
+        "yo no debo eso",
+        "ya lo pagué"
+      ],
+      "say": "Thanks for telling me. I'll mark the account as disputed.",
+      "then": {
+        "goto": "dispute"
+      }
+    },
+    {
+      "id": "hardship",
+      "when": [
+        "i lost my job",
+        "i have no money",
+        "i can't afford anything",
+        "i'm broke",
+        "i'm in the hospital",
+        "i'm going through a hard time",
+        "naukri chali gayi",
+        "paise nahi hain",
+        "no tengo dinero",
+        "perdí mi trabajo"
+      ],
+      "say": "I'm really sorry to hear that. You're not alone in this, and there are options that may help.",
+      "then": {
+        "goto": "hardship_offer"
+      }
+    },
+    {
+      "id": "not_now",
+      "when": [
+        "i can't pay right now",
+        "not this month",
+        "maybe later",
+        "i'll pay when i can",
+        "abhi nahi de sakta",
+        "ahora no puedo"
+      ],
+      "say": "I understand. Even a small amount on a date that suits you can help keep the account in good standing.",
+      "then": "continue",
+      "max": 1,
+      "outcome": "NO-PTP"
+    }
+  ],
+  "facts": {
+    "payment_site": "northgate pay dot com",
+    "phone": "one eight hundred, five five five, zero one nine nine"
+  },
+  "messages": {
+    "disclosure": "Yes, I'm an automated assistant, not a person. I can take a payment arrangement, or connect you to a person at any time.",
+    "optOut": "Understood. I'll stop calls to this number right away. Have a good day.",
+    "handoff": "Of course. I'll connect you to a team member now. It'll take a few seconds.",
+    "notHeard": "Sorry, I didn't hear anything.",
+    "hold": "Of course, take your time.",
+    "callback": "No problem. We'll try you another time. Take care.",
+    "distress": "I'm going to stop here, because your safety matters more than this call. If you're in danger or thinking of harming yourself, please call 911, or 988 for the crisis line, right now. Please take care.",
+    "goodbye": "Thanks for your time. Goodbye.",
+    "locked": "I can go through that once I've confirmed who I'm speaking with.",
+    "bridge": [
+      "Now,",
+      "Coming back to it,",
+      "So,"
+    ]
+  },
+  "currency": "USD",
+  "matchThreshold": 0.6
+}

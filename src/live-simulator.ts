@@ -1,13 +1,18 @@
 import http from 'http';
+import { trackAgentConnection } from './usage-ledger';
+import { BargeInGate, normalizeBargeInPct } from './barge-in';
+import { CALL_LIMIT_CLOSING_LINE, TRANSFER_INTENT_AUTOCOMPLETE_MS, TRANSFER_INTENT_GRACE_MS, announcesTransfer, callerDeclined, callLimitMsForCampaign, callLimitSchedule, callLimitWrapUpPrompt, transferBlockedPrompt } from './call-limit';
 import { getAuthenticatedUser, isRequestAuthorized } from './auth-guard';
+import { LEVELS, levelOf } from './auth-levels';
 import crypto from 'crypto';
 import WebSocket, { WebSocketServer } from 'ws';
-import { getConsoleState, saveSimulatorCallLog, SimulatorCallLogRecord, trySelectGreeting } from './db';
+import { chooseOpeningLine, getConsoleState, saveSimulatorCallLog, SimulatorCallLogRecord } from './db';
 import { GreetingRecord } from './greetings';
-import { createOpeningGate, OpeningGate, prepareDelayedOpening } from './opening';
+import { createOpeningGate, OpeningGate, openingGateOptionsFor, openingOptionsFor, prepareDelayedOpening } from './opening';
 import { normalizeState } from './defaults';
-import { getSecret, MANAGED_SECRET_KEYS } from './env-store';
-import { allowedCampaignDispositionCodes, buildDeepgramSettings, getCampaignCallReadinessBlockers } from './settings-builder';
+import { interpolateProviderPlaceholders } from './env-store';
+import { allowedCampaignDispositionCodes, buildAgentSettings, getCampaignCallReadinessBlockers } from './settings-builder';
+import { buildDeepgramSettings, deepgramAgentUrl, deepgramWsHeaders, isDeepgramEngineSelected } from './deepgram-settings';
 import { createConversationMemory } from './persona';
 import { campaignHasAgent } from './campaign-assignment';
 import { Agent, Campaign, ConsoleState } from './types';
@@ -23,7 +28,7 @@ export interface SimulatedLeadContext {
 
 export interface SimulatorStartMessage {
   type: 'start';
-  upstreamMode?: 'deepgram' | 'sandbox' | 'speech_service';
+  upstreamMode?: 'own' | 'sandbox' | 'deepgram';
   agentId: string;
   campaignId: string;
   bandwidth?: 'wideband' | 'telephony';
@@ -32,29 +37,6 @@ export interface SimulatorStartMessage {
   // Both are off by default and apply only to this browser test.
   allowWebhooks?: boolean;
   recordAudio?: boolean;
-}
-
-function interpolateEnvPlaceholders(obj: any): any {
-  if (typeof obj === 'string') {
-    return obj.replace(/\{\{\s*([A-Z0-9_]+)\s*\}\}/g, (_match, varName) => {
-      if ((MANAGED_SECRET_KEYS as readonly string[]).includes(varName)) {
-        return getSecret(varName as any) || process.env[varName] || '';
-      }
-      if (varName === 'ELEVEN_KEY' || varName === 'ELEVEN_LABS_API_KEY') return getSecret('ELEVENLABS_API_KEY');
-      if (varName === 'GROQ_KEY') return getSecret('GROQ_API_KEY');
-      if (varName === 'CARTESIA_KEY') return getSecret('CARTESIA_API_KEY');
-      return ''; // unknown environment variables are not provider secrets
-    });
-  }
-  if (Array.isArray(obj)) return obj.map(interpolateEnvPlaceholders);
-  if (obj && typeof obj === 'object') {
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(obj)) {
-      out[k] = interpolateEnvPlaceholders(v);
-    }
-    return out;
-  }
-  return obj;
 }
 
 function hydrateLeadIntoPromptAndGreeting(
@@ -104,7 +86,11 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
     : new WebSocketServer({ server, path: '/ws/simulator', maxPayload: 4 * 1024 * 1024, perMessageDeflate: false });
 
   wss.on('connection', (clientWs: WebSocket, req: http.IncomingMessage) => {
-    if (getAuthenticatedUser(req)?.role === 'viewer') { clientWs.close(1008, 'Read-only account'); return; }
+    // Defence in depth: the HTTP upgrade path checks this too, but rejecting
+    // here keeps a direct attachLiveSimulator(server) use from being open.
+    if (!isRequestAuthorized(req)) { clientWs.close(1008, 'Authentication required'); return; }
+    const simUser = getAuthenticatedUser(req);
+    if (simUser && levelOf(simUser.role) <= LEVELS.viewer) { clientWs.close(1008, 'Read-only account'); return; }
     if (wss.clients.size > 64) { clientWs.close(1013, 'Simulator capacity reached'); return; }
     const callId = `sim_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
     const startedAtIso = new Date().toISOString();
@@ -113,8 +99,8 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
     let started = false;
     let closed = false;
     let settingsApplied = false;
-    let upstreamMode: 'deepgram' | 'sandbox' | 'speech_service' = 'deepgram';
-    let dgWs: WebSocket | null = null;
+    let upstreamMode: 'own' | 'sandbox' | 'deepgram' = 'own';
+    let agentWs: WebSocket | null = null;
     let keepAliveTimer: NodeJS.Timeout | null = null;
     let comfortSilenceTimer: NodeJS.Timeout | null = null;
     let pendingEndTimer: NodeJS.Timeout | null = null;
@@ -142,10 +128,30 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
     let activeAgent: Agent | null = null;
     let activeCampaign: Campaign | undefined;
     let selectedGreeting: GreetingRecord | null = null;
+    let openingLine = '';
     let testLead: Record<string, string> = {};
     let allowWebhooks = false;
     let recordingRequested = false;
     let sampleRateIn = 16000;
+    // Created on first use, after the agent and input sample rate are known.
+    let bargeInGate: BargeInGate | null = null;
+    let typedTurnAt = 0;
+    const getBargeInGate = () => {
+      if (!bargeInGate) {
+        bargeInGate = new BargeInGate(
+          normalizeBargeInPct(activeAgent?.behavior?.bargeInSensitivityPct, activeAgent?.behavior?.bargeInSensitivity),
+          () => {
+            if (closed || activeAgent?.behavior?.bargeIn === 'off') return;
+            suppressStaleAgentAudio = true;
+            sendClientJson({ type: 'barge_in', source: 'voice_engine' });
+            sendClientJson({ type: 'agent_state', state: 'user_speaking' });
+          },
+          Date.now,
+          sampleRateIn,
+        );
+      }
+      return bargeInGate;
+    };
     let sampleRateOut = 24000;
 
     let turns = 0;
@@ -160,6 +166,14 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
     let detectedDisposition: string | null = null;
     let transferredTo: string | null = null;
     let awaitingHangupAudioDone = false;
+    const callLimitTimers: NodeJS.Timeout[] = [];
+    // Mirrors the phone bridge: an announced or simulated transfer owns the call,
+    // so the length limit never hangs up on a caller being handed to a closer.
+    let transferIntentAt = 0;
+    let transferIntentTimer: NodeJS.Timeout | null = null;
+    let simulatedTransfer = false;
+    let endAfterTransferSpeech = false;
+    const transferUnderway = () => simulatedTransfer || (transferIntentAt > 0 && Date.now() - transferIntentAt < TRANSFER_INTENT_GRACE_MS);
     let pendingEndFunctionId: string | null = null;
     let fatalErrorMessage: string | null = null;
     let suppressStaleAgentAudio = false;
@@ -284,13 +298,19 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
           : !allowedCodes.includes('XFER')
           ? { ok: false, error: 'XFER is not allowed by the explicitly selected campaign. No transfer was simulated.' }
           : {
-              ok: false,
+              ok: true,
               simulated: true,
-              requested_target: activeCampaign ? `${activeCampaign.xferType}:${activeCampaign.xferTarget}` : null,
-              error: 'Browser tests cannot transfer a real call. No VICIdial or PBX transfer was made.',
+              real_transfer_made: false,
+              transfer_scheduled: activeCampaign ? `${activeCampaign.xferType}:${activeCampaign.xferTarget}` : null,
+              note: 'Browser test: on a real call the caller is now connected to the closer. Say one short, warm handoff line and stop.',
               ...(sanitized.omitted.length ? { omitted_unverified_fields: sanitized.omitted } : {}),
               ...(sanitized.corrected.length ? { corrected_fields: sanitized.corrected } : {}),
             };
+        if (!blockers.length && allowedCodes.includes('XFER')) {
+          simulatedTransfer = true;
+          endAfterTransferSpeech = true;
+          recordTranscript('system', `Transfer reached: a real call would now be connected to ${activeCampaign ? `${activeCampaign.xferType}:${activeCampaign.xferTarget}` : 'the closer'} (browser test ends after this line)`);
+        }
       } else if (fnReq.name === 'end_call') {
         awaitingHangupAudioDone = true;
         pendingEndFunctionId = fnReq.id;
@@ -343,7 +363,7 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         transferredTo,
       });
 
-      if (dgWs && dgWs.readyState === WebSocket.OPEN) {
+      if (agentWs && agentWs.readyState === WebSocket.OPEN) {
         const fnResp: Record<string, any> = {
           type: 'FunctionCallResponse',
           id: fnReq.id,
@@ -353,7 +373,7 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         if (fnReq.thought_signature) {
           fnResp.thought_signature = fnReq.thought_signature;
         }
-        dgWs.send(JSON.stringify(fnResp));
+        agentWs.send(JSON.stringify(fnResp));
       }
     };
 
@@ -375,6 +395,9 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         clearTimeout(pendingEndTimer);
         pendingEndTimer = null;
       }
+      for (const t of callLimitTimers) clearTimeout(t);
+      callLimitTimers.length = 0;
+      if (transferIntentTimer) { clearTimeout(transferIntentTimer); transferIntentTimer = null; }
       if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
       if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       if (startTimer) { clearTimeout(startTimer); startTimer = null; }
@@ -383,9 +406,9 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
       for (const controller of activeFunctionAborts.values()) controller.abort();
       activeFunctionAborts.clear();
 
-      if (dgWs && (dgWs.readyState === WebSocket.OPEN || dgWs.readyState === WebSocket.CONNECTING)) {
+      if (agentWs && (agentWs.readyState === WebSocket.OPEN || agentWs.readyState === WebSocket.CONNECTING)) {
         try {
-          dgWs.close(1000, 'Call ended');
+          agentWs.close(1000, 'Call ended');
         } catch {}
       }
       const endedAtIso = new Date().toISOString();
@@ -468,9 +491,10 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
           }
           return;
         }
-        if (dgWs && dgWs.readyState === WebSocket.OPEN) {
-          dgWs.send(buf, { binary: true });
+        if (agentWs && agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(buf, { binary: true });
         }
+        if (buf.length >= 2) getBargeInGate().onCallerAudio(buf.length % 2 ? buf.subarray(0, buf.length - 1) : buf);
         return;
       }
 
@@ -502,8 +526,8 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         const content = String(msg.content || '').trim().slice(0, 8000);
         if (!content) return;
         suppressStaleAgentAudio = false;
-        if (dgWs && dgWs.readyState === WebSocket.OPEN && settingsApplied) {
-          dgWs.send(JSON.stringify({ type: 'InjectAgentMessage', message: content }));
+        if (agentWs && agentWs.readyState === WebSocket.OPEN && settingsApplied) {
+          agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message: content }));
         }
         return;
       }
@@ -513,14 +537,15 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         if (!content) return;
         suppressStaleAgentAudio = false;
 
+        typedTurnAt = Date.now();
         const injectPayload = JSON.stringify({ type: 'InjectUserMessage', content });
         if (!settingsApplied) {
           if (pendingInjectedMessages.length < 32) pendingInjectedMessages.push(injectPayload);
-        } else if (dgWs && dgWs.readyState === WebSocket.OPEN) {
+        } else if (agentWs && agentWs.readyState === WebSocket.OPEN) {
           openingGate?.userTurn();
           lastUserTurnTs = Date.now();
           awaitingFirstAudioForTurn = true;
-          dgWs.send(injectPayload);
+          agentWs.send(injectPayload);
         }
         return;
       }
@@ -595,50 +620,60 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         const activeTtsProv = activeState.providers.find(
           (p) => p.kind === 'tts' && p.id === activeState!.services?.tts?.providerId
         );
-        const usesLocalSpeechService =
-          activeSttProv?.type === 'speech_service' || activeTtsProv?.type === 'speech_service';
-
-        const requestedMode =
-          startMsg.upstreamMode || (usesLocalSpeechService ? 'speech_service' : 'deepgram');
-        const customAgentUrl = (process.env.DEEPGRAM_AGENT_URL || '').trim();
-        const dgApiKey = getSecret('DEEPGRAM_API_KEY');
+        // Engine follows the selected providers: Deepgram when listen+speak are
+        // Deepgram, otherwise the local own voice engine (speech service + LLM).
+        const deepgramEngine = isDeepgramEngineSelected(activeState);
+        void activeSttProv;
+        void activeTtsProv;
+        const requestedMode = startMsg.upstreamMode || 'own';
+        const targetUrl = deepgramEngine ? deepgramAgentUrl() : (process.env.VOICE_AGENT_URL || '').trim();
 
         if (requestedMode === 'sandbox') {
-          sendFatalError('SANDBOX_UNAVAILABLE', 'Scripted sandbox replies and tone audio have been removed. Configure Deepgram for a real browser test.');
+          sendFatalError('SANDBOX_UNAVAILABLE', 'Scripted sandbox replies and tone audio have been removed. Configure the speech service and a language model for a real browser test.');
           finalizeCall('unsupported_mode');
           return;
         }
-        if (requestedMode === 'speech_service' || usesLocalSpeechService) {
-          sendFatalError('LOCAL_SPEECH_AGENT_UNAVAILABLE', 'Local STT/TTS is not connected to an LLM in Live Bot. Select supported Deepgram Voice Agent providers for a real conversation.');
+        // The engine follows the saved provider selection. A client may only ask
+        // for the Deepgram engine when listen+speak are already routed to it.
+        if (requestedMode !== 'own' && !(requestedMode === 'deepgram' && deepgramEngine)) {
+          sendFatalError('UNSUPPORTED_MODE', 'The requested voice engine is not enabled. Select it under Plug-ins first.');
           finalizeCall('unsupported_mode');
           return;
         }
-        if (requestedMode !== 'deepgram') {
-          sendFatalError('UNSUPPORTED_MODE', 'Only Deepgram Voice Agent is supported for Live Bot.');
-          finalizeCall('unsupported_mode');
+        upstreamMode = deepgramEngine ? 'deepgram' : 'own';
+        if (deepgramEngine && Object.keys(deepgramWsHeaders()).length === 0) {
+          sendFatalError('DEEPGRAM_KEY_MISSING', 'DEEPGRAM_API_KEY is not configured. Add it under API Keys and try again.');
+          finalizeCall('voice_engine_down');
           return;
         }
-        upstreamMode = 'deepgram';
-        if (!dgApiKey && !customAgentUrl) {
-          sendFatalError(
-            'MISSING_DEEPGRAM_KEY',
-            'DEEPGRAM_API_KEY is not configured on the server. Click "🔑 API Keys" in the top bar and save your Deepgram API key.'
-          );
-          finalizeCall('missing_api_key');
+        if (!targetUrl) {
+          sendFatalError('VOICE_ENGINE_DOWN', 'The voice engine is not running. Restart the console and try again.');
+          finalizeCall('voice_engine_down');
           return;
         }
 
-        selectedGreeting = trySelectGreeting(activeAgent.id, activeAgent.randomGreetingEnabled !== false, activeAgent.greeting);
+        const picked = chooseOpeningLine(activeAgent);
+        openingLine = picked?.line || '';
+        selectedGreeting = picked ? (picked.row || { greeting_id: 'bot-list', persona: 'Bot greeting list', context: '', greeting_text: picked.line, tone: '' }) : null;
         if (activeAgent.randomGreetingEnabled !== false && !selectedGreeting) {
           sendClientJson({ type: 'warning', code: 'GREETING_LIBRARY_UNAVAILABLE',
             message: 'The greeting library is unavailable; this test will use the configured opening.' });
         }
 
-        const displaySettings = buildDeepgramSettings(activeState, activeAgent, activeCampaign, { greetingText: selectedGreeting?.greeting_text });
-        const rawSettings = buildDeepgramSettings(activeState, activeAgent, activeCampaign, {
-          forceClientSideWebhooks: true,
-          greetingText: selectedGreeting?.greeting_text,
-        });
+        const libraryText = picked?.row?.greeting_text;
+        const displaySettings = deepgramEngine
+          ? buildDeepgramSettings(activeState, activeAgent, activeCampaign, { greetingText: libraryText })
+          : buildAgentSettings(activeState, activeAgent, activeCampaign, { openingLine, greetingText: libraryText });
+        const rawSettings = deepgramEngine
+          ? buildDeepgramSettings(activeState, activeAgent, activeCampaign, {
+              forceClientSideWebhooks: true,
+              greetingText: libraryText,
+            })
+          : buildAgentSettings(activeState, activeAgent, activeCampaign, {
+              forceClientSideWebhooks: true,
+              openingLine,
+              greetingText: libraryText,
+            });
         rawSettings.audio = {
           input: { encoding: 'linear16', sample_rate: sampleRateIn },
           output: { encoding: 'linear16', sample_rate: sampleRateOut, container: 'none' },
@@ -667,13 +702,13 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         }
         rawSettings.agent.think.prompt += testConstraints;
         displaySettings.agent.think.prompt += testConstraints;
-        // Browser tests never hand a webhook endpoint to Deepgram. If the operator
+        // Browser tests never hand a webhook endpoint to the voice engine. If the operator
         // opts in, the authenticated backend executes it only after turn confirmation.
         for (const fn of rawSettings.agent.think.functions || []) fn.defer_until_eot = true;
         let wireSettings: any;
         let openingText = '';
         try {
-          const prepared = prepareDelayedOpening(interpolateEnvPlaceholders(rawSettings));
+          const prepared = prepareDelayedOpening(interpolateProviderPlaceholders(rawSettings), openingOptionsFor(activeAgent));
           openingText = prepared.greeting;
           wireSettings = prepared.settings;
         } catch (err: any) {
@@ -683,29 +718,24 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         }
         openingGate = createOpeningGate({
           greeting: openingText,
+          ...openingGateOptionsFor(activeAgent),
           sendOpening: (message) => {
-            if (!closed && dgWs?.readyState === WebSocket.OPEN) {
-              dgWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
+            if (!closed && agentWs?.readyState === WebSocket.OPEN) {
+              agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
             }
           },
           playAudio: sendClientAudio,
           onSendError: () => {
-            if (!closed) sendClientJson({ type: 'warning', message: 'The configured opening could not be sent to Deepgram. Check the provider connection.' });
+            if (!closed) sendClientJson({ type: 'warning', message: 'The configured opening could not be sent to the voice engine. Check the speech service and the language model.' });
           },
           onOverflow: () => sendClientJson({ type: 'warning', message: 'Early provider audio exceeded the opening buffer and was dropped.' }),
         });
-
-        const targetUrl = customAgentUrl || 'wss://agent.deepgram.com/v1/agent/converse';
-        const wsHeaders: Record<string, string> = {};
-        if (dgApiKey) {
-          wsHeaders.Authorization = `Token ${dgApiKey}`;
-        }
 
         sendClientJson({
           type: 'session_connecting',
           greeting: selectedGreeting,
           callId,
-          targetUrl,
+          targetUrl: deepgramEngine ? 'Deepgram Voice Agent' : 'own voice engine',
           sampleRateIn,
           sampleRateOut,
           hydratedLead: hydration.hydrated ? hydration.leadSummary : null,
@@ -713,44 +743,49 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
         });
 
         try {
-          dgWs = new WebSocket(targetUrl, { headers: wsHeaders, family: 4, maxPayload: 4 * 1024 * 1024, handshakeTimeout: 15000 });
+          agentWs = new WebSocket(targetUrl, {
+            family: 4,
+            maxPayload: 4 * 1024 * 1024,
+            handshakeTimeout: 15000,
+            ...(deepgramEngine ? { headers: deepgramWsHeaders() } : {}),
+          });
         } catch (err: any) {
-          sendFatalError('UPSTREAM_WS_ERROR', `Could not open the Deepgram connection: ${err.message}`);
+          sendFatalError('UPSTREAM_WS_ERROR', `Could not open the voice engine connection: ${err.message}`);
           finalizeCall('upstream_error');
           return;
         }
+        trackAgentConnection(agentWs, 'simulator', callId);
         connectTimer = setTimeout(() => {
           if (!settingsApplied && !closed) {
-            sendFatalError('UPSTREAM_TIMEOUT', 'Deepgram did not confirm the session settings in time.');
+            sendFatalError('UPSTREAM_TIMEOUT', 'The voice engine did not confirm the session settings in time.');
             finalizeCall('upstream_timeout');
           }
         }, 15000);
 
-        dgWs.on('unexpected-response', (_req, res) => {
+        agentWs.on('unexpected-response', (_req, res) => {
           let body = '';
           res.on('data', (chunk) => {
             body += chunk.toString();
           });
           res.on('end', () => {
-            const dgErr = res.headers['dg-error'] ? ` (${res.headers['dg-error']})` : '';
             const detail = body.trim() ? ` — ${body.trim().slice(0, 220)}` : '';
             sendFatalError(
-              `DEEPGRAM_HTTP_${res.statusCode || 400}`,
-              `Deepgram rejected WebSocket upgrade with HTTP ${res.statusCode}${dgErr}${detail}. Check your DEEPGRAM_API_KEY and Deepgram project balance/permissions.`
+              `VOICE_ENGINE_HTTP_${res.statusCode || 400}`,
+              `The voice engine rejected the connection with HTTP ${res.statusCode}${detail}. Restart the console and try again.`
             );
             finalizeCall(`http_${res.statusCode}`);
           });
         });
 
-        dgWs.on('open', () => {
+        agentWs.on('open', () => {
           keepAliveTimer = setInterval(() => {
-            if (dgWs && dgWs.readyState === WebSocket.OPEN && settingsApplied) {
-              dgWs.send(JSON.stringify({ type: 'KeepAlive' }));
+            if (agentWs && agentWs.readyState === WebSocket.OPEN && settingsApplied) {
+              agentWs.send(JSON.stringify({ type: 'KeepAlive' }));
             }
           }, 6000);
         });
 
-        dgWs.on('message', (dgRaw: WebSocket.RawData, dgBinary: boolean) => {
+        agentWs.on('message', (dgRaw: WebSocket.RawData, dgBinary: boolean) => {
           if (closed) return;
 
           if (dgBinary) {
@@ -772,7 +807,7 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
           switch (evt.type) {
             case 'Welcome': {
               sendClientJson({ type: 'dg_welcome', requestId: evt.request_id || null });
-              dgWs?.send(JSON.stringify(wireSettings));
+              agentWs?.send(JSON.stringify(wireSettings));
               break;
             }
 
@@ -780,6 +815,36 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
               if (settingsApplied) break;
               settingsApplied = true;
               openingGate?.start();
+              // Same call-length limit as a live VICIdial call, so it can be
+              // tested here (only for the campaign's phone bot).
+              const limitMs = activeCampaign && activeAgent && activeCampaign.agentId === activeAgent.id
+                ? callLimitMsForCampaign(activeCampaign) : 0;
+              if (limitMs > 0) {
+                const plan = callLimitSchedule(limitMs);
+                const t0 = Date.now();
+                const at = (ms: number, fn: () => void) => callLimitTimers.push(setTimeout(fn, Math.max(0, ms - (Date.now() - t0))));
+                at(plan.wrapUpAtMs, () => {
+                  if (closed || transferUnderway()) return;
+                  const left = Math.round((limitMs - plan.wrapUpAtMs) / 1000);
+                  recordTranscript('system', `Call time limit: ${left}s left, wrap-up instruction sent to the bot`);
+                  if (agentWs && agentWs.readyState === WebSocket.OPEN) agentWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: callLimitWrapUpPrompt(left) }));
+                });
+                at(plan.closingAtMs, () => {
+                  if (closed || awaitingHangupAudioDone || transferUnderway()) return;
+                  awaitingHangupAudioDone = true;
+                  recordTranscript('system', 'Call time limit: closing line spoken, ending after it');
+                  if (agentWs && agentWs.readyState === WebSocket.OPEN) agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message: CALL_LIMIT_CLOSING_LINE }));
+                });
+                at(limitMs, () => {
+                  if (closed || transferUnderway()) return;
+                  recordTranscript('system', `Call time limit of ${Math.round(limitMs / 1000)}s reached, call ended`);
+                  finalizeCall('max_call_duration');
+                });
+                at(limitMs + 25000, () => {
+                  if (closed) return;
+                  finalizeCall(simulatedTransfer ? 'transfer_simulated' : 'max_call_duration');
+                });
+              }
               if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
       if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       if (startTimer) { clearTimeout(startTimer); startTimer = null; }
@@ -788,7 +853,7 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
                 type: 'session_started',
                 greeting: selectedGreeting,
                 callId,
-                upstreamMode: 'deepgram',
+                upstreamMode,
                 sampleRateIn,
                 sampleRateOut,
                 recordingRequested,
@@ -806,28 +871,28 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
               while (pendingPreSettingsAudio.length > 0) {
                 const chunk = pendingPreSettingsAudio.shift()!;
                 preSettingsBytes -= chunk.length;
-                if (dgWs?.readyState === WebSocket.OPEN) dgWs.send(chunk, { binary: true });
+                if (agentWs?.readyState === WebSocket.OPEN) agentWs.send(chunk, { binary: true });
               }
               while (pendingInjectedMessages.length > 0) {
                 const injected = pendingInjectedMessages.shift()!;
                 openingGate?.userTurn();
                 lastUserTurnTs = Date.now();
                 awaitingFirstAudioForTurn = true;
-                if (dgWs?.readyState === WebSocket.OPEN) dgWs.send(injected);
+                if (agentWs?.readyState === WebSocket.OPEN) agentWs.send(injected);
               }
 
-              // Comfort-silence PCM16 streamer: keeps Deepgram Flux/Nova ASR alive when browser mic is muted,
+              // Comfort-silence PCM16 streamer: keeps the listening stream alive when browser mic is muted,
               // blocked by an iframe, or running in Speaker + Text mode!
               const silenceChunk = Buffer.alloc(Math.floor(sampleRateIn * 0.05) * 2, 0);
               comfortSilenceTimer = setInterval(() => {
                 if (
                   !closed &&
                   settingsApplied &&
-                  dgWs &&
-                  dgWs.readyState === WebSocket.OPEN &&
+                  agentWs &&
+                  agentWs.readyState === WebSocket.OPEN &&
                   Date.now() - lastBrowserAudioAt > 250
                 ) {
-                  dgWs.send(silenceChunk, { binary: true });
+                  agentWs.send(silenceChunk, { binary: true });
                 }
               }, 50);
               break;
@@ -836,9 +901,18 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
             case 'UserStartedSpeaking': {
               openingGate?.userStarted();
               if (activeAgent?.behavior?.bargeIn !== 'off') {
-                suppressStaleAgentAudio = true;
-                sendClientJson({ type: 'barge_in', source: 'deepgram_server' });
-                sendClientJson({ type: 'agent_state', state: 'user_speaking' });
+                // Same percentage gate as live phone calls: a cough or background
+                // sound no longer interrupts a low-sensitivity bot.
+                if (Date.now() - typedTurnAt < 3000) {
+                  // A typed message is an unambiguous interruption: no mic
+                  // audio to measure, so bypass the loudness gate.
+                  typedTurnAt = 0;
+                  suppressStaleAgentAudio = true;
+                  sendClientJson({ type: 'barge_in', source: 'voice_engine' });
+                  sendClientJson({ type: 'agent_state', state: 'user_speaking' });
+                } else {
+                  getBargeInGate().onUserStartedSpeaking();
+                }
               }
               break;
             }
@@ -855,6 +929,10 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
               } else {
                 conversationMemory.addAssistantText(String(evt.content || ''));
                 suppressStaleAgentAudio = false;
+                if (!simulatedTransfer && !transferIntentAt && announcesTransfer(String(evt.content || ''))) {
+                  transferIntentAt = Date.now();
+                  recordTranscript('system', 'Bot announced a transfer: call protected from the time limit until it completes');
+                }
               }
               recordTranscript(role, String(evt.content || ''), {
                 languages: evt.languages,
@@ -879,7 +957,29 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
               openingGate?.afterRelease(() => {
                 if (closed) return;
                 sendClientJson({ type: 'agent_state', state: 'listening' });
+                if (endAfterTransferSpeech) { finalizeCall('transfer_simulated'); return; }
                 if (awaitingHangupAudioDone) finalizeCall('bot_end_call');
+                // Announced a transfer but did not call the function: complete it here too.
+                if (transferIntentAt && !simulatedTransfer && !transferIntentTimer) {
+                  transferIntentTimer = setTimeout(() => {
+                    transferIntentTimer = null;
+                    if (closed || simulatedTransfer) return;
+                    const blockers = callerDeclined(conversationMemory.lastUserText())
+                      ? ['The caller did not agree to be connected. Do not transfer; respect their answer and close politely or ask once if they would like to speak with the specialist.']
+                      : conversationMemory.qualificationBlockers(activeCampaign);
+                    const allowed = allowedCampaignDispositionCodes(activeCampaign).includes('XFER');
+                    if (!blockers.length && allowed) {
+                      simulatedTransfer = true;
+                      recordTranscript('system', `Transfer started after the bot announced it: a real call would now be connected to ${activeCampaign ? `${activeCampaign.xferType}:${activeCampaign.xferTarget}` : 'the closer'} (browser test ends)`);
+                      finalizeCall('transfer_simulated');
+                    } else {
+                      transferIntentAt = 0;
+                      const why = blockers.length ? blockers : ['XFER is not an allowed disposition on this campaign.'];
+                      recordTranscript('system', `Announced transfer not started: ${why.join(' ')}`);
+                      if (agentWs && agentWs.readyState === WebSocket.OPEN) agentWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: transferBlockedPrompt(why) }));
+                    }
+                  }, TRANSFER_INTENT_AUTOCOMPLETE_MS);
+                }
               });
               break;
             }
@@ -918,7 +1018,7 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
             }
 
             case 'InjectionRefused': {
-              sendClientJson({ type: 'warning', code: 'INJECTION_REFUSED', message: evt.description || evt.message || 'Deepgram rejected the injected message.' });
+              sendClientJson({ type: 'warning', code: 'INJECTION_REFUSED', message: evt.description || evt.message || 'The voice engine rejected the injected message.' });
               break;
             }
 
@@ -933,10 +1033,10 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
 
             case 'Error': {
               sendFatalError(
-                evt.code || 'DEEPGRAM_AGENT_ERROR',
+                evt.code || 'VOICE_ENGINE_ERROR',
                 evt.description || evt.message || JSON.stringify(evt)
               );
-              finalizeCall('deepgram_error');
+              finalizeCall('voice_engine_error');
               break;
             }
 
@@ -945,17 +1045,17 @@ export function attachLiveSimulator(server?: http.Server, noServer = false): Web
           }
         });
 
-        dgWs.on('error', (err) => {
+        agentWs.on('error', (err) => {
           if (!fatalErrorMessage) {
-            sendFatalError('UPSTREAM_WS_ERROR', `Deepgram WebSocket error: ${err.message}`);
+            sendFatalError('UPSTREAM_WS_ERROR', `Voice engine connection error: ${err.message}`);
           }
           finalizeCall('upstream_error');
         });
 
-        dgWs.on('close', (code, reasonBuf) => {
+        agentWs.on('close', (code, reasonBuf) => {
           if (!closed) {
             const reasonStr = reasonBuf?.toString() || `Upstream closed (${code})`;
-            if (!fatalErrorMessage) sendFatalError('UPSTREAM_CLOSED', `Deepgram connection closed: ${reasonStr}`);
+            if (!fatalErrorMessage) sendFatalError('UPSTREAM_CLOSED', `Voice engine connection closed: ${reasonStr}`);
             finalizeCall(reasonStr);
           }
         });

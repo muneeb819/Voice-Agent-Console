@@ -13,3 +13,7 @@ prometheus-client==0.21.1
 faster-whisper==1.2.1
 kokoro==0.9.4
 misaki[en]==0.9.4
+mcp==2.3.0  # hosted MCP endpoint at /mcp
+sentence-transformers>=5.0  # caller-intent model (/v1/intents/classify)
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl  # Kokoro/misaki English G2P; otherwise it is pip-downloaded at startup
+praat-parselmouth==0.4.7  # SSML <prosody pitch> (PSOLA); optional

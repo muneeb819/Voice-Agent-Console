@@ -1,11 +1,11 @@
 # ViciBox Co-Located Production Go-Live Runbook
-**Unified Voice Agent Console + Deepgram Voice Agent API + Universal VICIdial Bridge (Step 4 Release)**
+**Unified Voice Agent Console + self-hosted speech service + Google Gemini + Universal VICIdial Bridge (Step 4 Release)**
 
 > **Legacy topology examples, not a verified deployment recipe.** The public IP addresses and dialplan values below describe an old environment and are not defaults or automatically trusted peers. Do not copy them or example credentials into production. Current installation requires Node.js 22.5+, defaults to loopback-only listeners and PBX peers, preserves an existing `.env`, and requires explicit proxy trust. Review the current [README](README.md), firewall/TLS configuration, and your own VICIdial/Asterisk setup; validate in staging before handling real calls.
 >
 > **Status:** VICIdial deployment and integration are paused until the servers are ready. This historical runbook contains environment-specific examples, not proof of a working production connection. Do not apply its PBX settings or make live calls until the operator resumes that work and verifies the environment.
 >
-> **Opening behavior:** rotation selects one of the 1,100 retained rows to vary the saved opening, without appending the full imported greeting. Bot audio is held for at least 0.5 seconds after provider readiness; that fixed wait does not prove the caller has spoken or that the opening was heard. A linked campaign recording notice is optional and existing explicit choices are preserved; disabling it does not disable recording or remove consent obligations. Review the agent's identity, complete script, claims and required disclosures before real calls. See the README's [greeting rotation section](README.md#imported-greetings-and-call-rotation) and [test results](OPENING-TEST-RESULTS.md) for limitations.
+> **Opening behavior:** rotation selects one of the 1,100 retained rows to vary the saved opening, without appending the full imported greeting. Bot audio is held for at least 0.5 seconds after provider readiness; that fixed wait does not prove the caller has spoken or that the opening was heard. A linked campaign recording notice is optional and existing explicit choices are preserved; disabling it does not disable recording or remove consent obligations. Review the agent's identity, complete script, claims and required disclosures before real calls. See the README's [greeting rotation section](README.md#imported-greetings-and-call-rotation) and [test results](docs/reports/OPENING-TEST-RESULTS.md) for limitations.
 
 ---
 
@@ -15,9 +15,9 @@
 |---|---|---|
 | **Web Console, Wallboard & REST/WS API** | `127.0.0.1:533` by default | Protected by operator authentication. Direct loopback PBX hooks have a local exemption; remote peers require explicit configuration and authentication as applicable. |
 | **Universal SIP + RTP (G.711 μ-law 8 kHz)** | `127.0.0.1:5062` UDP by default | Supports SIP/RTP without `app_audiosocket`. Configure `BRIDGE_BIND_HOST` and a restrictive `BRIDGE_ALLOWED_IPS` for a remote PBX; choose a port that does not collide with Asterisk. |
-| **Native Asterisk 18+ AudioSocket TCP** | `115.186.137.240:9092` TCP | Native `slin` 8 kHz TCP audio framing for Asterisk 18+ (`ViciBox 11/12`). Uses `CURL(/api/vici/register-call)` returning a canonical 36-char RFC 4122 UUID. |
-| **VICIdial Non-Agent & Agent HTTP APIs** | `http://115.186.137.240` | `/vicidial/non_agent_api.php` (`lead_all_info`, `update_lead`, `add_dnc_phone`) + `/agc/api.php` (`ra_call_control` `INGROUPTRANSFER`, `EXTENSIONTRANSFER`, `HANGUP`). |
-| **Asterisk Manager Interface (AMI)** | `115.186.137.240:5038` | `Ping` diagnostics + `Redirect` / `Hangup` fallback for direct non-Remote-Agent channels. |
+| **Native Asterisk 18+ AudioSocket TCP** | `<VICIBOX_PUBLIC_IP>:9092` TCP | Native `slin` 8 kHz TCP audio framing for Asterisk 18+ (`ViciBox 11/12`). Uses `CURL(/api/vici/register-call)` returning a canonical 36-char RFC 4122 UUID. |
+| **VICIdial Non-Agent & Agent HTTP APIs** | `http://<VICIBOX_PUBLIC_IP>` | `/vicidial/non_agent_api.php` (`lead_all_info`, `update_lead`, `add_dnc_phone`) + `/agc/api.php` (`ra_call_control` `INGROUPTRANSFER`, `EXTENSIONTRANSFER`, `HANGUP`). |
+| **Asterisk Manager Interface (AMI)** | `<VICIBOX_PUBLIC_IP>:5038` | `Ping` diagnostics + `Redirect` / `Hangup` fallback for direct non-Remote-Agent channels. |
 | **Stereo 8 kHz Call Recordings** | `data/recordings/*.wav` | Automatic 2-channel (`Left = Caller`, `Right = AI Bot`) WAV archive with in-browser playback and 200-call rolling retention. |
 
 ---
@@ -50,7 +50,7 @@ sudo nano /opt/voice-agent-console/.env
 
 Fill in:
 ```ini
-DEEPGRAM_API_KEY=<SET_LOCALLY_DO_NOT_COMMIT>
+GEMINI_API_KEY=<SET_LOCALLY_DO_NOT_COMMIT>
 VICI_API_PASS=your_vicidial_6666_user_password
 AMI_SECRET=<YOUR_ASTERISK_AMI_SECRET>
 ADMIN_PASSWORD=<YOUR_STRONG_CONSOLE_PASSWORD>
@@ -67,7 +67,7 @@ sudo systemctl restart voice-agent-bridge.service
 ```
 
 ### 2.3 Open Firewall Port `:533` (For Your Admin Browser Only)
-Keep `:5062` (UDP) and `:9092` (TCP) closed to the public internet since Asterisk talks to them locally over `115.186.137.240`. Open `:533` TCP in ViciBox `firewalld` (ideally restricted to your office/VPN IP):
+Keep `:5062` (UDP) and `:9092` (TCP) closed to the public internet since Asterisk talks to them locally over `<VICIBOX_PUBLIC_IP>`. Open `:533` TCP in ViciBox `firewalld` (ideally restricted to your office/VPN IP):
 
 ```bash
 # Open :533 to your office IP (recommended) or internal zone:
@@ -128,7 +128,7 @@ Once connected, complete these 4 quick items:
 ### Step C — Add the Local AI Bridge Carrier (`AIBRIDGE`)
 Go to **Admin $\rightarrow$ Carriers $\rightarrow$ Add A New Carrier**:
 - **Carrier ID:** `AIBRIDGE`
-- **Carrier Name:** `Local Deepgram AI Voice Bridge`
+- **Carrier Name:** `Local AI Voice Bridge`
 - **Registration String:** *(leave blank)*
 - **Account Entry (Option A — Universal SIP/RTP for ALL ViciBox / Asterisk 13, 16, 18+):**
 ```ini
@@ -136,7 +136,7 @@ Go to **Admin $\rightarrow$ Carriers $\rightarrow$ Add A New Carrier**:
 disallow=all
 allow=ulaw
 type=friend
-host=115.186.137.240
+host=<VICIBOX_PUBLIC_IP>
 port=5062
 dtmfmode=rfc2833
 context=trunkinbound
@@ -179,7 +179,7 @@ exten => _839X.,1,NoOp(VICIdial AI Bot SIP -> Ext ${EXTEN} | ViciCID: ${CALLERID
 1. Open `http://<VICIBOX_IP>:533` and sign in with `ADMIN_PASSWORD`.
 2. Open **`Dialer / Vici (Bridge)`** and click **🔌 Test ViciBox HTTP & AMI**:
    - Confirm **`✓ VERSION: 2.14-...`** on `/vicidial/non_agent_api.php` and **`✓ Pong`** on Asterisk AMI `:5038`.
-3. Click **📞 Simulate Full ViciBox Call** (`SIP + RTP G.711 μ-law` + `Live Deepgram Cloud`) to verify end-to-end 8 kHz audio + TTS + function execution.
+3. Click **📞 Simulate Full ViciBox Call** (`SIP + RTP G.711 μ-law` + `own voice engine`) to verify end-to-end 8 kHz audio + TTS + function execution.
 4. Only after integration is resumed and the setup is reviewed, place **1 manual test lead** (your cell phone) into list `1001` on campaign `FETEST`, set Remote Agent `9001` to **`ACTIVE`**, answer your phone, confirm you hear the configured opening and any required enabled notice, say *"Yes, I'm 64 in Florida and want a quote"*, and verify:
    - Your closer browser logged into `FE_CLOSERS` receives the live call + lead screen-pop with AI notes in `comments`!
    - Open **`Wallboard & QA`** in the Console to listen to the stereo `.wav` recording (`Left = Caller, Right = AI Bot`) and export CSV CDRs.

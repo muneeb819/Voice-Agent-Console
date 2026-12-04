@@ -1,25 +1,31 @@
 {
   "name": "voice-agent-console",
   "version": "1.0.0",
-  "description": "Unified Voice Agent Console, Deepgram Voice Catalog, Live Simulator & VICIdial Bridge",
+  "description": "Unified Voice Agent Console, self-hosted speech service + Gemini, Live Simulator & VICIdial Bridge",
   "private": true,
   "type": "commonjs",
+  "engines": {
+    "node": ">=22.5.1"
+  },
   "scripts": {
     "dev": "tsx src/server.ts",
     "start": "node dist/server.js",
     "demo": "node tools/start-demo.js",
     "build": "tsc",
+    "check:transfer": "tsx tools/transfer-check.ts",
     "sync:static": "node tools/sync-static-site.js",
     "test:step1": "node tools/run-tests.js step1",
     "test:step2": "node tools/run-tests.js step2",
     "test:step3": "node tools/run-tests.js step3",
     "test:step4": "node tools/run-tests.js step4",
-    "test": "node tools/run-tests.js"
+    "test": "node tools/run-tests.js",
+    "test:quality": "node -e \"require('fs').mkdirSync(process.env.VAC_DATA_DIR||'/tmp/vac-quality',{recursive:true})\" && npm run build && tsx tests/quality/run.ts"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "mssql": "^11.0.2",
+    "mssql": "^12.8.3",
     "ws": "^8.18.0"
   },
   "optionalDependencies": {
@@ -27,8 +33,9 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
+    "@types/compression": "^1.8.1",
     "@types/express": "^5.0.0",
-    "@types/mssql": "^12.3.0",
+    "@types/mssql": "^12.3.2",
     "@types/node": "^20.17.16",
     "@types/ws": "^8.5.14",
     "jsdom": "^26.1.0",

@@ -1,0 +1,4 @@
+# generated on the server by install.sh (secrets and host settings)
+.env
+console.env
+Caddyfile

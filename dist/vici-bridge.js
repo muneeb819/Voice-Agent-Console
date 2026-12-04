@@ -36,10 +36,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.VicidialBridgeService = void 0;
+exports.VicidialBridgeService = exports.callLimitWrapUpPrompt = exports.callLimitSchedule = exports.callLimitMsForCampaign = exports.CALL_LIMIT_CLOSING_LINE = void 0;
+exports.usableAgentUser = usableAgentUser;
+exports.lookupCallAgentUser = lookupCallAgentUser;
 exports.resolveSdpAdvertisedHost = resolveSdpAdvertisedHost;
 exports.uuidBytesToCanonical = uuidBytesToCanonical;
 exports.canonicalUuidToBytes = canonicalUuidToBytes;
+exports.rtpPortRange = rtpPortRange;
+exports.rtpInactivityTimeoutMs = rtpInactivityTimeoutMs;
 exports.resolveCampaignAndAgent = resolveCampaignAndAgent;
 const crypto_1 = __importDefault(require("crypto"));
 const dgram_1 = __importDefault(require("dgram"));
@@ -54,9 +58,44 @@ const env_store_1 = require("./env-store");
 const webhook_executor_1 = require("./webhook-executor");
 const g711_1 = require("./g711");
 const settings_builder_1 = require("./settings-builder");
+const deepgram_settings_1 = require("./deepgram-settings");
 const persona_1 = require("./persona");
 const campaign_assignment_1 = require("./campaign-assignment");
+const barge_in_1 = require("./barge-in");
+const call_limit_1 = require("./call-limit");
+var call_limit_2 = require("./call-limit");
+Object.defineProperty(exports, "CALL_LIMIT_CLOSING_LINE", { enumerable: true, get: function () { return call_limit_2.CALL_LIMIT_CLOSING_LINE; } });
+Object.defineProperty(exports, "callLimitMsForCampaign", { enumerable: true, get: function () { return call_limit_2.callLimitMsForCampaign; } });
+Object.defineProperty(exports, "callLimitSchedule", { enumerable: true, get: function () { return call_limit_2.callLimitSchedule; } });
+Object.defineProperty(exports, "callLimitWrapUpPrompt", { enumerable: true, get: function () { return call_limit_2.callLimitWrapUpPrompt; } });
+const vici_sip_registration_1 = require("./vici-sip-registration");
+const bot_sleep_1 = require("./bot-sleep");
+const usage_ledger_1 = require("./usage-ledger");
+const alerts_1 = require("./alerts");
+const sip_refer_1 = require("./sip-refer");
+const screening_1 = require("./screening");
+const line_personas_1 = require("./line-personas");
 const vici_client_1 = require("./vici-client");
+/**
+ * A remote agent with several lines uses one VICIdial user per line (User ID
+ * Start, +1, +2, ...). The call's own user comes from callid_info; anything that
+ * is not a plain user id (or is VICIdial's dialer placeholder) is ignored.
+ */
+function usableAgentUser(user) {
+    const u = String(user || '').trim();
+    if (!/^[A-Za-z0-9_.@-]{1,20}$/.test(u))
+        return '';
+    if (/^(VDAD|VDCL|VDAC)$/i.test(u))
+        return '';
+    return u;
+}
+function lookupCallAgentUser(client, callerCode) {
+    if (!callerCode || /^RINGAGENT/i.test(callerCode.trim()))
+        return Promise.resolve('');
+    return client.lookupCallIdInfo(callerCode)
+        .then((r) => (r.ok ? usableAgentUser(r.agentUser) : ''))
+        .catch(() => '');
+}
 function resolveSdpAdvertisedHost(peerAddress, configuredHost, bindHost) {
     if ((0, auth_guard_1.isLoopbackIp)(peerAddress))
         return peerAddress;
@@ -64,32 +103,6 @@ function resolveSdpAdvertisedHost(peerAddress, configuredHost, bindHost) {
     const bind = bindHost.trim();
     const usable = (host) => Boolean(host && !(0, auth_guard_1.isLoopbackIp)(host) && !['0.0.0.0', '::', '[::]'].includes(host));
     return usable(configured) ? configured : usable(bind) ? bind : '127.0.0.1';
-}
-function interpolateEnvPlaceholders(obj) {
-    if (typeof obj === 'string') {
-        return obj.replace(/\{\{\s*([A-Z0-9_]+)\s*\}\}/g, (_match, varName) => {
-            if (env_store_1.MANAGED_SECRET_KEYS.includes(varName)) {
-                return (0, env_store_1.getSecret)(varName) || process.env[varName] || '';
-            }
-            if (varName === 'ELEVEN_KEY' || varName === 'ELEVEN_LABS_API_KEY')
-                return (0, env_store_1.getSecret)('ELEVENLABS_API_KEY');
-            if (varName === 'GROQ_KEY')
-                return (0, env_store_1.getSecret)('GROQ_API_KEY');
-            if (varName === 'CARTESIA_KEY')
-                return (0, env_store_1.getSecret)('CARTESIA_API_KEY');
-            return ''; // unknown environment variables are not provider secrets
-        });
-    }
-    if (Array.isArray(obj))
-        return obj.map(interpolateEnvPlaceholders);
-    if (obj && typeof obj === 'object') {
-        const out = {};
-        for (const [k, v] of Object.entries(obj)) {
-            out[k] = interpolateEnvPlaceholders(v);
-        }
-        return out;
-    }
-    return obj;
 }
 function uuidBytesToCanonical(buf) {
     if (buf.length === 16) {
@@ -107,13 +120,36 @@ function canonicalUuidToBytes(uuid) {
     Buffer.from(uuid.slice(0, 16), 'utf8').copy(fallback);
     return fallback;
 }
-function resolveCampaignAndAgent(state, dialedExten) {
+/** Optional fixed RTP port range so a cloud firewall can allow exactly it. */
+function rtpPortRange(env = process.env) {
+    const min = Number(env.BRIDGE_RTP_PORT_MIN || 0);
+    const max = Number(env.BRIDGE_RTP_PORT_MAX || 0);
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1024 || max > 65535 || max < min)
+        return null;
+    return { min, max };
+}
+/** Seconds without inbound RTP before a SIP call is torn down (0 disables). */
+function rtpInactivityTimeoutMs(env = process.env) {
+    const raw = env.BRIDGE_RTP_TIMEOUT_SEC;
+    const sec = raw === undefined || raw === '' ? 60 : Number(raw);
+    return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : 0;
+}
+/** An inactive bot, or one using all of its lines, is skipped when the next call picks a bot. */
+function botTakesPhoneCalls(agent, callsOnBot) {
+    if (agent.active === false)
+        return false;
+    const lines = Number(agent.lines || 0);
+    return !(callsOnBot && lines > 0 && callsOnBot(agent.id) >= lines);
+}
+function resolveCampaignAndAgent(state, dialedExten, opts = {}) {
     const cleanExten = String(dialedExten || '').trim();
     const prefix = String(state.vici.aiExten || '8800').trim();
     const baseRa = Number(state.vici.remoteAgentUser || 9001);
-    const idx = state.campaigns.findIndex((_campaign, i) => cleanExten === `${prefix}${i + 1}`);
-    const safeIndex = idx >= 0 ? idx : 0;
-    const remoteAgentUser = String(Number.isFinite(baseRa) ? baseRa + safeIndex : state.vici.remoteAgentUser || '9001');
+    // Match the campaign's stored slot, never its array position: deleting or
+    // reordering a campaign must not re-route another campaign's live calls.
+    const idx = state.campaigns.findIndex((campaign, i) => cleanExten === (0, campaign_assignment_1.campaignExtension)(prefix, campaign, i));
+    const slot = idx >= 0 ? (0, campaign_assignment_1.campaignSlot)(state.campaigns[idx], idx) : 1;
+    const remoteAgentUser = String(Number.isFinite(baseRa) ? baseRa + slot - 1 : state.vici.remoteAgentUser || '9001');
     if (idx < 0) {
         return {
             remoteAgentUser,
@@ -124,7 +160,20 @@ function resolveCampaignAndAgent(state, dialedExten) {
         };
     }
     const campaign = state.campaigns[idx];
-    const agent = (0, campaign_assignment_1.primaryCampaignAgent)(state, campaign);
+    let agent = (0, campaign_assignment_1.primaryCampaignAgent)(state, campaign);
+    if (opts.agentId) {
+        // The bot chosen when the call was registered keeps the call.
+        const chosen = (0, campaign_assignment_1.phoneBotPool)(state, campaign).find((a) => a.id === opts.agentId);
+        if (chosen)
+            agent = chosen;
+    }
+    else if (opts.rotate) {
+        // Every ready bot assigned to the campaign takes phone calls in turn; a bot
+        // that is not ready is left out so it never blocks the others.
+        const ready = (0, campaign_assignment_1.pickPhoneBot)(state, campaign, (candidate) => botTakesPhoneCalls(candidate, opts.callsOnBot) && (0, settings_builder_1.getCampaignCallReadinessBlockers)(state, campaign, candidate).length === 0);
+        if (ready)
+            agent = ready;
+    }
     if (!agent) {
         return {
             campaign,
@@ -133,7 +182,14 @@ function resolveCampaignAndAgent(state, dialedExten) {
             error: `Campaign “${campaign.name}” is not assigned to an existing bot agent.`,
         };
     }
-    const blockers = (0, settings_builder_1.getCampaignCallReadinessBlockers)(state, campaign);
+    if (opts.rotate && agent.active === false) {
+        return { campaign, agent, remoteAgentUser, campaignIndex: idx, error: `Bot “${agent.name}” is inactive, so it takes no phone calls. Make it active to use it.` };
+    }
+    const lines = Number(agent.lines || 0);
+    if (opts.rotate && opts.callsOnBot && lines > 0 && opts.callsOnBot(agent.id) >= lines) {
+        return { campaign, agent, remoteAgentUser, campaignIndex: idx, error: `Bot “${agent.name}” is using all of its ${lines} lines.` };
+    }
+    const blockers = (0, settings_builder_1.getCampaignCallReadinessBlockers)(state, campaign, agent);
     if (blockers.length) {
         return {
             campaign,
@@ -184,6 +240,11 @@ function hydrateRealLeadIntoSettings(settings, agent, campaign, lead) {
         .join('\n');
     settings.agent.think.prompt = basePrompt + '\n' + leadBlock;
 }
+/** Live listening limits: listen-only supervisors per call and in total. */
+const MAX_LISTENERS_PER_CALL = 3;
+const MAX_LISTENERS_TOTAL = 20;
+/** Frames are dropped for a listener whose connection falls this far behind. */
+const LISTENER_MAX_BUFFERED_BYTES = 256 * 1024;
 class VicidialBridgeService {
     host;
     audioSocketPort;
@@ -192,6 +253,7 @@ class VicidialBridgeService {
     tcpServer = null;
     sipSocket = null;
     monitorWss = null;
+    sipRegistrationClient = null;
     preCallRegistry = new Map();
     preCallSweepTimer = null;
     activeCalls = new Map();
@@ -204,6 +266,7 @@ class VicidialBridgeService {
         dncCount: 0,
         rejectedUntrustedIpCount: 0,
         rejectedOverCapacityCount: 0,
+        rejectedAsleepCount: 0,
         audioSocketListening: false,
         sipRtpListening: false,
         lastError: null,
@@ -223,12 +286,95 @@ class VicidialBridgeService {
         // silently rewritten, or generated carrier configuration will disagree.
         this.viciApiBaseOverride = opts.viciApiBaseOverride;
     }
+    listeners = new Map();
+    listenNotes = new Map();
+    listenerLabels = new WeakMap();
+    listenWss = null;
+    /** Listen-only audio for supervisors: frames are [kind][PCM16LE 8 kHz], kind 1 = caller, 2 = bot. */
+    createListenWebSocketServer() {
+        this.listenWss = new ws_1.WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
+        return this.listenWss;
+    }
+    /** Attaches a listener to a live call. Returns an error message, or '' when listening started. */
+    attachListener(callId, ws, who) {
+        if (!this.activeCalls.has(callId))
+            return 'This call is not live any more.';
+        let total = 0;
+        for (const set of this.listeners.values())
+            total += set.size;
+        const set = this.listeners.get(callId) || new Set();
+        if (set.size >= MAX_LISTENERS_PER_CALL)
+            return `Already ${MAX_LISTENERS_PER_CALL} people are listening to this call.`;
+        if (total >= MAX_LISTENERS_TOTAL)
+            return 'Too many live listeners on the server right now.';
+        set.add(ws);
+        this.listeners.set(callId, set);
+        const label = (who || 'Supervisor').slice(0, 120);
+        this.listenerLabels.set(ws, label);
+        this.listenNotes.get(callId)?.(`${label} started listening (listen only)`);
+        ws.send(JSON.stringify({ type: 'listening', callId, sampleRate: 8000 }));
+        const detach = () => {
+            const cur = this.listeners.get(callId);
+            if (!cur || !cur.delete(ws))
+                return;
+            if (!cur.size)
+                this.listeners.delete(callId);
+            this.listenNotes.get(callId)?.(`${label} stopped listening`);
+        };
+        ws.on('close', detach);
+        ws.on('error', detach);
+        // Listeners never send audio; any message is ignored.
+        ws.on('message', () => { });
+        return '';
+    }
+    listenerCount(callId) {
+        if (callId)
+            return this.listeners.get(callId)?.size || 0;
+        let n = 0;
+        for (const set of this.listeners.values())
+            n += set.size;
+        return n;
+    }
+    emitListen(callId, kind, pcm) {
+        const set = this.listeners.get(callId);
+        if (!set || !set.size || !pcm.length)
+            return;
+        const frame = Buffer.allocUnsafe(pcm.length + 1);
+        frame[0] = kind;
+        pcm.copy(frame, 1);
+        for (const ws of set) {
+            if (ws.readyState === ws_1.default.OPEN && ws.bufferedAmount < LISTENER_MAX_BUFFERED_BYTES)
+                ws.send(frame, { binary: true });
+        }
+    }
+    /** Ends listening for a call; called before the call record is saved so each stop is in the transcript. */
+    closeListeners(callId, reason) {
+        const set = this.listeners.get(callId);
+        const note = this.listenNotes.get(callId);
+        this.listeners.delete(callId);
+        this.listenNotes.delete(callId);
+        if (!set)
+            return;
+        for (const ws of set) {
+            note?.(`${this.listenerLabels.get(ws) || 'Supervisor'} stopped listening (call ended)`);
+            try {
+                ws.send(JSON.stringify({ type: 'ended', callId, reason }));
+            }
+            catch { }
+            try {
+                ws.close(1000, 'call ended');
+            }
+            catch { }
+        }
+    }
     createMonitorWebSocketServer() {
         this.monitorWss = new ws_1.WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
         this.monitorWss.on('connection', (ws) => {
+            // Viewers (read-only) connect with the redact flag set by the upgrade
+            // handler so the registrar address never reaches them over the monitor.
             ws.send(JSON.stringify({
                 type: 'bridge_snapshot',
-                status: this.getStatus(),
+                status: this.getStatus(Boolean(ws.__redactSipRegistrar)),
             }));
         });
         return this.monitorWss;
@@ -236,22 +382,63 @@ class VicidialBridgeService {
     broadcastMonitor(event) {
         if (!this.monitorWss)
             return;
-        const msg = JSON.stringify(event);
         for (const client of this.monitorWss.clients) {
-            if (client.readyState === ws_1.default.OPEN) {
-                client.send(msg);
+            if (client.readyState !== ws_1.default.OPEN)
+                continue;
+            let payload = event;
+            if (client.__redactSipRegistrar && event.status?.sipRegistration) {
+                payload = {
+                    ...event,
+                    status: { ...event.status, sipRegistration: (0, vici_sip_registration_1.redactSipRegistrationSnapshot)(event.status.sipRegistration) },
+                };
             }
+            client.send(JSON.stringify(payload));
         }
     }
-    getStatus() {
+    getStatus(redactSipRegistrar = false) {
+        const sipRegistration = this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null };
         return {
             ...this.stats,
             bindHost: this.host,
             audioSocketPort: this.audioSocketPort,
             sipPort: this.sipPort,
+            botSleep: (0, bot_sleep_1.getBotSleep)(),
+            botStatuses: this.botStatuses(),
             activeCallsCount: this.activeCalls.size,
             activeCalls: Array.from(this.activeCalls.values()),
+            sipRegistration: redactSipRegistrar ? (0, vici_sip_registration_1.redactSipRegistrationSnapshot)(sipRegistration) : sipRegistration,
         };
+    }
+    /**
+     * Applies the currently saved SIP registration settings without restarting
+     * the console (audit finding SIP-09): stops the registrar client, then
+     * re-creates it when the saved connection mode registers. Media and active
+     * calls are untouched; only the REGISTER client is cycled.
+     */
+    async reloadSipRegistration() {
+        if (this.sipRegistrationClient) {
+            await this.sipRegistrationClient.stop();
+            this.sipRegistrationClient = null;
+        }
+        const sipCfg = { ...(0, db_1.getConsoleState)().vici, sipPort: this.sipPort };
+        if (sipCfg.sipConnectionMode === 'registration' || sipCfg.sipConnectionMode === 'hybrid') {
+            try {
+                this.sipRegistrationClient = new vici_sip_registration_1.SipRegistrationClient(sipCfg);
+                await this.sipRegistrationClient.start();
+            }
+            catch (err) {
+                this.sipRegistrationClient = null;
+                const failed = {
+                    status: 'failed',
+                    registrar: sipCfg.sipRegistrarHost ? `${sipCfg.sipRegistrarHost}:${sipCfg.sipRegistrarPort}` : '',
+                    expiresAt: null,
+                    lastError: String(err?.message || err).slice(0, 200),
+                };
+                return { ok: false, error: failed.lastError, sipRegistration: failed };
+            }
+        }
+        const sipRegistration = this.sipRegistrationClient?.snapshot() || { status: 'stopped', registrar: '', expiresAt: null, lastError: null };
+        return { ok: sipRegistration.status !== 'failed', error: sipRegistration.lastError, sipRegistration };
     }
     forceHangupCall(callId) {
         const closer = this.activeSessionClosers.get(callId);
@@ -260,6 +447,15 @@ class VicidialBridgeService {
         closer('supervisor_force_hangup');
         return true;
     }
+    /** Ends every call in progress; returns how many were told to hang up. */
+    hangupAllCalls(reason = 'bots_put_to_sleep') {
+        let ended = 0;
+        for (const closer of Array.from(this.activeSessionClosers.values())) {
+            closer(reason);
+            ended += 1;
+        }
+        return ended;
+    }
     async forceTransferCall(callId, reason = 'Supervisor forced live transfer') {
         const xfer = this.activeSessionTransferrers.get(callId);
         if (!xfer)
@@ -267,11 +463,82 @@ class VicidialBridgeService {
         await xfer(reason);
         return true;
     }
+    /** One place for both transports (SIP and AudioSocket) to count and report a call turned away at the campaign limit. */
+    recordCapacityRejection(campaign) {
+        this.stats.rejectedOverCapacityCount += 1;
+        this.stats.lastError = `Campaign "${campaign?.name}" at maxCalls capacity (${campaign?.maxCalls})`;
+        (0, alerts_1.raiseAlert)({
+            kind: 'call_rejected',
+            title: `Campaign "${campaign?.name}" is full`,
+            detail: this.stats.lastError,
+            key: `call_rejected:${campaign?.id}`,
+        });
+    }
+    /**
+     * Live status of every bot, in the words a dialer's real-time screen uses:
+     * asleep, inactive, idle (ready, no call), waiting (a call is registered for it and the caller is not
+     * connected yet), in call, transferring. One row per bot that belongs to a campaign.
+     */
+    botStatuses() {
+        const state = (0, db_1.getConsoleState)();
+        const sleeping = (0, bot_sleep_1.isBotSleeping)();
+        const seen = new Set();
+        const rows = [];
+        for (const campaign of state.campaigns) {
+            for (const agent of (0, campaign_assignment_1.phoneBotPool)(state, campaign)) {
+                const existing = rows.find((r) => r.agentId === agent.id);
+                if (existing) {
+                    existing.campaigns.push(campaign.name);
+                    continue;
+                }
+                if (seen.has(agent.id))
+                    continue;
+                seen.add(agent.id);
+                const mine = [...this.activeCalls.values()].filter((c) => c.agentId === agent.id);
+                const pending = [...this.preCallRegistry.values()].filter((r) => r.agent?.id === agent.id).length;
+                let status = 'idle';
+                // A call in progress is shown as it is, even while asleep or inactive: it finishes first.
+                if (mine.some((c) => c.state === 'transferring'))
+                    status = 'transferring';
+                else if (mine.length)
+                    status = 'in_call';
+                else if (sleeping)
+                    status = 'asleep';
+                else if (agent.active === false)
+                    status = 'inactive';
+                else if (pending)
+                    status = 'waiting';
+                rows.push({ agentId: agent.id, name: agent.name, status, calls: mine.length, lines: Number(agent.lines || 0), campaigns: [campaign.name] });
+            }
+        }
+        // A bot that is not in any campaign's phone pool (for example a freshly added Build-In Bot) still gets a row,
+        // so it is never invisible; it simply says it has no campaign yet.
+        for (const agent of state.agents) {
+            if (seen.has(agent.id) || agent.id === 'a_qa')
+                continue; // the QA reviewer never takes phone calls
+            seen.add(agent.id);
+            rows.push({ agentId: agent.id, name: agent.name, status: sleeping ? 'asleep' : agent.active === false ? 'inactive' : 'idle', calls: 0, lines: Number(agent.lines || 0), campaigns: [] });
+        }
+        return rows;
+    }
+    /** Calls a bot has right now: answered calls plus calls registered for it and not yet answered. */
+    callsOnBot(agentId) {
+        let n = 0;
+        for (const c of this.activeCalls.values())
+            if (c.agentId === agentId)
+                n += 1;
+        for (const rec of this.preCallRegistry.values())
+            if (rec.agent?.id === agentId)
+                n += 1;
+        return n;
+    }
+    pendingSipInvites = new Map();
+    linePersonaRotation = new Map();
     isCampaignOverCapacity(campaign) {
-        if (!campaign || !Number.isFinite(campaign.maxCalls) || campaign.maxCalls <= 0) {
+        if (!campaign || campaign.maxCallsEnabled === false || !Number.isFinite(campaign.maxCalls) || campaign.maxCalls <= 0) {
             return false;
         }
-        let activeOnCampaign = 0;
+        let activeOnCampaign = this.pendingSipInvites.get(campaign.id) || 0;
         for (const c of this.activeCalls.values()) {
             if (c.campaignId === campaign.id) {
                 activeOnCampaign += 1;
@@ -297,8 +564,12 @@ class VicidialBridgeService {
         const effectiveVici = this.viciApiBaseOverride
             ? { ...state.vici, viciBaseUrl: this.viciApiBaseOverride }
             : state.vici;
+        if ((0, bot_sleep_1.isBotSleeping)()) {
+            this.stats.rejectedAsleepCount += 1;
+            throw new Error('Bots are asleep: new calls are not being answered.');
+        }
         const exten = String(input.exten || '').trim();
-        const resolved = resolveCampaignAndAgent(state, exten);
+        const resolved = resolveCampaignAndAgent(state, exten, { rotate: true, callsOnBot: (id) => this.callsOnBot(id) });
         if (resolved.error || !resolved.campaign || !resolved.agent) {
             throw new Error(resolved.error || 'Campaign assignment is required before call registration.');
         }
@@ -306,6 +577,7 @@ class VicidialBridgeService {
         const parsedCaller = (0, vici_client_1.parseVicidialCallerCode)(input.vici_cid || input.caller_code, input.phone);
         const raUser = String(input.agent_user || remoteAgentUser);
         const viciClient = new vici_client_1.VicidialApiClient(effectiveVici);
+        const agentUserPromise = input.agent_user ? Promise.resolve(String(input.agent_user)) : lookupCallAgentUser(viciClient, parsedCaller.callerCode);
         const leadPromise = viciClient.fetchLeadInfo({
             leadId: parsedCaller.leadId,
             phone: parsedCaller.phone,
@@ -324,8 +596,11 @@ class VicidialBridgeService {
             campaign,
             agent,
             remoteAgentUser: raUser,
+            agentUserPromise,
             viciClient,
             leadPromise,
+            amd: String(input.amd || '').slice(0, 80),
+            amdSig: String(input.amd_sig || '').slice(0, 80),
         });
         return {
             uuid,
@@ -347,6 +622,13 @@ class VicidialBridgeService {
         await this.startAudioSocketServer();
         try {
             await this.startSipRtpServer();
+            // BRIDGE_SIP_PORT may override the saved console port; register the port
+            // this process actually listens on, not the stale saved value.
+            const sipCfg = { ...(0, db_1.getConsoleState)().vici, sipPort: this.sipPort };
+            if (sipCfg.sipConnectionMode === 'registration' || sipCfg.sipConnectionMode === 'hybrid') {
+                this.sipRegistrationClient = new vici_sip_registration_1.SipRegistrationClient(sipCfg);
+                await this.sipRegistrationClient.start();
+            }
         }
         catch (err) {
             await this.stop();
@@ -359,12 +641,23 @@ class VicidialBridgeService {
             this.preCallSweepTimer = null;
         }
         this.preCallRegistry.clear();
+        if (this.sipRegistrationClient) {
+            await this.sipRegistrationClient.stop();
+            this.sipRegistrationClient = null;
+        }
         if (this.monitorWss) {
             for (const client of this.monitorWss.clients)
                 client.terminate();
             this.monitorWss.close();
             this.monitorWss = null;
         }
+        if (this.listenWss) {
+            for (const client of this.listenWss.clients)
+                client.terminate();
+            this.listenWss.close();
+            this.listenWss = null;
+        }
+        this.pendingSipInvites.clear();
         const closing = Array.from(this.activeSessionClosers.values()).map(async (closer) => {
             try {
                 await closer('bridge_shutdown');
@@ -438,6 +731,7 @@ class VicidialBridgeService {
                     txPcmQueue = Buffer.alloc(0);
                 }
                 writeAudioSocketFrame(0x10, frame);
+                hooks.onFramePlayed?.(frame);
             }, 20);
             const hooks = {
                 enqueueBotPcm8k: (pcm8kLe) => {
@@ -539,7 +833,7 @@ class VicidialBridgeService {
             });
         });
         await new Promise((resolve, reject) => {
-            const tryListen = (candidatePort, candidateHost, retriesLeft) => {
+            const tryListen = (candidatePort, candidateHost) => {
                 const onErr = (err) => {
                     this.tcpServer.removeListener('error', onErr);
                     reject(err);
@@ -555,7 +849,7 @@ class VicidialBridgeService {
                     resolve();
                 });
             };
-            tryListen(this.audioSocketPort, this.host, 0);
+            tryListen(this.audioSocketPort, this.host);
         });
     }
     // ==================== TRANSPORT 2: ASTERISK 13/16/18+ SIP + RTP (G.711 ULAW) ====================
@@ -563,6 +857,7 @@ class VicidialBridgeService {
         const sock = dgram_1.default.createSocket('udp4');
         this.sipSocket = sock;
         const dialogs = new Map();
+        const referTracker = new sip_refer_1.ReferTracker();
         const parseSipMessage = (raw) => {
             const sep = raw.indexOf('\r\n\r\n');
             const headBlock = sep >= 0 ? raw.slice(0, sep) : raw;
@@ -610,7 +905,14 @@ class VicidialBridgeService {
             try {
                 const raw = msgBuf.toString('utf8');
                 const { startLine, headers, body } = parseSipMessage(raw);
-                if (!startLine || startLine.startsWith('SIP/2.0'))
+                if (startLine && startLine.startsWith('SIP/2.0')) {
+                    // Only a trusted peer may answer a pending REFER.
+                    if ((0, auth_guard_1.isBridgePeerIpAllowed)(rinfo.address)) {
+                        referTracker.handleResponse(firstHeader(headers, 'call-id', 'i').slice(0, 256), firstHeader(headers, 'cseq'), startLine);
+                    }
+                    return;
+                }
+                if (!startLine)
                     return;
                 const [methodRaw, requestUri] = startLine.split(/\s+/);
                 const method = (methodRaw || '').toUpperCase();
@@ -630,10 +932,17 @@ class VicidialBridgeService {
                 if (method === 'OPTIONS') {
                     const tag = crypto_1.default.randomBytes(4).toString('hex');
                     const toWithTag = /;tag=/i.test(toRaw) ? toRaw : `${toRaw};tag=${tag}`;
-                    sendSipResponse('200 OK', headers, toWithTag, ['Allow: INVITE, ACK, CANCEL, OPTIONS, BYE'], '', rinfo);
+                    sendSipResponse('200 OK', headers, toWithTag, ['Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, REFER, NOTIFY'], '', rinfo);
                     return;
                 }
                 if (method === 'ACK') {
+                    return;
+                }
+                if (method === 'NOTIFY') {
+                    // Progress of a REFER we sent (Event: refer, sipfrag body). Acknowledge so the dialer stops retrying.
+                    const dlg = dialogs.get(callId);
+                    sendSipResponse('200 OK', headers, dlg?.localToHeaderWithTag || toRaw, [], '', rinfo);
+                    referTracker.handleNotify(callId, body);
                     return;
                 }
                 if (method === 'BYE' || method === 'CANCEL') {
@@ -653,24 +962,50 @@ class VicidialBridgeService {
                         return;
                     }
                     sendSipResponse('100 Trying', headers, toRaw, [], '', rinfo);
-                    // Parse dialed extension from Request-URI: sip:88001@115.186.137.240:5062
+                    // Parse dialed extension from Request-URI: sip:88001@<bridge-host>:5062
                     const uriMatch = /sip:([^@;>\s]+)/i.exec(requestUri || '');
                     const exten = firstHeader(headers, 'x-vici-exten') || (uriMatch ? uriMatch[1] : '');
-                    // Campaign maxCalls concurrency guard
+                    if ((0, bot_sleep_1.isBotSleeping)()) {
+                        this.stats.rejectedAsleepCount += 1;
+                        sendSipResponse('503 Service Unavailable', headers, toRaw, ['Warning: 399 ViciBridge "Bots asleep"'], '', rinfo);
+                        return;
+                    }
+                    // Campaign maxCalls concurrency guard (uses rotation + active bot load so
+                    // an inactive/full primary bot falls through to a ready secondary bot,
+                    // and reserves a pending slot synchronously before async RTP bind so
+                    // concurrent INVITEs cannot race past maxCalls).
                     const curStateForCap = (0, db_1.getConsoleState)();
-                    const resolvedForCap = resolveCampaignAndAgent(curStateForCap, exten);
+                    const resolvedForCap = resolveCampaignAndAgent(curStateForCap, exten, {
+                        rotate: true,
+                        callsOnBot: (id) => this.callsOnBot(id),
+                    });
                     if (resolvedForCap.error) {
                         this.stats.lastError = resolvedForCap.error;
                         sendSipResponse('503 Service Unavailable', headers, toRaw, ['Warning: 399 ViciBridge "Campaign not ready"'], '', rinfo);
                         return;
                     }
+                    const capCampaignId = resolvedForCap.campaign?.id || '';
                     if (this.isCampaignOverCapacity(resolvedForCap.campaign)) {
-                        this.stats.rejectedOverCapacityCount += 1;
-                        this.stats.lastError = `Campaign "${resolvedForCap.campaign?.name}" at maxCalls capacity (${resolvedForCap.campaign?.maxCalls})`;
+                        this.recordCapacityRejection(resolvedForCap.campaign);
                         sendSipResponse('486 Busy Here', headers, toRaw, [], '', rinfo);
                         return;
                     }
-                    // Parse From header: "V1027153012000104892" <sip:3055550192@115.186.137.240>;tag=as123
+                    let pendingSlotHeld = false;
+                    const releasePendingSlot = () => {
+                        if (!pendingSlotHeld || !capCampaignId)
+                            return;
+                        pendingSlotHeld = false;
+                        const cur = this.pendingSipInvites.get(capCampaignId) || 0;
+                        if (cur <= 1)
+                            this.pendingSipInvites.delete(capCampaignId);
+                        else
+                            this.pendingSipInvites.set(capCampaignId, cur - 1);
+                    };
+                    if (capCampaignId) {
+                        this.pendingSipInvites.set(capCampaignId, (this.pendingSipInvites.get(capCampaignId) || 0) + 1);
+                        pendingSlotHeld = true;
+                    }
+                    // Parse From header: "V1027153012000104892" <sip:3055550192@<bridge-host>>;tag=as123
                     const dispMatch = /^\s*"?([^"<]+?)"?\s*<sip:([^@;>]+)/i.exec(fromRaw);
                     const sipUriPhoneMatch = /<sip:([^@;>]+)/i.exec(fromRaw);
                     const viciCidHeader = firstHeader(headers, 'x-vici-callname');
@@ -682,36 +1017,82 @@ class VicidialBridgeService {
                     const cMatch = /^c=IN IP4\s+([^\r\n\s]+)/m.exec(body);
                     const mMatch = /^m=audio\s+(\d+)\s+RTP\/AVP/m.exec(body);
                     const rawRemoteRtpIp = cMatch ? cMatch[1].trim() : rinfo.address;
-                    const remoteRtpIp = rawRemoteRtpIp.toLowerCase() === 'localhost' ? '127.0.0.1' : rawRemoteRtpIp;
+                    let remoteRtpIp = rawRemoteRtpIp.toLowerCase() === 'localhost' ? '127.0.0.1' : rawRemoteRtpIp;
                     if (net_1.default.isIP(remoteRtpIp) === 0) {
+                        releasePendingSlot();
                         sendSipResponse('488 Not Acceptable Here', headers, toRaw, [], '', rinfo);
                         return;
                     }
-                    const remoteRtpPort = mMatch ? Number(mMatch[1]) : 0;
+                    let remoteRtpPort = mMatch ? Number(mMatch[1]) : 0;
+                    // NAT: a PBX behind NAT often advertises its private address in SDP.
+                    // The signaling source is already allowlisted, so send media there and
+                    // latch onto the real RTP source below (symmetric RTP / comedia).
+                    if (!(0, auth_guard_1.isBridgePeerIpAllowed)(remoteRtpIp) && (0, auth_guard_1.isBridgePeerIpAllowed)(rinfo.address)) {
+                        remoteRtpIp = rinfo.address;
+                    }
                     if (!Number.isInteger(remoteRtpPort) || remoteRtpPort < 1024 || remoteRtpPort > 65535 || !(0, auth_guard_1.isBridgePeerIpAllowed)(remoteRtpIp)) {
+                        releasePendingSlot();
                         this.stats.lastError = 'SIP SDP media endpoint is missing or outside the trusted PBX allowlist.';
                         sendSipResponse('488 Not Acceptable Here', headers, toRaw, [], '', rinfo);
                         return;
                     }
                     // Bind dedicated UDP RTP socket for this call
                     const rtpSocket = dgram_1.default.createSocket('udp4');
-                    rtpSocket.on('error', () => { try {
-                        rtpSocket.close();
-                    }
-                    catch { } });
                     try {
                         await new Promise((resolve, reject) => {
                             const onError = (err) => reject(err);
                             rtpSocket.once('error', onError);
-                            rtpSocket.bind(0, this.host, () => { rtpSocket.removeListener('error', onError); resolve(); });
+                            const range = rtpPortRange();
+                            if (!range) {
+                                rtpSocket.bind(0, this.host, () => { rtpSocket.removeListener('error', onError); resolve(); });
+                                return;
+                            }
+                            // Try the configured range starting at a random offset so
+                            // concurrent calls do not all contend for the same first port.
+                            const span = range.max - range.min + 1;
+                            const start = crypto_1.default.randomInt(0, span);
+                            let attempt = 0;
+                            const tryPort = () => {
+                                if (attempt >= span) {
+                                    onError(new Error('No free RTP port in BRIDGE_RTP_PORT_MIN..MAX'));
+                                    return;
+                                }
+                                const port = range.min + ((start + attempt) % span);
+                                attempt += 1;
+                                const retry = (err) => {
+                                    if (err.code === 'EADDRINUSE')
+                                        tryPort();
+                                    else
+                                        onError(err);
+                                };
+                                rtpSocket.removeListener('error', onError);
+                                rtpSocket.once('error', retry);
+                                rtpSocket.bind(port, this.host, () => {
+                                    rtpSocket.removeListener('error', retry);
+                                    resolve();
+                                });
+                            };
+                            tryPort();
                         });
                     }
                     catch {
+                        releasePendingSlot();
+                        try {
+                            rtpSocket.close();
+                        }
+                        catch { }
                         sendSipResponse('503 Service Unavailable', headers, toRaw, [], '', rinfo);
                         return;
                     }
+                    // Registered only after binding: during a port-range scan an
+                    // EADDRINUSE must retry the next port, not close the socket.
+                    rtpSocket.on('error', () => { try {
+                        rtpSocket.close();
+                    }
+                    catch { } });
                     // An earlier concurrent INVITE may have won while this socket was binding.
                     if (dialogs.has(callId)) {
+                        releasePendingSlot();
                         try {
                             rtpSocket.close();
                         }
@@ -730,7 +1111,7 @@ class VicidialBridgeService {
                     const sdpAnswer = [
                         'v=0',
                         `o=VoiceAgentBridge ${Date.now() & 0x7fffffff} 1 IN IP4 ${localIpForSdp}`,
-                        's=DeepgramViciBridge',
+                        's=VoiceAgentViciBridge',
                         `c=IN IP4 ${localIpForSdp}`,
                         't=0 0',
                         `m=audio ${localRtpPort} RTP/AVP 0 101`,
@@ -758,6 +1139,7 @@ class VicidialBridgeService {
                         }
                     })();
                     if (!preReg) {
+                        releasePendingSlot();
                         try {
                             rtpSocket.close();
                         }
@@ -770,7 +1152,7 @@ class VicidialBridgeService {
                         this.preCallRegistry.delete(preReg.uuid);
                     sendSipResponse('200 OK', headers, localToWithTag, [
                         `Contact: <sip:${exten || 'bridge'}@${localIpForSdp}:${this.sipPort}>`,
-                        'Allow: INVITE, ACK, CANCEL, OPTIONS, BYE',
+                        'Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, REFER, NOTIFY',
                     ], sdpAnswer, rinfo);
                     let rtpClosed = false;
                     let txPcmQueue = Buffer.alloc(0);
@@ -778,9 +1160,23 @@ class VicidialBridgeService {
                     let rtpTimestamp = crypto_1.default.randomInt(1000, 100000);
                     const rtpSsrc = crypto_1.default.randomBytes(4).readUInt32BE(0);
                     let nextTalkspurtMarker = true;
+                    // A lost BYE must not leave a call (and its voice-engine session and
+                    // maxCalls slot) open forever: end the call when inbound RTP stops.
+                    const rtpTimeoutMs = rtpInactivityTimeoutMs();
+                    let lastInboundRtpAt = Date.now();
+                    let rtpLatched = false;
+                    const signalingIp = rinfo.address;
                     const rtpPacer = setInterval(() => {
                         if (rtpClosed)
                             return;
+                        if (rtpTimeoutMs && Date.now() - lastInboundRtpAt > rtpTimeoutMs) {
+                            this.stats.lastError = `SIP call ${callId} ended: no inbound RTP for ${Math.round(rtpTimeoutMs / 1000)}s`;
+                            const dlg = dialogs.get(callId);
+                            cleanupRtpAndBye(true);
+                            if (dlg)
+                                sessionCallbacks.onTransportClosed('rtp_timeout');
+                            return;
+                        }
                         if (txPcmQueue.length === 0) {
                             nextTalkspurtMarker = true;
                             return;
@@ -807,11 +1203,14 @@ class VicidialBridgeService {
                         rtpTimestamp = (rtpTimestamp + 160) >>> 0;
                         nextTalkspurtMarker = false;
                         rtpSocket.send(rtpPkt, remoteRtpPort, remoteRtpIp);
+                        hooks.onFramePlayed?.(pcmFrame);
                     }, 20);
+                    let localCseq = 0;
                     const cleanupRtpAndBye = (sendByeToAsterisk) => {
                         if (rtpClosed)
                             return;
                         rtpClosed = true;
+                        referTracker.cancel(callId);
                         clearInterval(rtpPacer);
                         dialogs.delete(callId);
                         try {
@@ -826,7 +1225,7 @@ class VicidialBridgeService {
                                 `From: ${localToWithTag}`,
                                 `To: ${fromRaw}`,
                                 `Call-ID: ${callId}`,
-                                'CSeq: 1 BYE',
+                                `CSeq: ${++localCseq} BYE`,
                                 'Content-Length: 0',
                                 '',
                                 '',
@@ -851,19 +1250,59 @@ class VicidialBridgeService {
                         hangupTransport: () => {
                             cleanupRtpAndBye(true);
                         },
+                        referTransport: async (target) => {
+                            if (rtpClosed || !this.sipSocket)
+                                return { ok: false, message: 'SIP call already ended' };
+                            if (!(0, sip_refer_1.sanitizeReferTarget)(target))
+                                return { ok: false, message: 'Transfer target is not a dialplan extension' };
+                            const cseq = ++localCseq;
+                            const sendRefer = () => {
+                                const { message } = (0, sip_refer_1.buildReferRequest)({
+                                    remoteContactUri,
+                                    localHost: localIpForSdp,
+                                    localPort: this.sipPort,
+                                    fromHeader: localToWithTag,
+                                    toHeader: fromRaw,
+                                    callId,
+                                    cseq,
+                                    contactUser: exten || 'bridge',
+                                    target,
+                                    referHost: rinfo.address,
+                                });
+                                this.sipSocket?.send(Buffer.from(message, 'utf8'), rinfo.port, rinfo.address);
+                            };
+                            return referTracker.wait(callId, cseq, sendRefer);
+                        },
                     };
+                    // Hand off the reserved concurrency slot synchronously to launchCallSession
+                    // (no await between release and activeCalls.set, so concurrent INVITEs cannot slip in).
+                    releasePendingSlot();
                     const sessionCallbacks = this.launchCallSession({
                         transport: 'sip_rtp',
                         sessionUuid: preReg.uuid,
                         preCall: preRecord,
                         hooks,
+                        amdHeader: firstHeader(headers, 'x-mma-amd'),
+                        amdSignature: firstHeader(headers, 'x-mma-amd-sig'),
                     });
                     rtpSocket.on('message', (pktBuf, peer) => {
-                        if (rtpClosed || peer.address !== remoteRtpIp || peer.port !== remoteRtpPort)
+                        if (rtpClosed)
+                            return;
+                        const fromExpected = peer.address === remoteRtpIp && peer.port === remoteRtpPort;
+                        // Symmetric RTP: behind NAT the media source port (and sometimes
+                        // address) differs from the SDP. Latch once onto a trusted source.
+                        const trustedSource = (peer.address === remoteRtpIp || peer.address === signalingIp) && (0, auth_guard_1.isBridgePeerIpAllowed)(peer.address);
+                        if (!fromExpected && (rtpLatched || !trustedSource))
                             return;
                         const parsed = (0, g711_1.parseRtpPacket)(pktBuf);
                         if (!parsed)
                             return;
+                        if (!fromExpected) {
+                            remoteRtpIp = peer.address;
+                            remoteRtpPort = peer.port;
+                        }
+                        rtpLatched = true;
+                        lastInboundRtpAt = Date.now();
                         if (parsed.payloadType === 0 && parsed.payload.length > 0) {
                             sessionCallbacks.onCallerPcm8k((0, g711_1.ulawToLinear16)(parsed.payload));
                         }
@@ -895,7 +1334,7 @@ class VicidialBridgeService {
             }
         });
         await new Promise((resolve, reject) => {
-            const tryBind = (candidatePort, candidateHost, retriesLeft) => {
+            const tryBind = (candidatePort, candidateHost) => {
                 const onErr = (err) => {
                     sock.removeListener('error', onErr);
                     reject(err);
@@ -911,7 +1350,7 @@ class VicidialBridgeService {
                     resolve();
                 });
             };
-            tryBind(this.sipPort, this.host, 0);
+            tryBind(this.sipPort, this.host);
         });
     }
     // ==================== UNIFIED CALL LIFECYCLE ORCHESTRATOR ====================
@@ -921,20 +1360,21 @@ class VicidialBridgeService {
             ? { ...state.vici, viciBaseUrl: this.viciApiBaseOverride }
             : state.vici;
         const exten = String(opts.preCall?.exten || '').trim();
-        const resolved = resolveCampaignAndAgent(state, exten);
+        const resolved = resolveCampaignAndAgent(state, exten, opts.preCall ? { agentId: opts.preCall.agent.id } : { rotate: true, callsOnBot: (id) => this.callsOnBot(id) });
         if (resolved.error || !resolved.campaign || !resolved.agent) {
             this.stats.lastError = resolved.error || 'Campaign assignment is required before the bridge can start a call.';
             opts.hooks.hangupTransport();
             return { onCallerPcm8k: () => { }, onCallerDtmf: () => { }, onTransportClosed: () => { } };
         }
-        if (opts.preCall && (opts.preCall.campaign.id !== resolved.campaign.id || opts.preCall.agent.id !== resolved.agent.id)) {
+        if (opts.preCall && (opts.preCall.campaign.id !== resolved.campaign.id || resolved.agent.id !== opts.preCall.agent.id)) {
             this.stats.lastError = 'Campaign assignment changed between pre-call registration and media connection; refusing to use stale campaign rules.';
             opts.hooks.hangupTransport();
             return { onCallerPcm8k: () => { }, onCallerDtmf: () => { }, onTransportClosed: () => { } };
         }
         const campaign = resolved.campaign;
+        // The bot chosen at registration keeps the call (it may differ from the primary).
         const agent = resolved.agent;
-        const remoteAgentUser = opts.preCall?.remoteAgentUser || resolved.remoteAgentUser;
+        let remoteAgentUser = opts.preCall?.remoteAgentUser || resolved.remoteAgentUser;
         const parsedCaller = opts.preCall?.parsedCaller || (0, vici_client_1.parseVicidialCallerCode)('', '');
         const channel = opts.preCall?.channel || '';
         const viciClient = opts.preCall?.viciClient || new vici_client_1.VicidialApiClient(effectiveVici);
@@ -943,6 +1383,15 @@ class VicidialBridgeService {
         const startedAtIso = new Date().toISOString();
         const startedAtMs = Date.now();
         const recorder = new call_recorder_1.StereoCallRecorder8k(startedAtMs);
+        if ((0, bot_sleep_1.isBotSleeping)()) {
+            this.stats.rejectedAsleepCount += 1;
+            opts.hooks.hangupTransport();
+            return {
+                onCallerPcm8k: () => { },
+                onCallerDtmf: () => { },
+                onTransportClosed: () => { },
+            };
+        }
         const missingGlobalServices = ['stt', 'llm', 'tts'].filter((kind) => {
             const selected = state.services?.[kind];
             const provider = state.providers.find((p) => p.kind === kind && p.id === selected?.providerId);
@@ -958,8 +1407,7 @@ class VicidialBridgeService {
             };
         }
         if (this.isCampaignOverCapacity(campaign)) {
-            this.stats.rejectedOverCapacityCount += 1;
-            this.stats.lastError = `Campaign "${campaign?.name}" at maxCalls capacity (${campaign?.maxCalls})`;
+            this.recordCapacityRejection(campaign);
             opts.hooks.hangupTransport();
             return {
                 onCallerPcm8k: () => { },
@@ -968,16 +1416,33 @@ class VicidialBridgeService {
             };
         }
         this.stats.totalCalls += 1;
+        this.stats.lastError = null;
         let closed = false;
         let settingsApplied = false;
         let selectedGreeting = null;
-        let dgWs = null;
+        let agentWs = null;
         let keepAliveTimer = null;
         let comfortSilenceTimer = null;
         let deferredActionTimer = null;
+        // The bot announced "I'm connecting you" (see announcesTransfer). Protects the
+        // call from the length limit; the bridge completes the transfer if the bot
+        // does not call transfer_to_live_agent itself.
+        let transferIntentAt = 0;
+        let transferIntentTimer = null;
+        let autoTransfer = null;
+        const transferIntentActive = () => transferIntentAt > 0 && Date.now() - transferIntentAt < call_limit_1.TRANSFER_INTENT_GRACE_MS;
         let speechDrainTimer = null;
         let openingGate = null;
+        // Call screening: no campaign conversation starts until a person is confirmed.
+        let screening = null;
+        let screeningDecided = false;
+        let screenedHuman = false;
+        let screeningNonHuman = null;
         let lastCallerAudioAt = Date.now();
+        // Assigned once the provider session exists (it owns the stale-audio gate).
+        let performBargeInFlush = () => { };
+        const bargeInGate = new barge_in_1.BargeInGate((0, barge_in_1.normalizeBargeInPct)(agent.behavior?.bargeInSensitivityPct, agent.behavior?.bargeInSensitivity), () => { if (!closed && agent.behavior?.bargeIn !== 'off')
+            performBargeInFlush(); });
         let turns = 0;
         let lastUserTurnTs = null;
         let awaitingFirstAudioForTurn = false;
@@ -990,6 +1455,10 @@ class VicidialBridgeService {
         let resolveTransferCompletion = null;
         let pendingTransferArgs = null;
         let awaitingHangupAfterSpeech = false;
+        // Set as soon as a valid transfer is requested, before any awaited VICIdial
+        // call, so the call-time limit never hangs up a transfer in flight.
+        let transferRequested = false;
+        const callLimitTimers = [];
         const conversationMemory = (0, persona_1.createConversationMemory)();
         const cancelledFnIds = new Set();
         const preSettingsAudioQueue = [];
@@ -1015,12 +1484,96 @@ class VicidialBridgeService {
             transferredTo: null,
         };
         this.activeCalls.set(callId, summary);
+        // Track live VICIdial call ID (Y.../V.../M...). On-hook remote agents
+        // arrive with RINGAGENT... and resolve their live Y.../V... call ID via
+        // non_agent_api.php?function=agent_status&stage=csv&header=YES.
+        let liveCallerCode = parsedCaller.isVicidialCallId ? parsedCaller.callerCode : '';
+        let hasLiveViciCallId = Boolean(parsedCaller.isVicidialCallId && parsedCaller.callerCode);
+        let agentUserResolvedFromVici = false;
+        let agentUserRefreshed = false;
+        let agentUserLookup = Promise.resolve();
+        if (opts.preCall?.agentUserPromise) {
+            agentUserLookup = opts.preCall.agentUserPromise.then((u) => {
+                if (u) {
+                    agentUserResolvedFromVici = true;
+                    if (u !== remoteAgentUser) {
+                        remoteAgentUser = u;
+                        summary.remoteAgentUser = u;
+                    }
+                }
+            });
+        }
+        // VICIdial control actions wait for that lookup (it ends on its own HTTP
+        // timeout); the campaign user is used only if the lookup really fails.
+        const awaitAgentUser = () => Promise.race([agentUserLookup, new Promise((r) => setTimeout(r, 15000))]);
+        const resolveLiveRemoteAgentUser = async (forceAgentStatus = false) => {
+            await awaitAgentUser();
+            // 1) If we already have a V/Y/M call_id but the pre-answer lookup at
+            //    INVITE time saw VDAD/VDCL/empty, re-check callid_info once now that
+            //    the Remote Agent is live on the call.
+            if (hasLiveViciCallId && !agentUserResolvedFromVici && !agentUserRefreshed) {
+                agentUserRefreshed = true;
+                const fresh = await lookupCallAgentUser(viciClient, liveCallerCode);
+                if (fresh) {
+                    agentUserResolvedFromVici = true;
+                    if (fresh !== remoteAgentUser) {
+                        remoteAgentUser = fresh;
+                        summary.remoteAgentUser = fresh;
+                    }
+                }
+            }
+            // 2) On-hook remote agents (RINGAGENT...) or calls without a live Y/V
+            //    call_id yet: query agent_status CSV (header=YES) across the remote
+            //    agent's line range to resolve live Y.../V... call_id, lead_id, and
+            //    the exact line user (e.g. 9003..9010). Exclude call_ids and line
+            //    users already owned by other active calls so concurrent lines never
+            //    collide or transfer another caller.
+            if ((!hasLiveViciCallId || forceAgentStatus) && (parsedCaller.isRingAgent || !hasLiveViciCallId || forceAgentStatus)) {
+                const excludeCallIds = [];
+                const excludeAgentUsers = [];
+                for (const [otherId, other] of this.activeCalls.entries()) {
+                    if (otherId === callId)
+                        continue;
+                    if (other.callerCode && /^[YVM]\d+/i.test(other.callerCode)) {
+                        excludeCallIds.push(other.callerCode);
+                        if (other.remoteAgentUser)
+                            excludeAgentUsers.push(other.remoteAgentUser);
+                    }
+                }
+                const live = await viciClient.resolveLiveViciCall({
+                    baseRemoteAgentUser: resolved.remoteAgentUser,
+                    candidateUsers: [remoteAgentUser],
+                    maxLines: Math.max(Number(campaign?.maxCalls || 10), 10),
+                    phone: summary.phone,
+                    campaignId: campaign?.viciCampaign,
+                    excludeCallIds,
+                    excludeAgentUsers,
+                });
+                if (live.ok && live.callerCode) {
+                    liveCallerCode = live.callerCode;
+                    hasLiveViciCallId = true;
+                    summary.callerCode = live.callerCode;
+                    if (live.remoteAgentUser) {
+                        agentUserResolvedFromVici = true;
+                        remoteAgentUser = live.remoteAgentUser;
+                        summary.remoteAgentUser = live.remoteAgentUser;
+                    }
+                    if (live.leadId && !summary.leadId)
+                        summary.leadId = live.leadId;
+                    if (live.phone && (!summary.phone || !/\d{7}/.test(summary.phone)))
+                        summary.phone = live.phone;
+                }
+            }
+        };
         this.broadcastMonitor({ type: 'call_started', call: summary, status: this.getStatus() });
         const addTranscript = (role, content) => {
             const entry = { ts: new Date().toISOString(), role, content };
             transcript.push(entry);
             this.broadcastMonitor({ type: 'call_transcript', callId, ...entry });
         };
+        // Live listening: bot frames as they are sent, caller audio as it arrives.
+        opts.hooks.onFramePlayed = (frame) => this.emitListen(callId, 2, frame);
+        this.listenNotes.set(callId, (line) => addTranscript('system', line));
         const updateState = (nextState) => {
             summary.state = nextState;
             summary.turns = turns;
@@ -1032,24 +1585,79 @@ class VicidialBridgeService {
             if (transferExecuted || closed)
                 return;
             transferExecuted = true;
+            updateState('transferring');
             transferCompletion = new Promise((resolve) => { resolveTransferCompletion = resolve; });
-            const xferType = campaign?.xferType || 'ingroup';
-            const xferTarget = campaign?.xferTarget || 'DEFAULTINGROUP';
+            const rawXferType = campaign?.xferType || 'ingroup';
+            const xferTarget = String(campaign?.xferTarget || 'DEFAULTINGROUP').trim();
+            // Numeric transfer targets (e.g. 8200) are dialplan extensions, never in-groups.
+            const xferType = rawXferType === 'ingroup' && /^\d{2,15}$/.test(xferTarget) ? 'extension' : rawXferType;
             let xferOk = false;
             let detail = '';
-            if (parsedCaller.isVicidialCallId && parsedCaller.callerCode) {
-                const raRes = await viciClient.transferRemoteAgentCall({
-                    callerCode: parsedCaller.callerCode,
+            const hadLeadBeforeResolve = Boolean(summary.leadId);
+            if (hasLiveViciCallId || parsedCaller.isRingAgent) {
+                await resolveLiveRemoteAgentUser();
+            }
+            // If leadId was just discovered from agent_status on an on-hook RINGAGENT
+            // call, ensure the lead status + closer notes are written before transfer.
+            if (!hadLeadBeforeResolve && summary.leadId) {
+                await viciClient.updateLeadDisposition({
+                    leadId: summary.leadId,
+                    phone: summary.phone,
+                    status: disposition || 'XFER',
+                    notes: `[AI Qualified] ${args.reason || 'Verified lead ready for closer'}`,
+                }).catch(() => { });
+            }
+            if (hasLiveViciCallId && liveCallerCode) {
+                let raRes = await viciClient.transferRemoteAgentCall({
+                    callerCode: liveCallerCode,
                     remoteAgentUser,
                     xferType,
                     xferTarget,
                     status: disposition || 'XFER',
                 });
+                // If callid_info reported an upstream fronter user instead of this
+                // verifier Remote Agent user, retry once with agent_status / base RA user.
+                if (!raRes.ok && resolved.remoteAgentUser && remoteAgentUser !== resolved.remoteAgentUser) {
+                    const fallbackRes = await viciClient.transferRemoteAgentCall({
+                        callerCode: liveCallerCode,
+                        remoteAgentUser: resolved.remoteAgentUser,
+                        xferType,
+                        xferTarget,
+                        status: disposition || 'XFER',
+                    });
+                    if (fallbackRes.ok) {
+                        remoteAgentUser = resolved.remoteAgentUser;
+                        summary.remoteAgentUser = remoteAgentUser;
+                        raRes = fallbackRes;
+                    }
+                }
+                // One more try with a fresh agent_status lookup. The first attempt can hit a stale line or call id
+                // (the remote agent line moves while the bot talks); the retry re-resolves both before giving up.
+                if (!raRes.ok) {
+                    const firstFailure = raRes.responseText;
+                    await new Promise((resolve) => setTimeout(resolve, 700));
+                    if (!closed) {
+                        await resolveLiveRemoteAgentUser(true);
+                        const retryRes = await viciClient.transferRemoteAgentCall({
+                            callerCode: liveCallerCode,
+                            remoteAgentUser,
+                            xferType,
+                            xferTarget,
+                            status: disposition || 'XFER',
+                        });
+                        addTranscript('system', `VICIdial transfer retry ${retryRes.ok ? 'succeeded' : 'failed'} (first try: ${firstFailure}${retryRes.ok ? '' : `; retry: ${retryRes.responseText}`})`);
+                        raRes = retryRes.ok ? retryRes : { ...retryRes, responseText: `${firstFailure}; retry: ${retryRes.responseText}` };
+                    }
+                }
                 xferOk = raRes.ok;
-                detail = raRes.responseText;
+                detail = `VICIdial: ${raRes.responseText}`;
             }
-            // Fallback to Asterisk AMI Redirect when channel is known and call wasn't a Remote Agent leg
-            if (!xferOk && channel) {
+            // Fallback to Asterisk AMI Redirect when channel is known and call wasn't a Remote Agent leg.
+            // An in-group name is not a dialplan extension, so AMI cannot route to it: skip instead of misreporting.
+            if (!xferOk && channel && xferType === 'ingroup') {
+                detail = `${detail ? `${detail}; ` : ''}AMI skipped (an in-group target needs the dialer's agent API)`;
+            }
+            if (!xferOk && channel && xferType !== 'ingroup') {
                 const amiRes = await amiClient.redirectChannel({
                     channel,
                     exten: xferTarget,
@@ -1063,14 +1671,37 @@ class VicidialBridgeService {
                     responseText: `${amiRes.response}: ${amiRes.message}`,
                 });
                 xferOk = amiRes.ok;
-                detail = amiRes.message;
+                detail = `${detail ? `${detail}; ` : ''}AMI: ${amiRes.message}`;
+            }
+            // Last resort: ask the dialer over the SIP call itself (no extra port needed).
+            // Only for a dialplan extension target, and only when the console option is on.
+            if (!xferOk && xferType === 'extension' && opts.hooks.referTransport && (0, db_1.getConsoleState)().vici.sipReferFallback !== false) {
+                const referRes = await opts.hooks.referTransport(xferTarget);
+                viciClient.auditLog.push({
+                    ts: new Date().toISOString(),
+                    api: 'sip',
+                    fn: 'REFER',
+                    urlOrAction: `SIP REFER -> ${xferTarget}`,
+                    ok: referRes.ok,
+                    responseText: referRes.message,
+                });
+                detail = referRes.ok ? `SIP REFER accepted (${referRes.message})` : `${detail ? `${detail}; ` : ''}SIP REFER failed: ${referRes.message}`;
+                xferOk = referRes.ok;
             }
             if (xferOk) {
                 transferredTo = `${xferType}:${xferTarget}`;
                 this.stats.completedTransfers += 1;
+                this.stats.lastError = null;
                 addTranscript('system', `Transferred caller to ${transferredTo} (${detail})`);
             }
             else {
+                (0, alerts_1.raiseAlert)({
+                    kind: 'transfer_failed',
+                    severity: 'critical',
+                    title: `Transfer to ${xferTarget} failed`,
+                    detail: `A qualified caller could not be sent to the closer. ${detail || 'No reason given.'}`,
+                    key: `transfer_failed:${xferType}:${xferTarget}`,
+                });
                 // Apply campaign fallback (e.g. "Dispo CALLBK") so no qualified lead is dropped silently
                 const fallbackCodeMatch = /dispo\s+([A-Z0-9_]{2,6})/i.exec(campaign.fallback || '');
                 const fbCode = fallbackCodeMatch ? fallbackCodeMatch[1].toUpperCase() : 'CALLBK';
@@ -1090,10 +1721,10 @@ class VicidialBridgeService {
                     addTranscript('system', `Transfer failed (${detail}); fallback disposition ${fbCode} ${fallbackUpdate.ok ? 'was accepted' : 'was NOT accepted'} by VICIdial.`);
                 }
             }
-            updateState('transferred');
+            updateState(xferOk ? 'transferred' : 'transfer_failed');
             resolveTransferCompletion?.();
             resolveTransferCompletion = null;
-            finalizeSession('transferred_to_closer');
+            finalizeSession(xferOk ? 'transferred_to_closer' : 'transfer_failed');
         };
         const finalizeSession = async (reason) => {
             if (closed)
@@ -1115,30 +1746,76 @@ class VicidialBridgeService {
                 clearTimeout(speechDrainTimer);
                 speechDrainTimer = null;
             }
+            for (const t of callLimitTimers)
+                clearTimeout(t);
+            if (transferIntentTimer) {
+                clearTimeout(transferIntentTimer);
+                transferIntentTimer = null;
+            }
+            callLimitTimers.length = 0;
             openingGate?.cancel();
             openingGate = null;
-            if (dgWs && (dgWs.readyState === ws_1.default.OPEN || dgWs.readyState === ws_1.default.CONNECTING)) {
+            if (screening && !screeningDecided)
+                screening.session.cancel(`Call ended during screening (${reason})`);
+            if (agentWs && (agentWs.readyState === ws_1.default.OPEN || agentWs.readyState === ws_1.default.CONNECTING)) {
                 try {
-                    dgWs.close(1000, reason);
+                    agentWs.close(1000, reason);
                 }
                 catch { }
             }
             // Do not race a HANGUP ahead of an in-flight EXTENSIONTRANSFER when the
             // mock/transport closes immediately after requesting the transfer.
-            if (transferCompletion && reason !== 'transferred_to_closer') {
+            if (transferCompletion && reason !== 'transferred_to_closer' && reason !== 'transfer_failed') {
                 await Promise.race([transferCompletion, new Promise((resolve) => setTimeout(resolve, 12000))]);
             }
             opts.hooks.hangupTransport();
-            // Release Remote Agent call slot via ra_call_control HANGUP if call was NOT transferred
-            if (!transferredTo && parsedCaller.isVicidialCallId && parsedCaller.callerCode) {
-                await viciClient
+            if (hasLiveViciCallId || parsedCaller.isRingAgent) {
+                await resolveLiveRemoteAgentUser();
+            }
+            else {
+                await awaitAgentUser();
+            }
+            // Screened as not a person: the screening module sends the status once,
+            // retries, frees the remote-agent slot and reads the status back.
+            if (screeningNonHuman && hasLiveViciCallId && liveCallerCode) {
+                await (0, screening_1.sendScreeningDisposition)({
+                    callId,
+                    campaignId: campaign.id,
+                    campaignViciId: campaign.viciCampaign || '',
+                    leadId: summary.leadId || '',
+                    callerCode: liveCallerCode,
+                    remoteAgentUser,
+                    phone: summary.phone || '',
+                    nativeAmd: screening?.nativeAmd || { status: 'NONE', cause: '', authenticated: false },
+                    decision: screeningNonHuman.decision,
+                    status: screeningNonHuman.status,
+                    client: viciClient,
+                }, (line) => transcript.push({ ts: new Date().toISOString(), role: 'system', content: line })).catch((err) => {
+                    transcript.push({ ts: new Date().toISOString(), role: 'system', content: `Screening disposition error: ${err?.message || 'unknown'}` });
+                });
+            }
+            else if (!transferredTo && hasLiveViciCallId && liveCallerCode) {
+                // Release Remote Agent call slot via ra_call_control HANGUP if call was NOT transferred
+                const hu = await viciClient
                     .hangupRemoteAgentCall({
-                    callerCode: parsedCaller.callerCode,
+                    callerCode: liveCallerCode,
                     remoteAgentUser,
                     status: disposition || 'NA',
                 })
-                    .catch(() => { });
+                    .catch(() => ({ ok: false, responseText: '' }));
+                if (!hu.ok && resolved.remoteAgentUser && remoteAgentUser !== resolved.remoteAgentUser) {
+                    await viciClient
+                        .hangupRemoteAgentCall({
+                        callerCode: liveCallerCode,
+                        remoteAgentUser: resolved.remoteAgentUser,
+                        status: disposition || 'NA',
+                    })
+                        .catch(() => { });
+                }
             }
+            // Listening ends with the call, and each stop is recorded before the call record is saved.
+            this.closeListeners(callId, reason);
+            opts.hooks.onFramePlayed = null;
             let savedRec = null;
             try {
                 savedRec = recorder.finalizeAndSave(callId);
@@ -1155,7 +1832,7 @@ class VicidialBridgeService {
                 id: callId,
                 transport: opts.transport,
                 exten,
-                callerCode: parsedCaller.callerCode || '(direct)',
+                callerCode: liveCallerCode || parsedCaller.callerCode || '(direct)',
                 leadId: summary.leadId,
                 phone: summary.phone || '',
                 campaignId: campaign?.id || null,
@@ -1195,23 +1872,98 @@ class VicidialBridgeService {
                 status: this.getStatus(),
             });
         };
+        // Hard per-call time limit (campaign.maxCallSec, default 70 s) so callers who
+        // stall or play with the bot cannot hold a line and VoIP minutes:
+        //   limit-20s: instruct the bot to transfer now if qualified, otherwise close
+        //   limit-6s : speak a closing line and hang up after it
+        //   limit    : hang up
+        // A transfer that is already underway is never cut off.
+        const callLimitMs = (0, call_limit_1.callLimitMsForCampaign)(campaign);
+        if (callLimitMs > 0) {
+            const transferUnderway = () => Boolean(transferRequested || pendingTransferArgs || transferCompletion || transferExecuted || transferredTo || transferIntentActive());
+            const plan = (0, call_limit_1.callLimitSchedule)(callLimitMs);
+            const elapsed = () => Date.now() - startedAtMs;
+            const at = (ms, fn) => callLimitTimers.push(setTimeout(fn, Math.max(0, ms - elapsed())));
+            at(plan.wrapUpAtMs, () => {
+                if (closed || transferUnderway())
+                    return;
+                addTranscript('system', `Call time limit: ${Math.round((callLimitMs - plan.wrapUpAtMs) / 1000)}s left, wrap-up instruction sent to the bot`);
+                if (agentWs && agentWs.readyState === ws_1.default.OPEN) {
+                    agentWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: (0, call_limit_1.callLimitWrapUpPrompt)(Math.round((callLimitMs - plan.wrapUpAtMs) / 1000)) }));
+                }
+            });
+            at(plan.closingAtMs, () => {
+                if (closed || transferUnderway() || awaitingHangupAfterSpeech)
+                    return;
+                awaitingHangupAfterSpeech = true;
+                addTranscript('system', 'Call time limit: closing line spoken, hanging up after it');
+                if (agentWs && agentWs.readyState === ws_1.default.OPEN) {
+                    agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message: call_limit_1.CALL_LIMIT_CLOSING_LINE }));
+                }
+            });
+            at(callLimitMs, () => {
+                if (closed || transferUnderway())
+                    return;
+                addTranscript('system', `Call time limit of ${Math.round(callLimitMs / 1000)}s reached, call ended`);
+                finalizeSession('max_call_duration').catch(() => { });
+            });
+            // Absolute backstop even while a transfer is in flight.
+            at(callLimitMs + 25000, () => {
+                if (closed || transferredTo)
+                    return;
+                finalizeSession('max_call_duration').catch(() => { });
+            });
+        }
         this.activeSessionClosers.set(callId, finalizeSession);
         this.activeSessionTransferrers.set(callId, async (reason) => {
             if (!disposition)
                 disposition = 'XFER';
             await executeTransferAction({ reason });
         });
-        // Boot async lead hydration -> Deepgram Voice Agent 8kHz session
+        if ((0, screening_1.isScreeningEnabled)()) {
+            try {
+                screening = (0, screening_1.startCallScreening)({
+                    callerCode: parsedCaller.callerCode || '',
+                    phone: parsedCaller.phone || '',
+                    amdHeader: opts.amdHeader || opts.preCall?.amd || '',
+                    amdSignature: opts.amdSignature || opts.preCall?.amdSig || '',
+                    playAudio: (pcm8k) => {
+                        if (closed)
+                            return;
+                        recorder.recordBotPcm8k(pcm8k);
+                        opts.hooks.enqueueBotPcm8k(pcm8k);
+                    },
+                    log: (line) => addTranscript('system', line),
+                });
+                updateState('screening');
+            }
+            catch (err) {
+                // Fail closed: if screening cannot start, the call is not handed to the bot.
+                screening = null;
+                screeningNonHuman = { status: 'NA', decision: { outcome: 'UNCERTAIN', reason: `Screening could not start: ${err?.message || 'error'}`, decidedAtMs: 0, evidence: {} } };
+            }
+        }
+        // Boot async lead hydration -> own voice engine 8kHz session
         (async () => {
+            if (screeningNonHuman) {
+                addTranscript('system', `✗ ${screeningNonHuman.decision.reason}; call ended without starting the bot`);
+                disposition = screeningNonHuman.status;
+                await finalizeSession('screening_error');
+                return;
+            }
             let hydratedLead;
             try {
-                hydratedLead = opts.preCall
-                    ? await opts.preCall.leadPromise
-                    : await viciClient.fetchLeadInfo({
-                        leadId: parsedCaller.leadId,
-                        phone: parsedCaller.phone,
-                        campaignId: campaign?.viciCampaign,
-                    });
+                if (parsedCaller.isRingAgent && !summary.leadId) {
+                    await resolveLiveRemoteAgentUser();
+                }
+                hydratedLead =
+                    opts.preCall && !parsedCaller.isRingAgent
+                        ? await opts.preCall.leadPromise
+                        : await viciClient.fetchLeadInfo({
+                            leadId: summary.leadId || parsedCaller.leadId,
+                            phone: summary.phone || parsedCaller.phone,
+                            campaignId: campaign?.viciCampaign,
+                        });
             }
             catch {
                 hydratedLead = {
@@ -1234,6 +1986,79 @@ class VicidialBridgeService {
                     sourceApi: 'fallback',
                 };
             }
+            // One transfer path for both the bot's transfer_to_live_agent call and the
+            // bridge completing a transfer the bot announced but did not call.
+            const scheduleTransfer = async (rawArgs, onSanitized) => {
+                let args = rawArgs;
+                const allowedCodes = (0, settings_builder_1.allowedCampaignDispositionCodes)(campaign);
+                const transferDisposition = disposition || 'XFER';
+                const sanitized = conversationMemory.sanitizeTransferArgs(args);
+                const qualificationBlockers = conversationMemory.qualificationBlockers(campaign);
+                if (qualificationBlockers.length) {
+                    return { ok: false, error: `Transfer blocked: ${qualificationBlockers.join(' ')} No transfer was scheduled.`, ...(sanitized.omitted.length ? { omitted_unverified_fields: sanitized.omitted } : {}), ...(sanitized.corrected.length ? { corrected_fields: sanitized.corrected } : {}) };
+                }
+                else if (transferDisposition !== 'XFER' || !allowedCodes.includes('XFER')) {
+                    return { ok: false, error: `Transfer requires the allowed XFER disposition for selected campaign ${campaign.viciCampaign}; current disposition is ${transferDisposition}. No transfer was scheduled.` };
+                }
+                else {
+                    transferRequested = true;
+                    if (!disposition)
+                        disposition = 'XFER';
+                    args = sanitized.args;
+                    onSanitized?.(args);
+                    const reason = String(args.reason || 'Qualified & interested lead');
+                    const metaParts = [
+                        args.prospect_name ? `Name:${args.prospect_name}` : hydratedLead.first_name ? `Name:${hydratedLead.first_name}` : '',
+                        args.confirmed_age ? `Age:${args.confirmed_age}` : '',
+                        args.medicare_status ? `Medicare:${args.medicare_status}` : '',
+                        args.hook_type ? `Hook:${args.hook_type}` : '',
+                    ].filter(Boolean);
+                    const noteSummary = `[AI Qualified${metaParts.length ? ' | ' + metaParts.join(' | ') : ''}] ${reason}`;
+                    // Push structured metadata into vicidial_list BEFORE transfer so closer screen-pop shows Name, Age, Medicare Status & Hook Type!
+                    const notesUpdate = await viciClient.updateLeadDisposition({
+                        leadId: summary.leadId,
+                        phone: summary.phone,
+                        status: disposition,
+                        notes: noteSummary,
+                    });
+                    pendingTransferArgs = {
+                        reason,
+                        prospect_name: args.prospect_name || hydratedLead.first_name || undefined,
+                        confirmed_age: args.confirmed_age,
+                        medicare_status: args.medicare_status,
+                        hook_type: args.hook_type,
+                    };
+                    if (deferredActionTimer)
+                        clearTimeout(deferredActionTimer);
+                    deferredActionTimer = setTimeout(() => {
+                        if (pendingTransferArgs) {
+                            const p = pendingTransferArgs;
+                            pendingTransferArgs = null;
+                            executeTransferAction(p).catch(() => { });
+                        }
+                    }, 9000);
+                    return {
+                        ok: true,
+                        ...(sanitized.omitted.length ? { omitted_unverified_fields: sanitized.omitted } : {}),
+                        ...(sanitized.corrected.length ? { corrected_fields: sanitized.corrected } : {}),
+                        transfer_scheduled: `${campaign?.xferType || 'ingroup'}:${campaign?.xferTarget || 'DEFAULTINGROUP'}`,
+                        closer_screen_pop_notes_saved: notesUpdate.ok,
+                        metadata_passed: {
+                            prospect_name: args.prospect_name || hydratedLead.first_name || null,
+                            confirmed_age: args.confirmed_age || null,
+                            medicare_status: args.medicare_status || null,
+                            hook_type: args.hook_type || null,
+                        },
+                    };
+                }
+            };
+            autoTransfer = async (reason) => {
+                if ((0, call_limit_1.callerDeclined)(conversationMemory.lastUserText())) {
+                    return { ok: false, error: 'caller declined', blockers: ['The caller did not agree to be connected. Do not transfer; respect their answer and close politely or ask once if they would like to speak with the specialist.'] };
+                }
+                const payload = await scheduleTransfer({ reason });
+                return { ok: Boolean(payload.ok), error: String(payload.error || ''), blockers: conversationMemory.qualificationBlockers(campaign) };
+            };
             if (closed)
                 return;
             if (hydratedLead.lead_id)
@@ -1241,36 +2066,106 @@ class VicidialBridgeService {
             if (hydratedLead.phone_number)
                 summary.phone = hydratedLead.phone_number;
             addTranscript('system', `Connected ${opts.transport.toUpperCase()} call (CID: ${parsedCaller.callerCode || 'direct'}, Lead #${summary.leadId || 'n/a'} ${hydratedLead.first_name || ''} ${hydratedLead.state || ''} via ${hydratedLead.sourceApi})`);
-            const dgKey = (0, env_store_1.getSecret)('DEEPGRAM_API_KEY');
-            const customAgentUrl = (process.env.DEEPGRAM_AGENT_URL || '').trim();
-            const targetUrl = customAgentUrl || 'wss://agent.deepgram.com/v1/agent/converse';
-            if (!dgKey && !customAgentUrl) {
-                this.stats.lastError = 'Missing DEEPGRAM_API_KEY for live VICIdial call';
-                addTranscript('system', '✗ Missing DEEPGRAM_API_KEY — ending call');
-                await finalizeSession('missing_deepgram_key');
+            if (screening) {
+                const decision = await screening.session.result;
+                screeningDecided = true;
+                const finishInput = {
+                    callId,
+                    campaignId: campaign.id,
+                    campaignViciId: campaign.viciCampaign || '',
+                    leadId: summary.leadId || '',
+                    callerCode: parsedCaller.callerCode || '',
+                    remoteAgentUser,
+                    phone: summary.phone || '',
+                    nativeAmd: screening.nativeAmd,
+                    decision,
+                };
+                if (closed) {
+                    // Caller hung up (or the transport dropped) during screening: record it, no extra disposition.
+                    (0, screening_1.recordScreeningDecision)({ ...finishInput, decision: { ...decision, outcome: 'UNCERTAIN' } }, (l) => addTranscript('system', l), '');
+                    return;
+                }
+                const status = (0, screening_1.recordScreeningDecision)(finishInput, (l) => addTranscript('system', l));
+                if (decision.outcome === 'HUMAN_CONFIRMED') {
+                    screenedHuman = true;
+                    addTranscript('system', `✓ Screening: person confirmed in ${(decision.decidedAtMs / 1000).toFixed(1)}s (${decision.reason}); starting the bot`);
+                }
+                else {
+                    screeningNonHuman = { status, decision };
+                    disposition = status;
+                    addTranscript('system', `Screening: ${decision.outcome} (${decision.reason}); ending the call with status ${status}`);
+                    await finalizeSession(`screening_${decision.outcome.toLowerCase()}`);
+                    return;
+                }
+            }
+            // Deepgram routes listen/think/speak through one key and one WebSocket;
+            // the default engine is the local own-agent started by the console.
+            const deepgramEngine = (0, deepgram_settings_1.isDeepgramEngineSelected)(state);
+            const targetUrl = deepgramEngine ? (0, deepgram_settings_1.deepgramAgentUrl)() : (process.env.VOICE_AGENT_URL || '').trim();
+            if (deepgramEngine && Object.keys((0, deepgram_settings_1.deepgramWsHeaders)()).length === 0) {
+                this.stats.lastError = 'DEEPGRAM_API_KEY is not configured, so the Deepgram voice engine cannot start';
+                addTranscript('system', '✗ DEEPGRAM_API_KEY is missing — ending call');
+                await finalizeSession('voice_engine_down');
                 return;
             }
-            selectedGreeting = (0, db_1.trySelectGreeting)(agent.id, agent.randomGreetingEnabled !== false, agent.greeting);
-            if (selectedGreeting) {
+            if (!targetUrl) {
+                this.stats.lastError = 'The voice engine is not running, so the call cannot start';
+                addTranscript('system', '✗ The voice engine is not running — ending call');
+                (0, alerts_1.raiseAlert)({ kind: 'provider_error', severity: 'critical', title: 'Voice engine is not running', detail: 'Calls cannot start until the console has started its voice engine. Restart the console.', key: 'provider_error:engine' });
+                await finalizeSession('voice_engine_down');
+                return;
+            }
+            // Resolve 1-to-many Line Persona under the parent agent (e.g. 10 sub-bots
+            // under Jessica sharing Jessica's master Medicare System Prompt, each with
+            // its own name, voice & persona style).
+            const baseRaNum = Number(resolved.remoteAgentUser);
+            const liveRaNum = Number(remoteAgentUser);
+            const hasExplicitOffset = Number.isInteger(baseRaNum) &&
+                Number.isInteger(liveRaNum) &&
+                liveRaNum >= baseRaNum &&
+                liveRaNum - baseRaNum < 100;
+            const rotIdx = this.linePersonaRotation.get(agent.id) || 0;
+            this.linePersonaRotation.set(agent.id, (rotIdx + 1) % 100000);
+            const resolvedLine = (0, line_personas_1.resolveAgentForLine)(agent, {
+                lineOffset: hasExplicitOffset && (liveRaNum > baseRaNum || agentUserResolvedFromVici) ? liveRaNum - baseRaNum : undefined,
+                rotationIndex: rotIdx,
+            });
+            const callAgent = resolvedLine.agent;
+            if (resolvedLine.persona) {
+                summary.agentName = `${agent.name} · ${resolvedLine.persona.name}`;
+                addTranscript('system', `Line Persona #${resolvedLine.persona.lineNumber}: ${resolvedLine.persona.name} (voice: ${resolvedLine.persona.voice || callAgent.tts.voice || 'global'})`);
+            }
+            const picked = (0, db_1.chooseOpeningLine)(callAgent);
+            selectedGreeting = picked ? (picked.row || { greeting_id: 'bot-list', persona: 'Bot greeting list', context: '', greeting_text: picked.line, tone: '' }) : null;
+            if (picked?.line) {
+                addTranscript('system', `Greeting picked from the bot's list: "${picked.line}"`);
+            }
+            else if (selectedGreeting) {
                 addTranscript('system', `Selected greeting #${selectedGreeting.greeting_id} (${selectedGreeting.persona}; ${selectedGreeting.context}; ${selectedGreeting.tone}).`);
             }
-            else if (agent.randomGreetingEnabled !== false) {
+            else if (callAgent.randomGreetingEnabled !== false) {
                 addTranscript('system', 'Greeting library unavailable; using the configured opening.');
             }
-            const rawSettings = (0, settings_builder_1.buildDeepgramSettings)(state, agent, campaign, {
-                forceClientSideWebhooks: true,
-                greetingText: selectedGreeting?.greeting_text,
-            });
+            const rawSettings = deepgramEngine
+                ? (0, deepgram_settings_1.buildDeepgramSettings)(state, callAgent, campaign, {
+                    forceClientSideWebhooks: true,
+                    greetingText: picked?.row?.greeting_text,
+                })
+                : (0, settings_builder_1.buildAgentSettings)(state, callAgent, campaign, {
+                    forceClientSideWebhooks: true,
+                    openingLine: picked?.line || '',
+                    greetingText: picked?.row?.greeting_text,
+                });
             // Telephony is strictly 8000 Hz linear16 mono in & out
             rawSettings.audio = {
                 input: { encoding: 'linear16', sample_rate: 8000 },
                 output: { encoding: 'linear16', sample_rate: 8000, container: 'none' },
             };
-            hydrateRealLeadIntoSettings(rawSettings, agent, campaign, hydratedLead);
+            hydrateRealLeadIntoSettings(rawSettings, callAgent, campaign, hydratedLead);
             let wireSettings;
             let openingText = '';
             try {
-                const prepared = (0, opening_1.prepareDelayedOpening)(interpolateEnvPlaceholders(rawSettings));
+                const prepared = (0, opening_1.prepareDelayedOpening)((0, env_store_1.interpolateProviderPlaceholders)(rawSettings), (0, opening_1.openingOptionsFor)(agent));
                 openingText = prepared.greeting;
                 wireSettings = prepared.settings;
             }
@@ -1282,9 +2177,12 @@ class VicidialBridgeService {
             }
             openingGate = (0, opening_1.createOpeningGate)({
                 greeting: openingText,
+                ...(0, opening_1.openingGateOptionsFor)(agent),
+                // Screening already heard the person say hello: greet right away.
+                ...(screenedHuman ? { waitForCaller: false } : {}),
                 sendOpening: (message) => {
-                    if (!closed && dgWs?.readyState === ws_1.default.OPEN) {
-                        dgWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
+                    if (!closed && agentWs?.readyState === ws_1.default.OPEN) {
+                        agentWs.send(JSON.stringify({ type: 'InjectAgentMessage', message }));
                     }
                 },
                 playAudio: (pcm8k) => {
@@ -1299,35 +2197,53 @@ class VicidialBridgeService {
                 },
                 onSendError: () => {
                     if (!closed)
-                        addTranscript('system', 'The configured opening could not be sent to Deepgram. Check the provider connection.');
+                        addTranscript('system', 'The configured opening could not be sent to the voice engine. Check the speech service and the language model.');
                 },
                 onOverflow: () => addTranscript('system', 'Early provider audio exceeded the opening buffer and was dropped.'),
             });
-            updateState('connecting_deepgram');
-            dgWs = new ws_1.default(targetUrl, {
+            updateState('connecting_voice');
+            agentWs = new ws_1.default(targetUrl, {
                 maxPayload: 4 * 1024 * 1024,
                 handshakeTimeout: 15000,
-                headers: dgKey ? { Authorization: `Token ${dgKey}` } : {},
                 family: 4,
+                ...(deepgramEngine ? { headers: (0, deepgram_settings_1.deepgramWsHeaders)() } : {}),
             });
-            dgWs.on('unexpected-response', (_req, res) => {
+            (0, usage_ledger_1.trackAgentConnection)(agentWs, 'phone_call', callId);
+            agentWs.on('unexpected-response', (_req, res) => {
                 let body = '';
                 res.on('data', (c) => (body += c.toString()));
                 res.on('end', () => {
-                    this.stats.lastError = `Deepgram HTTP ${res.statusCode}: ${body.slice(0, 180)}`;
+                    this.stats.lastError = `Voice engine HTTP ${res.statusCode}: ${body.slice(0, 180)}`;
+                    {
+                        const kind = (0, alerts_1.classifyProviderError)(`${res.statusCode} ${body}`);
+                        (0, alerts_1.raiseAlert)({
+                            kind,
+                            severity: 'critical',
+                            title: `The voice engine refused the connection (HTTP ${res.statusCode})`,
+                            detail: this.stats.lastError,
+                            key: `${kind}:http:${res.statusCode}`,
+                        });
+                    }
                     addTranscript('system', `✗ ${this.stats.lastError}`);
-                    finalizeSession(`deepgram_http_${res.statusCode}`);
+                    finalizeSession(`voice_http_${res.statusCode}`);
                 });
             });
-            dgWs.on('open', () => {
+            agentWs.on('open', () => {
                 keepAliveTimer = setInterval(() => {
-                    if (dgWs && dgWs.readyState === ws_1.default.OPEN && settingsApplied) {
-                        dgWs.send(JSON.stringify({ type: 'KeepAlive' }));
+                    if (agentWs && agentWs.readyState === ws_1.default.OPEN && settingsApplied) {
+                        agentWs.send(JSON.stringify({ type: 'KeepAlive' }));
                     }
                 }, 6000);
             });
             let suppressStaleBotAudio = false;
-            dgWs.on('message', async (raw, isBinary) => {
+            performBargeInFlush = () => {
+                // Instant barge-in flush on the AudioSocket / RTP queue + gate trailing TTS chunks.
+                suppressStaleBotAudio = true;
+                recorder.onBargeIn();
+                opts.hooks.bargeInFlush();
+                updateState('caller_speaking');
+            };
+            agentWs.on('message', async (raw, isBinary) => {
                 if (closed)
                     return;
                 if (isBinary) {
@@ -1347,7 +2263,7 @@ class VicidialBridgeService {
                 }
                 switch (evt.type) {
                     case 'Welcome': {
-                        dgWs?.send(JSON.stringify(wireSettings));
+                        agentWs?.send(JSON.stringify(wireSettings));
                         break;
                     }
                     case 'SettingsApplied': {
@@ -1359,18 +2275,18 @@ class VicidialBridgeService {
                         updateState('listening');
                         while (preSettingsAudioQueue.length > 0) {
                             const c = preSettingsAudioQueue.shift();
-                            if (dgWs?.readyState === ws_1.default.OPEN)
-                                dgWs.send(c, { binary: true });
+                            if (agentWs?.readyState === ws_1.default.OPEN)
+                                agentWs.send(c, { binary: true });
                         }
                         // 50ms @ 8kHz linear16 comfort-silence (800 bytes) if line goes quiet >250ms
                         const silence8k = Buffer.alloc(800, 0);
                         comfortSilenceTimer = setInterval(() => {
                             if (!closed &&
                                 settingsApplied &&
-                                dgWs &&
-                                dgWs.readyState === ws_1.default.OPEN &&
+                                agentWs &&
+                                agentWs.readyState === ws_1.default.OPEN &&
                                 Date.now() - lastCallerAudioAt > 250) {
-                                dgWs.send(silence8k, { binary: true });
+                                agentWs.send(silence8k, { binary: true });
                             }
                         }, 50);
                         break;
@@ -1378,11 +2294,10 @@ class VicidialBridgeService {
                     case 'UserStartedSpeaking': {
                         openingGate?.userStarted();
                         if (agent.behavior?.bargeIn !== 'off') {
-                            // Instant <20ms barge-in flush on Asterisk AudioSocket / RTP queue + gate trailing TTS chunks!
-                            suppressStaleBotAudio = true;
-                            recorder.onBargeIn();
-                            opts.hooks.bargeInFlush();
-                            updateState('caller_speaking');
+                            // Flush only when the caller's own audio is loud and long enough
+                            // for this bot's barge-in sensitivity (%); a cough or TV blip
+                            // no longer cuts the bot off.
+                            bargeInGate.onUserStartedSpeaking();
                         }
                         break;
                     }
@@ -1401,6 +2316,10 @@ class VicidialBridgeService {
                         else
                             conversationMemory.addAssistantText(content);
                         addTranscript(role, content);
+                        if (role === 'assistant' && !transferRequested && !transferIntentAt && (0, call_limit_1.announcesTransfer)(content)) {
+                            transferIntentAt = Date.now();
+                            addTranscript('system', 'Bot announced a transfer: call protected from the time limit until it completes');
+                        }
                         break;
                     }
                     case 'AgentThinking': {
@@ -1418,6 +2337,25 @@ class VicidialBridgeService {
                             if (closed)
                                 return;
                             updateState('listening');
+                            // Announced a transfer but did not call the function: complete it.
+                            if (transferIntentAt && !transferRequested && !transferIntentTimer && autoTransfer) {
+                                transferIntentTimer = setTimeout(async () => {
+                                    transferIntentTimer = null;
+                                    if (closed || transferRequested || !autoTransfer)
+                                        return;
+                                    const outcome = await autoTransfer('Bot told the caller it was connecting them');
+                                    if (outcome.ok) {
+                                        addTranscript('system', 'Transfer started by the bridge after the bot announced it');
+                                    }
+                                    else {
+                                        transferIntentAt = 0; // not protected any more; the bot must fix the gap first
+                                        addTranscript('system', `Announced transfer not started: ${outcome.error}`);
+                                        if (agentWs && agentWs.readyState === ws_1.default.OPEN && outcome.blockers.length) {
+                                            agentWs.send(JSON.stringify({ type: 'UpdatePrompt', prompt: (0, call_limit_1.transferBlockedPrompt)(outcome.blockers) }));
+                                        }
+                                    }
+                                }, Math.min(opts.hooks.pendingPlaybackMs() + call_limit_1.TRANSFER_INTENT_AUTOCOMPLETE_MS, 12000));
+                            }
                             if (!pendingTransferArgs && !awaitingHangupAfterSpeech)
                                 return;
                             // AgentAudioDone means the provider finished generating audio,
@@ -1435,7 +2373,9 @@ class VicidialBridgeService {
                                     pendingTransferArgs = null;
                                     executeTransferAction(args).catch(() => { });
                                 }
-                                else if (awaitingHangupAfterSpeech) {
+                                else if (awaitingHangupAfterSpeech && !(transferRequested && !transferExecuted)) {
+                                    // A transfer requested but not yet scheduled (VICIdial notes
+                                    // update in flight) owns the call; its own timer runs it.
                                     finalizeSession('bot_end_call').catch(() => { });
                                 }
                             };
@@ -1517,71 +2457,15 @@ class VicidialBridgeService {
                                 }
                             }
                             else if (fnItem.name === 'transfer_to_live_agent') {
-                                const allowedCodes = (0, settings_builder_1.allowedCampaignDispositionCodes)(campaign);
-                                const transferDisposition = disposition || 'XFER';
-                                const sanitized = conversationMemory.sanitizeTransferArgs(args);
-                                const qualificationBlockers = conversationMemory.qualificationBlockers(campaign);
-                                if (qualificationBlockers.length) {
-                                    resultPayload = { ok: false, error: `Transfer blocked: ${qualificationBlockers.join(' ')} No transfer was scheduled.`, ...(sanitized.omitted.length ? { omitted_unverified_fields: sanitized.omitted } : {}), ...(sanitized.corrected.length ? { corrected_fields: sanitized.corrected } : {}) };
-                                }
-                                else if (transferDisposition !== 'XFER' || !allowedCodes.includes('XFER')) {
-                                    resultPayload = { ok: false, error: `Transfer requires the allowed XFER disposition for selected campaign ${campaign.viciCampaign}; current disposition is ${transferDisposition}. No transfer was scheduled.` };
-                                }
-                                else {
-                                    if (!disposition)
-                                        disposition = 'XFER';
-                                    args = sanitized.args;
-                                    const reason = String(args.reason || 'Qualified & interested lead');
-                                    const metaParts = [
-                                        args.prospect_name ? `Name:${args.prospect_name}` : hydratedLead.first_name ? `Name:${hydratedLead.first_name}` : '',
-                                        args.confirmed_age ? `Age:${args.confirmed_age}` : '',
-                                        args.medicare_status ? `Medicare:${args.medicare_status}` : '',
-                                        args.hook_type ? `Hook:${args.hook_type}` : '',
-                                    ].filter(Boolean);
-                                    const noteSummary = `[AI Qualified${metaParts.length ? ' | ' + metaParts.join(' | ') : ''}] ${reason}`;
-                                    // Push structured metadata into vicidial_list BEFORE transfer so closer screen-pop shows Name, Age, Medicare Status & Hook Type!
-                                    const notesUpdate = await viciClient.updateLeadDisposition({
-                                        leadId: summary.leadId,
-                                        phone: summary.phone,
-                                        status: disposition,
-                                        notes: noteSummary,
-                                    });
-                                    pendingTransferArgs = {
-                                        reason,
-                                        prospect_name: args.prospect_name || hydratedLead.first_name || undefined,
-                                        confirmed_age: args.confirmed_age,
-                                        medicare_status: args.medicare_status,
-                                        hook_type: args.hook_type,
-                                    };
-                                    if (deferredActionTimer)
-                                        clearTimeout(deferredActionTimer);
-                                    deferredActionTimer = setTimeout(() => {
-                                        if (pendingTransferArgs) {
-                                            const p = pendingTransferArgs;
-                                            pendingTransferArgs = null;
-                                            executeTransferAction(p).catch(() => { });
-                                        }
-                                    }, 9000);
-                                    resultPayload = {
-                                        ok: true,
-                                        ...(sanitized.omitted.length ? { omitted_unverified_fields: sanitized.omitted } : {}),
-                                        ...(sanitized.corrected.length ? { corrected_fields: sanitized.corrected } : {}),
-                                        transfer_scheduled: `${campaign?.xferType || 'ingroup'}:${campaign?.xferTarget || 'DEFAULTINGROUP'}`,
-                                        closer_screen_pop_notes_saved: notesUpdate.ok,
-                                        metadata_passed: {
-                                            prospect_name: args.prospect_name || hydratedLead.first_name || null,
-                                            confirmed_age: args.confirmed_age || null,
-                                            medicare_status: args.medicare_status || null,
-                                            hook_type: args.hook_type || null,
-                                        },
-                                    };
-                                }
+                                resultPayload = await scheduleTransfer(args, (a) => { args = a; });
                             }
                             else if (fnItem.name === 'end_call') {
                                 awaitingHangupAfterSpeech = true;
                                 if (deferredActionTimer)
                                     clearTimeout(deferredActionTimer);
                                 deferredActionTimer = setTimeout(() => {
+                                    if (transferRequested && !transferExecuted)
+                                        return;
                                     finalizeSession('bot_end_call').catch(() => { });
                                 }, 9000);
                                 resultPayload = { ok: true, action: 'hangup_after_speech' };
@@ -1624,7 +2508,7 @@ class VicidialBridgeService {
                                 args,
                                 response: resultPayload,
                             });
-                            if (dgWs && dgWs.readyState === ws_1.default.OPEN) {
+                            if (agentWs && agentWs.readyState === ws_1.default.OPEN) {
                                 const respMsg = {
                                     type: 'FunctionCallResponse',
                                     id: fnItem.id,
@@ -1634,40 +2518,52 @@ class VicidialBridgeService {
                                 if (fnItem.thought_signature) {
                                     respMsg.thought_signature = fnItem.thought_signature;
                                 }
-                                dgWs.send(JSON.stringify(respMsg));
+                                agentWs.send(JSON.stringify(respMsg));
                             }
                         }
                         break;
                     }
                     case 'InjectionRefused': {
-                        addTranscript('system', 'Deepgram declined an injected message while a turn was active; playback was not confirmed.');
+                        addTranscript('system', 'The voice engine declined an injected message while a turn was active; playback was not confirmed.');
                         break;
                     }
                     case 'Warning': {
-                        addTranscript('system', `Deepgram warning ${evt.code || 'WARNING'}: ${evt.description || evt.message || 'No details provided.'}`);
+                        addTranscript('system', `Voice engine warning ${evt.code || 'WARNING'}: ${evt.description || evt.message || 'No details provided.'}`);
                         break;
                     }
                     case 'Error': {
                         this.stats.lastError = `${evt.code || 'DG_ERROR'}: ${evt.description || JSON.stringify(evt)}`;
-                        addTranscript('system', `✗ Deepgram Error: ${this.stats.lastError}`);
-                        await finalizeSession('deepgram_error');
+                        {
+                            const kind = (0, alerts_1.classifyProviderError)(this.stats.lastError);
+                            (0, alerts_1.raiseAlert)({
+                                kind,
+                                severity: kind === 'llm_overload' ? 'warning' : 'critical',
+                                title: kind === 'llm_overload' ? 'Speech or AI provider is overloaded' : 'Speech or AI provider error',
+                                detail: this.stats.lastError,
+                                key: `${kind}:${evt.code || 'DG_ERROR'}`,
+                            });
+                        }
+                        addTranscript('system', `✗ Voice engine error: ${this.stats.lastError}`);
+                        await finalizeSession('voice_engine_error');
                         break;
                     }
                     default:
                         break;
                 }
             });
-            dgWs.on('close', () => {
+            agentWs.on('close', () => {
                 if (!closed)
-                    finalizeSession('deepgram_closed').catch(() => { });
+                    finalizeSession('voice_engine_closed').catch(() => { });
             });
-            dgWs.on('error', (err) => {
+            agentWs.on('error', (err) => {
                 this.stats.lastError = err.message;
+                (0, alerts_1.raiseAlert)({ kind: 'provider_error', severity: 'critical', title: 'Voice engine connection error', detail: err.message, key: 'provider_error:ws' });
                 if (!closed)
-                    finalizeSession('deepgram_ws_error').catch(() => { });
+                    finalizeSession('voice_engine_ws_error').catch(() => { });
             });
         })().catch((err) => {
             this.stats.lastError = `Bridge session failed: ${err?.message || 'unknown error'}`;
+            (0, alerts_1.raiseAlert)({ kind: 'bridge_error', severity: 'critical', title: 'A call failed inside the bridge', detail: this.stats.lastError, key: 'bridge_error:session' });
             void finalizeSession('bridge_session_error').catch(() => { });
         });
         return {
@@ -1676,23 +2572,33 @@ class VicidialBridgeService {
                     return;
                 lastCallerAudioAt = Date.now();
                 recorder.recordCallerPcm8k(pcm8k);
+                this.emitListen(callId, 1, pcm8k);
+                // During screening caller audio goes only to the screening engine,
+                // never to the bot (nothing may start the conversation early).
+                if (screening && !screeningDecided) {
+                    screening.session.pushAudio(pcm8k);
+                    return;
+                }
+                if (screening && !screenedHuman)
+                    return;
+                bargeInGate.onCallerAudio(pcm8k);
                 if (!settingsApplied) {
                     if (preSettingsAudioQueue.length < 40) {
                         preSettingsAudioQueue.push(Buffer.from(pcm8k));
                     }
                     return;
                 }
-                if (dgWs && dgWs.readyState === ws_1.default.OPEN) {
-                    dgWs.send(pcm8k, { binary: true });
+                if (agentWs && agentWs.readyState === ws_1.default.OPEN) {
+                    agentWs.send(pcm8k, { binary: true });
                 }
             },
             onCallerDtmf: (digit) => {
                 if (closed)
                     return;
                 addTranscript('system', `Caller pressed keypad DTMF '${digit}'`);
-                if (settingsApplied && dgWs && dgWs.readyState === ws_1.default.OPEN) {
+                if (settingsApplied && agentWs && agentWs.readyState === ws_1.default.OPEN) {
                     openingGate?.userTurn();
-                    dgWs.send(JSON.stringify({
+                    agentWs.send(JSON.stringify({
                         type: 'InjectUserMessage',
                         content: `[Caller pressed keypad digit ${digit}]`,
                     }));

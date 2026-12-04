@@ -365,7 +365,7 @@ body {
   min-height: 100vh;
   background: var(--bg);
   color: var(--tx);
-  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--ui-font);
   font-size: 13.8px;
   line-height: 1.52;
   letter-spacing: -0.006em;
@@ -392,8 +392,6 @@ body {
   background: var(--ac);
 }
 
-}
-
 /* ============================================================================
    STRATEGIC 3-ZONE PRECISION COMMAND HEADER & MICRO-ANIMATIONS
    ============================================================================ */
@@ -409,12 +407,51 @@ header.console-header {
   gap: 14px;
   min-height: 62px;
   padding: 8px 18px;
-  background: var(--sf);
+  /* Aurora mesh: theme accents wash in from both edges, surface in the middle. */
+  background:
+    radial-gradient(420px 90px at 8% 50%, color-mix(in srgb, var(--ac) 16%, transparent), transparent 70%),
+    radial-gradient(420px 90px at 92% 50%, color-mix(in srgb, var(--ac-2) 16%, transparent), transparent 70%),
+    var(--sf);
   border-bottom: 1px solid var(--bd);
   box-shadow:
     0 1px 0 var(--spec-top) inset,
     0 8px 30px -10px rgba(0, 0, 0, 0.34);
   transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+/* Soft halo behind the centered logo. */
+header .header-brand {
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--ac) 38%, transparent));
+}
+
+/* Decorative live soundwave bars (right zone). Pure CSS, no data. */
+.hdr-waves {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  opacity: 0.9;
+}
+.hdr-waves i {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--ac-2), var(--ac));
+  animation: hdrWave 1.6s ease-in-out infinite;
+}
+.hdr-waves i:nth-child(1) { height: 8px; animation-delay: 0s; }
+.hdr-waves i:nth-child(2) { height: 16px; animation-delay: 0.15s; }
+.hdr-waves i:nth-child(3) { height: 22px; animation-delay: 0.3s; }
+.hdr-waves i:nth-child(4) { height: 14px; animation-delay: 0.45s; }
+.hdr-waves i:nth-child(5) { height: 20px; animation-delay: 0.6s; }
+.hdr-waves i:nth-child(6) { height: 10px; animation-delay: 0.75s; }
+.hdr-waves i:nth-child(7) { height: 6px; animation-delay: 0.9s; }
+@keyframes hdrWave {
+  0%, 100% { transform: scaleY(0.55); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hdr-waves i { animation: none; }
 }
 
 /* Animated luminous horizon hairline along bottom of header */
@@ -530,7 +567,7 @@ header::after {
 }
 
 .brand h1 {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 15px;
   font-weight: 700;
   line-height: 1.15;
@@ -811,6 +848,18 @@ header::after {
 /* ============================================================================
    SIDE COLLAPSIBLE CONTROL PANEL & APP SHELL
    ============================================================================ */
+
+/* The desktop toggle lives in the side-rail footer utility row. Phones keep a
+   header opener because the rail itself slides off-canvas there. */
+.rail-toggle-btn.rail-toggle-mobile {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .rail-toggle-btn.rail-toggle-mobile {
+    display: inline-flex;
+  }
+}
 
 .rail-toggle-btn {
   width: 36px;
@@ -1239,7 +1288,7 @@ nav.side-nav .nav-item.on .nav-live-dot {
   max-width: 192px;
   display: inline-flex;
   align-items: center;
-  font-family: "JetBrains Mono", "Plus Jakarta Sans", monospace;
+  font-family: var(--ui-font);
   font-size: 11.2px;
   font-weight: 600;
   color: var(--mu);
@@ -1499,7 +1548,7 @@ main > .card:nth-child(2) {
 
 .card h2,
 .studio-sec-title {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 11.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -1592,14 +1641,14 @@ textarea:focus {
 textarea {
   min-height: 102px;
   resize: vertical;
-  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--ui-font);
   font-size: 12.3px;
   line-height: 1.55;
 }
 
 code,
 pre {
-  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--ui-font);
 }
 
 code {
@@ -1632,8 +1681,19 @@ pre {
 .row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 4px 14px;
+  align-items: start;
 }
+
+/* Settings fields: label + control are one grid item, and rows reflow when a
+   panel is too narrow for every column instead of squeezing the controls. */
+.row:has(> .fld),
+.row:has(> div > label) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+.fld { display: flex; flex-direction: column; min-width: 0; }
+.fld > label { overflow-wrap: anywhere; }
+.fld > input, .fld > select, .fld > textarea { width: 100%; max-width: 100%; }
 
 .r3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1779,7 +1839,7 @@ pre {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: "Space Grotesk", sans-serif;
+  font-family: var(--ui-font);
   font-weight: 700;
   font-size: 14px;
   flex-shrink: 0;
@@ -1808,7 +1868,7 @@ pre {
 }
 
 .vid {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-family: var(--ui-font);
   font-size: 11.2px;
   color: var(--mu);
   word-break: break-all;
@@ -1907,7 +1967,7 @@ audio {
 }
 
 .kpi-val {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-variant-numeric: tabular-nums;
   font-size: 15.5px;
   font-weight: 700;
@@ -2121,7 +2181,7 @@ audio {
 }
 
 .theme-hero-kicker {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -2130,7 +2190,7 @@ audio {
 }
 
 .theme-hero-title {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -2194,7 +2254,7 @@ audio {
 }
 
 .theme-loader-kicker {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10.5px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -2239,7 +2299,7 @@ audio {
 }
 
 .theme-loader-status {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.2em;
@@ -2266,7 +2326,7 @@ audio {
 }
 
 .modal h3 {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   margin: 0;
   font-size: 17.5px;
   letter-spacing: -0.02em;
@@ -2303,7 +2363,7 @@ audio {
 }
 
 .theme-sys-kicker {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 9.8px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -2374,7 +2434,7 @@ audio {
 }
 
 .theme-motif-badge {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 9.8px;
   color: var(--tx);
   background: var(--ac-soft);
@@ -2578,7 +2638,7 @@ audio {
 }
 
 .ops-metric-val {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 15px;
   font-weight: 700;
   color: var(--tx);
@@ -2586,7 +2646,7 @@ audio {
 }
 
 .ops-metric-delta {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10px;
   font-weight: 600;
   color: var(--ok);
@@ -2655,7 +2715,7 @@ audio {
 }
 
 .sc-mod-tag {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 9.8px;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -2703,7 +2763,7 @@ audio {
 }
 
 .sc-tag {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 9.6px;
   color: var(--mu);
   background: var(--input-bg);
@@ -2732,7 +2792,7 @@ audio {
 
 /* Global Service Routing Card (Plug-Ins & Providers Studio) */
 .global-services-card h3 {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 15px;
   font-weight: 700;
   margin: 0 0 4px;
@@ -2983,7 +3043,7 @@ audio {
 }
 
 .cmd-eyebrow {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -3005,7 +3065,7 @@ audio {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 11px;
   font-weight: 600;
   padding: 3px 9px;
@@ -3026,7 +3086,7 @@ audio {
 }
 
 .cmd-sys-meta {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 11px;
   color: var(--mu);
   display: inline-flex;
@@ -3059,7 +3119,7 @@ audio {
 }
 
 .cmd-demo-url {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--tx);
@@ -3166,7 +3226,7 @@ audio {
 }
 
 .cmd-gauge-score {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 25px;
   font-weight: 800;
   line-height: 1;
@@ -3175,7 +3235,7 @@ audio {
 
 .cmd-gauge-grade {
   margin-top: 3px;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -3217,7 +3277,7 @@ audio {
 }
 
 .cmd-pillar-val {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10.5px;
   color: var(--mu);
   flex-shrink: 0;
@@ -3246,7 +3306,7 @@ audio {
   gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--bd);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 11px;
   color: var(--mu);
 }
@@ -3325,7 +3385,7 @@ audio {
 }
 
 .cmd-kpi-main {
-  font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  font-family: var(--ui-font);
   font-size: 20px;
   font-weight: 800;
   line-height: 1.12;
@@ -3353,7 +3413,7 @@ audio {
   margin-top: 2px;
   padding-top: 6px;
   border-top: 1px dashed var(--bd);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10px;
   color: var(--ac);
 }
@@ -3370,7 +3430,7 @@ audio {
 }
 
 .cmd-fleet-lbl {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -3424,7 +3484,7 @@ audio {
 }
 
 .cmd-fleet-ext {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 10px;
   color: var(--mu);
 }
@@ -3448,7 +3508,7 @@ audio {
   border-radius: 999px;
   background: var(--sf2);
   border: 1px solid var(--bd);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--ui-font);
   font-size: 11px;
   color: var(--tx);
   cursor: pointer;
@@ -3468,7 +3528,7 @@ audio {
    Keep theme accents, but share one solid surface system and one UI typeface.
    ============================================================================ */
 :root {
-  --ui-font: "Plus Jakarta Sans", Inter, "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --ui-font: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
 :root[data-theme] {
@@ -3494,6 +3554,9 @@ audio {
 body {
   background: var(--bg) !important;
   background-image: none !important;
+  /* Every live figure on this console is a number in a column. Tabular
+     figures keep them from shifting width as values tick. */
+  font-variant-numeric: tabular-nums;
 }
 
 
@@ -3723,6 +3786,9 @@ header::after {
 
 .readiness-issues { margin-top: 14px; padding: 12px; border: 1px solid var(--bd); border-radius: 10px; }
 .readiness-issues h2 { margin-top: 0; }
+
+/* Simplified dashboard score card (replaces gauge + KPI grid). */
+.cmd-score-card { margin-top: 14px; padding: 16px; border: 1px solid var(--bd); border-radius: 12px; background: var(--sf); }
 .readiness-issues .ck button,
 .readiness-issues .ck a.g { margin-left: 6px; padding: 3px 8px; font-size: 11px; }
 
@@ -3748,8 +3814,8 @@ header.console-header {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  min-height: 72px;
-  padding: 6px 14px;
+  min-height: 88px;
+  padding: 8px 16px;
 }
 
 .hdr-zone-left {
@@ -3772,12 +3838,8 @@ header.console-header {
 }
 
 .header-brand .brand-mark {
-  /* Logo is capped by height so it always fits the 72px header (60px art +
-     12px vertical padding); the 2688:864 banner would otherwise push the
-     header past its min-height. */
-  width: auto;
-  height: 60px;
-  max-width: 260px;
+  width: clamp(190px, 26vw, 300px);
+  height: auto;
   aspect-ratio: 2688 / 864;
   flex-shrink: 0;
   border-radius: 0;
@@ -3810,6 +3872,25 @@ a.fleet-bot-link:hover {
   padding: 10px;
   border-top: 1px solid var(--bd);
   background: var(--sf-solid);
+}
+
+/* Panel toggle shares the utility row with Theme, API Keys and Account.
+   It inherits .side-utility-btn sizing so all four line up exactly. */
+.side-rail-footer .rail-toggle-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 9px !important;
+}
+
+.side-rail-footer .rail-toggle-btn:hover {
+  /* No lift: neighbouring utilities stay put, so the row does not wobble. */
+  transform: none;
+}
+
+.side-rail-footer .rail-toggle-btn .btn-ico {
+  width: 17px;
+  height: 17px;
 }
 
 .side-utility-dock {
@@ -3904,6 +3985,12 @@ a.fleet-bot-link:hover {
 }
 
 .app-shell.rail-collapsed .side-utility-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+}
+
+.app-shell.rail-collapsed .side-rail-footer .rail-toggle-btn {
   width: 28px;
   height: 28px;
   min-width: 28px;
@@ -4141,9 +4228,8 @@ body.has-unsaved-changes .workspace-stage {
 
 @media (max-width: 520px) {
   .header-brand .brand-mark {
-    width: auto;
-    height: clamp(36px, 10vw, 44px);
-    max-width: 184px;
+    width: clamp(168px, 46vw, 224px);
+    height: auto;
   }
 
   .save-dock {
@@ -4162,3 +4248,78 @@ body.has-unsaved-changes .workspace-stage {
     max-width: none;
   }
 }
+
+/* Does it reach calls? meters (bot instructions / campaign rules) */
+.reach-meter { margin: 6px 0 10px; font-size: 12px; line-height: 1.5; }
+.reach-meter > div { padding: 2px 0; }
+.reach-ok { color: #2e7d32; }
+.reach-wn { color: #a15c00; }
+.reach-er { color: #c62828; }
+/* Smoke test panel */
+.smoke-panel { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--bd, rgba(0,0,0,.12)); border-radius: 12px; }
+.smoke-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.smoke-result { margin-top: 10px; font-size: 13px; }
+.smoke-result ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.smoke-result li { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; border-top: 1px solid var(--bd, rgba(0,0,0,.08)); line-height: 1.45; }
+.smoke-result li.smoke-group { display: block; margin-top: 8px; padding-top: 8px; font-weight: 700; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mu); }
+.smoke-ic { width: 14px; flex: none; font-weight: 700; }
+.smoke-ok .smoke-ic, .smoke-pass { color: #2e7d32; }
+.smoke-wn .smoke-ic { color: #a15c00; }
+.smoke-er .smoke-ic, .smoke-fail { color: #c62828; }
+.smoke-time { color: var(--mu); font-size: 11.5px; margin-left: 6px; }
+
+/* Grouped readiness blockers (VICIdial / Export) and grouped dashboard issues */
+.blocker-list details { margin-top: 6px; }
+.blocker-list summary { cursor: pointer; font-weight: 600; }
+.blocker-group { margin-top: 8px; }
+.blocker-group ul { margin: 3px 0 0; padding-left: 18px; }
+.blocker-group li { margin: 2px 0; }
+.ck-scopes { color: var(--mu); font-size: 11.5px; }
+
+/* Voice Lab: voice cloning */
+.vclone-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; margin-top: 8px; }
+.vclone-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 6px; }
+.vclone-file { cursor: pointer; display: inline-flex; align-items: center; }
+.vclone-list h3 { margin: 12px 0 6px; font-size: 13px; }
+.vclone-list h3 small { font-weight: 400; color: var(--mu); }
+.vclone-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--bd, rgba(0,0,0,.08)); }
+.vclone-lib { max-height: 360px; overflow-y: auto; padding-right: 4px; }
+.vclone-feel { border: 1px solid var(--bd, rgba(0,0,0,.08)); border-radius: 10px; padding: 8px 12px 10px; margin: 8px 0 4px; }
+.vclone-feel h3 { margin-top: 2px !important; }
+.vclone-name { display: flex; flex-direction: column; min-width: 0; }
+.vclone-name small { color: var(--mu); font-size: 11px; overflow-wrap: anywhere; }
+.vclone-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vclone audio { width: 100%; margin-top: 6px; }
+label.vclone-file, :root[data-theme] label.vclone-file { text-transform: none !important; letter-spacing: normal !important; font-size: 13px !important; font-weight: 600 !important; margin: 0 !important; color: inherit; }
+.vclone-name .pill { display: inline-block; width: auto; align-self: flex-start; margin-left: 6px; vertical-align: middle; }
+
+/* Live call listening (Wallboard) */
+.listen-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(46, 160, 67, .08); border: 1px solid rgba(46, 160, 67, .28); font-size: 12.5px; }
+.listen-live { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.listen-live i { width: 8px; height: 8px; border-radius: 50%; background: #2ea043; box-shadow: 0 0 0 0 rgba(46,160,67,.6); animation: listen-pulse 1.4s infinite; }
+.listen-live.off i { background: #9a9a9a; animation: none; }
+.listen-meter { display: inline-flex; align-items: center; gap: 6px; min-width: 130px; }
+.listen-meter small { opacity: .75; width: 56px; }
+.listen-track { position: relative; width: 70px; height: 6px; border-radius: 3px; background: rgba(127,127,127,.25); overflow: hidden; }
+.listen-track span { position: absolute; inset: 0 auto 0 0; background: #2ea043; transition: width .08s linear; }
+.listen-meter.bot .listen-track span { background: #3b82f6; }
+.listen-time { font-variant-numeric: tabular-nums; opacity: .8; }
+.listen-vol { display: inline-flex; align-items: center; gap: 6px; }
+.listen-vol input { width: 90px; }
+@keyframes listen-pulse { 0% { box-shadow: 0 0 0 0 rgba(46,160,67,.6); } 70% { box-shadow: 0 0 0 6px rgba(46,160,67,0); } 100% { box-shadow: 0 0 0 0 rgba(46,160,67,0); } }
+@media (prefers-reduced-motion: reduce) { .listen-live i { animation: none; } }
+/* Call screening test report */
+.screen-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.screen-tbl th { text-align: left; font-weight: 600; opacity: .75; padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); }
+.screen-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(127,127,127,.15)); vertical-align: top; }
+
+/* ? help buttons next to each control */
+.help-btn { margin-left: 6px; width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid currentColor; background: transparent; color: inherit; font: 600 10px/1 inherit; opacity: .6; cursor: pointer; vertical-align: middle; }
+.help-btn:hover, .help-btn:focus-visible, .help-btn[aria-expanded="true"] { opacity: 1; }
+.help-pop { position: absolute; z-index: 1000; padding: 8px 10px; border-radius: 8px; background: #111827; color: #f9fafb; font-size: 12px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.help-pop[hidden] { display: none; }
+
+/* New Agent pop-up */
+#agent-wizard-modal .modal { max-height: 90vh; overflow-y: auto; }
+#agent-wizard-modal h4 { margin: 14px 0 6px; }
+#agent-wizard-modal .modal-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }

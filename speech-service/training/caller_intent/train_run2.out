@@ -1,0 +1,172 @@
+2026-12-01 07:54:00 - HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/json/json.py "HTTP/1.1 200 OK"
+2026-12-01 07:54:00 - HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/json/json.py "HTTP/1.1 200 OK"
+2026-12-01 07:54:00 -   train: 1,790 examples, test: 89, intents: 16
+2026-12-01 07:54:00 - Loading base model: sentence-transformers/all-MiniLM-L6-v2
+2026-12-01 07:54:00 - No device provided, using cpu
+2026-12-01 07:54:00 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2 "HTTP/1.1 200 OK"
+2026-12-01 07:54:00 - Loading SentenceTransformer model from sentence-transformers/all-MiniLM-L6-v2.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 21585.56it/s]
+2026-12-01 07:54:00 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/tree/main/additional_chat_templates?recursive=false&expand=false "HTTP/1.1 404 Not Found"
+2026-12-01 07:54:00 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/tree/main?recursive=true&expand=false "HTTP/1.1 200 OK"
+2026-12-01 07:54:00 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/2_Normalize/config.json "HTTP/1.1 404 Not Found"
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+2026-12-01 07:54:00 - Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+2026-12-01 07:54:00 - Baseline evaluation (before training):
+2026-12-01 07:54:00 - Information Retrieval Evaluation of the model on the intent-knn dataset:
+2026-12-01 07:54:03 - Queries: 89
+2026-12-01 07:54:03 - Corpus: 1790
+
+2026-12-01 07:54:03 - Score-Function: cosine
+2026-12-01 07:54:03 - Accuracy@1: 83.15%
+2026-12-01 07:54:03 - Accuracy@3: 88.76%
+2026-12-01 07:54:03 - Precision@1: 83.15%
+2026-12-01 07:54:03 - Precision@10: 78.09%
+2026-12-01 07:54:03 - Recall@1: 0.74%
+2026-12-01 07:54:03 - Recall@10: 6.92%
+2026-12-01 07:54:03 - MRR@10: 0.8679
+2026-12-01 07:54:03 - NDCG@10: 0.7913
+2026-12-01 07:54:03 - MAP@100: 0.3133
+2026-12-01 07:54:03 -   baseline 1-NN intent accuracy (intent-knn_cosine_accuracy@1) = 0.8315  (primary: intent-knn_cosine_ndcg@10)
+Computing widget examples:   0%|          | 0/1 [00:00<?, ?example/s]                                                                       0%|          | 0/140 [00:00<?, ?it/s]/usr/local/lib/python3.13/site-packages/torch/utils/data/dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+  1%|          | 1/140 [00:00<01:42,  1.36it/s]                                               {'loss': '0.2176', 'grad_norm': '0.8637', 'learning_rate': '0', 'epoch': '0.03571'}
+  1%|          | 1/140 [00:00<01:42,  1.36it/s]  1%|▏         | 2/140 [00:01<01:30,  1.53it/s]  2%|▏         | 3/140 [00:01<01:14,  1.83it/s]  3%|▎         | 4/140 [00:02<01:08,  1.98it/s]  4%|▎         | 5/140 [00:02<01:03,  2.13it/s]  4%|▍         | 6/140 [00:03<01:05,  2.04it/s]  5%|▌         | 7/140 [00:03<01:02,  2.13it/s]                                               {'loss': '0.2113', 'grad_norm': '0.9317', 'learning_rate': '8.571e-06', 'epoch': '0.25'}
+  5%|▌         | 7/140 [00:03<01:02,  2.13it/s]  6%|▌         | 8/140 [00:03<00:59,  2.22it/s]  6%|▋         | 9/140 [00:04<01:02,  2.11it/s]  7%|▋         | 10/140 [00:04<00:59,  2.18it/s]  8%|▊         | 11/140 [00:05<00:59,  2.18it/s]  9%|▊         | 12/140 [00:05<00:55,  2.31it/s]  9%|▉         | 13/140 [00:06<00:53,  2.35it/s] 10%|█         | 14/140 [00:06<00:51,  2.42it/s]                                                {'loss': '0.2099', 'grad_norm': '0.9859', 'learning_rate': '1.857e-05', 'epoch': '0.5'}
+ 10%|█         | 14/140 [00:06<00:51,  2.42it/s] 11%|█         | 15/140 [00:07<00:55,  2.25it/s] 11%|█▏        | 16/140 [00:07<00:53,  2.31it/s] 12%|█▏        | 17/140 [00:07<00:54,  2.27it/s] 13%|█▎        | 18/140 [00:08<00:52,  2.31it/s] 14%|█▎        | 19/140 [00:08<00:53,  2.26it/s] 14%|█▍        | 20/140 [00:09<00:56,  2.14it/s] 15%|█▌        | 21/140 [00:09<00:59,  2.00it/s]                                                {'loss': '0.1928', 'grad_norm': '1.048', 'learning_rate': '1.905e-05', 'epoch': '0.75'}
+ 15%|█▌        | 21/140 [00:09<00:59,  2.00it/s] 16%|█▌        | 22/140 [00:10<00:55,  2.14it/s] 16%|█▋        | 23/140 [00:10<00:51,  2.28it/s] 17%|█▋        | 24/140 [00:11<00:51,  2.27it/s] 18%|█▊        | 25/140 [00:11<00:48,  2.35it/s] 19%|█▊        | 26/140 [00:11<00:47,  2.39it/s] 19%|█▉        | 27/140 [00:12<00:49,  2.30it/s] 20%|██        | 28/140 [00:12<00:41,  2.69it/s]                                                {'loss': '0.1853', 'grad_norm': '2.211', 'learning_rate': '1.794e-05', 'epoch': '1'}
+ 20%|██        | 28/140 [00:12<00:41,  2.69it/s] 21%|██        | 29/140 [00:13<00:45,  2.43it/s] 21%|██▏       | 30/140 [00:13<00:44,  2.48it/s] 22%|██▏       | 31/140 [00:13<00:46,  2.35it/s] 23%|██▎       | 32/140 [00:14<00:45,  2.37it/s] 24%|██▎       | 33/140 [00:14<00:45,  2.36it/s] 24%|██▍       | 34/140 [00:15<00:43,  2.42it/s] 25%|██▌       | 35/140 [00:15<00:43,  2.40it/s]                                                {'loss': '0.1895', 'grad_norm': '1.192', 'learning_rate': '1.683e-05', 'epoch': '1.25'}
+ 25%|██▌       | 35/140 [00:15<00:43,  2.40it/s]
+  0%|          | 0/2 [00:00<?, ?it/s][A2026-12-01 07:54:19 - Information Retrieval Evaluation of the model on the intent-knn dataset in epoch 1.25 after 35 steps:
+2026-12-01 07:54:22 - Queries: 89
+2026-12-01 07:54:22 - Corpus: 1790
+
+2026-12-01 07:54:22 - Score-Function: cosine
+2026-12-01 07:54:22 - Accuracy@1: 88.76%
+2026-12-01 07:54:22 - Accuracy@3: 91.01%
+2026-12-01 07:54:22 - Precision@1: 88.76%
+2026-12-01 07:54:22 - Precision@10: 85.62%
+2026-12-01 07:54:22 - Recall@1: 0.79%
+2026-12-01 07:54:22 - Recall@10: 7.59%
+2026-12-01 07:54:22 - MRR@10: 0.9079
+2026-12-01 07:54:22 - NDCG@10: 0.8668
+2026-12-01 07:54:22 - MAP@100: 0.4654
+                                                
+                                     [A{'eval_loss': '0.1963', 'eval_intent-knn_cosine_accuracy@1': '0.8876', 'eval_intent-knn_cosine_accuracy@3': '0.9101', 'eval_intent-knn_cosine_precision@1': '0.8876', 'eval_intent-knn_cosine_precision@10': '0.8562', 'eval_intent-knn_cosine_recall@1': '0.007872', 'eval_intent-knn_cosine_recall@10': '0.07586', 'eval_intent-knn_cosine_ndcg@10': '0.8668', 'eval_intent-knn_cosine_mrr@10': '0.9079', 'eval_intent-knn_cosine_map@100': '0.4654', 'eval_runtime': '2.942', 'eval_samples_per_second': '30.25', 'eval_steps_per_second': '0.68', 'epoch': '1.25'}
+ 25%|██▌       | 35/140 [00:18<00:43,  2.40it/s]
+100%|██████████| 2/2 [00:02<00:00,  1.41s/it][A
+                                             [A2026-12-01 07:54:22 - Saving model checkpoint to models/caller-intent-minilm/checkpoint-35
+2026-12-01 07:54:22 - Saving model to models/caller-intent-minilm/checkpoint-35
+
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s][AWriting model shards: 100%|██████████| 1/1 [00:00<00:00, 27.26it/s]
+ 26%|██▌       | 36/140 [00:19<02:26,  1.41s/it] 26%|██▋       | 37/140 [00:19<01:52,  1.10s/it] 27%|██▋       | 38/140 [00:20<01:30,  1.13it/s] 28%|██▊       | 39/140 [00:20<01:18,  1.29it/s] 29%|██▊       | 40/140 [00:20<01:04,  1.55it/s] 29%|██▉       | 41/140 [00:21<01:00,  1.63it/s] 30%|███       | 42/140 [00:21<00:54,  1.78it/s]                                                {'loss': '0.1818', 'grad_norm': '1.26', 'learning_rate': '1.571e-05', 'epoch': '1.5'}
+ 30%|███       | 42/140 [00:21<00:54,  1.78it/s] 31%|███       | 43/140 [00:22<00:49,  1.94it/s] 31%|███▏      | 44/140 [00:22<00:47,  2.03it/s] 32%|███▏      | 45/140 [00:23<00:44,  2.15it/s] 33%|███▎      | 46/140 [00:23<00:41,  2.29it/s] 34%|███▎      | 47/140 [00:24<00:40,  2.28it/s] 34%|███▍      | 48/140 [00:24<00:41,  2.21it/s] 35%|███▌      | 49/140 [00:24<00:42,  2.15it/s]                                                {'loss': '0.1807', 'grad_norm': '1.348', 'learning_rate': '1.46e-05', 'epoch': '1.75'}
+ 35%|███▌      | 49/140 [00:24<00:42,  2.15it/s] 36%|███▌      | 50/140 [00:25<00:39,  2.26it/s] 36%|███▋      | 51/140 [00:25<00:38,  2.30it/s] 37%|███▋      | 52/140 [00:26<00:36,  2.38it/s] 38%|███▊      | 53/140 [00:26<00:36,  2.37it/s] 39%|███▊      | 54/140 [00:27<00:37,  2.31it/s] 39%|███▉      | 55/140 [00:27<00:37,  2.26it/s] 40%|████      | 56/140 [00:27<00:33,  2.50it/s]                                                {'loss': '0.1834', 'grad_norm': '2.242', 'learning_rate': '1.349e-05', 'epoch': '2'}
+ 40%|████      | 56/140 [00:27<00:33,  2.50it/s]/usr/local/lib/python3.13/site-packages/torch/utils/data/dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+ 41%|████      | 57/140 [00:28<00:36,  2.30it/s] 41%|████▏     | 58/140 [00:28<00:36,  2.25it/s] 42%|████▏     | 59/140 [00:29<00:35,  2.30it/s] 43%|████▎     | 60/140 [00:29<00:34,  2.30it/s] 44%|████▎     | 61/140 [00:30<00:34,  2.29it/s] 44%|████▍     | 62/140 [00:30<00:33,  2.32it/s] 45%|████▌     | 63/140 [00:30<00:33,  2.30it/s]                                                {'loss': '0.1681', 'grad_norm': '1.553', 'learning_rate': '1.238e-05', 'epoch': '2.25'}
+ 45%|████▌     | 63/140 [00:30<00:33,  2.30it/s] 46%|████▌     | 64/140 [00:31<00:36,  2.06it/s] 46%|████▋     | 65/140 [00:31<00:35,  2.13it/s] 47%|████▋     | 66/140 [00:32<00:32,  2.27it/s] 48%|████▊     | 67/140 [00:32<00:33,  2.18it/s] 49%|████▊     | 68/140 [00:33<00:33,  2.13it/s] 49%|████▉     | 69/140 [00:33<00:34,  2.06it/s] 50%|█████     | 70/140 [00:34<00:36,  1.94it/s]                                                {'loss': '0.158', 'grad_norm': '1.695', 'learning_rate': '1.127e-05', 'epoch': '2.5'}
+ 50%|█████     | 70/140 [00:34<00:36,  1.94it/s]
+  0%|          | 0/2 [00:00<?, ?it/s][A2026-12-01 07:54:38 - Information Retrieval Evaluation of the model on the intent-knn dataset in epoch 2.5 after 70 steps:
+2026-12-01 07:54:41 - Queries: 89
+2026-12-01 07:54:41 - Corpus: 1790
+
+2026-12-01 07:54:41 - Score-Function: cosine
+2026-12-01 07:54:41 - Accuracy@1: 92.13%
+2026-12-01 07:54:41 - Accuracy@3: 93.26%
+2026-12-01 07:54:41 - Precision@1: 92.13%
+2026-12-01 07:54:41 - Precision@10: 88.99%
+2026-12-01 07:54:41 - Recall@1: 0.82%
+2026-12-01 07:54:41 - Recall@10: 7.89%
+2026-12-01 07:54:41 - MRR@10: 0.9316
+2026-12-01 07:54:41 - NDCG@10: 0.9009
+2026-12-01 07:54:41 - MAP@100: 0.5985
+                                                
+                                     [A{'eval_loss': '0.1922', 'eval_intent-knn_cosine_accuracy@1': '0.9213', 'eval_intent-knn_cosine_accuracy@3': '0.9326', 'eval_intent-knn_cosine_precision@1': '0.9213', 'eval_intent-knn_cosine_precision@10': '0.8899', 'eval_intent-knn_cosine_recall@1': '0.008179', 'eval_intent-knn_cosine_recall@10': '0.07893', 'eval_intent-knn_cosine_ndcg@10': '0.9009', 'eval_intent-knn_cosine_mrr@10': '0.9316', 'eval_intent-knn_cosine_map@100': '0.5985', 'eval_runtime': '2.907', 'eval_samples_per_second': '30.62', 'eval_steps_per_second': '0.688', 'epoch': '2.5'}
+ 50%|█████     | 70/140 [00:37<00:36,  1.94it/s]
+100%|██████████| 2/2 [00:02<00:00,  1.39s/it][A
+                                             [A2026-12-01 07:54:41 - Saving model checkpoint to models/caller-intent-minilm/checkpoint-70
+2026-12-01 07:54:41 - Saving model to models/caller-intent-minilm/checkpoint-70
+
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s][AWriting model shards: 100%|██████████| 1/1 [00:00<00:00, 20.88it/s]
+ 51%|█████     | 71/140 [00:38<01:42,  1.49s/it] 51%|█████▏    | 72/140 [00:38<01:19,  1.17s/it] 52%|█████▏    | 73/140 [00:39<01:02,  1.07it/s] 53%|█████▎    | 74/140 [00:39<00:54,  1.21it/s] 54%|█████▎    | 75/140 [00:40<00:46,  1.41it/s] 54%|█████▍    | 76/140 [00:40<00:40,  1.59it/s] 55%|█████▌    | 77/140 [00:40<00:34,  1.82it/s]                                                {'loss': '0.1615', 'grad_norm': '1.768', 'learning_rate': '1.016e-05', 'epoch': '2.75'}
+ 55%|█████▌    | 77/140 [00:40<00:34,  1.82it/s] 56%|█████▌    | 78/140 [00:41<00:32,  1.93it/s] 56%|█████▋    | 79/140 [00:41<00:30,  1.97it/s] 57%|█████▋    | 80/140 [00:42<00:27,  2.16it/s] 58%|█████▊    | 81/140 [00:42<00:29,  2.02it/s] 59%|█████▊    | 82/140 [00:43<00:26,  2.17it/s] 59%|█████▉    | 83/140 [00:43<00:26,  2.17it/s] 60%|██████    | 84/140 [00:43<00:21,  2.63it/s]                                                {'loss': '0.1556', 'grad_norm': '3.366', 'learning_rate': '9.048e-06', 'epoch': '3'}
+ 60%|██████    | 84/140 [00:43<00:21,  2.63it/s]/usr/local/lib/python3.13/site-packages/torch/utils/data/dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+ 61%|██████    | 85/140 [00:44<00:20,  2.67it/s] 61%|██████▏   | 86/140 [00:44<00:20,  2.65it/s] 62%|██████▏   | 87/140 [00:44<00:21,  2.51it/s] 63%|██████▎   | 88/140 [00:45<00:23,  2.24it/s] 64%|██████▎   | 89/140 [00:45<00:21,  2.35it/s] 64%|██████▍   | 90/140 [00:46<00:20,  2.41it/s] 65%|██████▌   | 91/140 [00:46<00:20,  2.35it/s]                                                {'loss': '0.1528', 'grad_norm': '1.831', 'learning_rate': '7.937e-06', 'epoch': '3.25'}
+ 65%|██████▌   | 91/140 [00:46<00:20,  2.35it/s] 66%|██████▌   | 92/140 [00:47<00:19,  2.43it/s] 66%|██████▋   | 93/140 [00:47<00:19,  2.42it/s] 67%|██████▋   | 94/140 [00:48<00:21,  2.13it/s] 68%|██████▊   | 95/140 [00:48<00:20,  2.18it/s] 69%|██████▊   | 96/140 [00:49<00:20,  2.17it/s] 69%|██████▉   | 97/140 [00:49<00:19,  2.20it/s] 70%|███████   | 98/140 [00:49<00:18,  2.25it/s]                                                {'loss': '0.1481', 'grad_norm': '1.882', 'learning_rate': '6.825e-06', 'epoch': '3.5'}
+ 70%|███████   | 98/140 [00:49<00:18,  2.25it/s] 71%|███████   | 99/140 [00:50<00:18,  2.19it/s] 71%|███████▏  | 100/140 [00:50<00:19,  2.05it/s] 72%|███████▏  | 101/140 [00:51<00:19,  2.05it/s] 73%|███████▎  | 102/140 [00:51<00:17,  2.12it/s] 74%|███████▎  | 103/140 [00:52<00:17,  2.11it/s] 74%|███████▍  | 104/140 [00:52<00:16,  2.17it/s] 75%|███████▌  | 105/140 [00:53<00:15,  2.25it/s]                                                 {'loss': '0.1479', 'grad_norm': '2.433', 'learning_rate': '5.714e-06', 'epoch': '3.75'}
+ 75%|███████▌  | 105/140 [00:53<00:15,  2.25it/s]
+  0%|          | 0/2 [00:00<?, ?it/s][A2026-12-01 07:54:57 - Information Retrieval Evaluation of the model on the intent-knn dataset in epoch 3.75 after 105 steps:
+2026-12-01 07:54:59 - Queries: 89
+2026-12-01 07:54:59 - Corpus: 1790
+
+2026-12-01 07:54:59 - Score-Function: cosine
+2026-12-01 07:54:59 - Accuracy@1: 92.13%
+2026-12-01 07:54:59 - Accuracy@3: 93.26%
+2026-12-01 07:54:59 - Precision@1: 92.13%
+2026-12-01 07:54:59 - Precision@10: 89.33%
+2026-12-01 07:54:59 - Recall@1: 0.82%
+2026-12-01 07:54:59 - Recall@10: 7.92%
+2026-12-01 07:54:59 - MRR@10: 0.9270
+2026-12-01 07:54:59 - NDCG@10: 0.9024
+2026-12-01 07:54:59 - MAP@100: 0.6682
+                                                 
+                                     [A{'eval_loss': '0.1919', 'eval_intent-knn_cosine_accuracy@1': '0.9213', 'eval_intent-knn_cosine_accuracy@3': '0.9326', 'eval_intent-knn_cosine_precision@1': '0.9213', 'eval_intent-knn_cosine_precision@10': '0.8933', 'eval_intent-knn_cosine_recall@1': '0.008179', 'eval_intent-knn_cosine_recall@10': '0.07924', 'eval_intent-knn_cosine_ndcg@10': '0.9024', 'eval_intent-knn_cosine_mrr@10': '0.927', 'eval_intent-knn_cosine_map@100': '0.6682', 'eval_runtime': '2.881', 'eval_samples_per_second': '30.89', 'eval_steps_per_second': '0.694', 'epoch': '3.75'}
+ 75%|███████▌  | 105/140 [00:56<00:15,  2.25it/s]
+100%|██████████| 2/2 [00:02<00:00,  1.38s/it][A
+                                             [A2026-12-01 07:54:59 - Saving model checkpoint to models/caller-intent-minilm/checkpoint-105
+2026-12-01 07:54:59 - Saving model to models/caller-intent-minilm/checkpoint-105
+
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s][AWriting model shards: 100%|██████████| 1/1 [00:00<00:00, 28.44it/s]
+ 76%|███████▌  | 106/140 [00:56<00:47,  1.39s/it] 76%|███████▋  | 107/140 [00:57<00:37,  1.13s/it] 77%|███████▋  | 108/140 [00:57<00:29,  1.07it/s] 78%|███████▊  | 109/140 [00:58<00:23,  1.29it/s] 79%|███████▊  | 110/140 [00:58<00:20,  1.47it/s] 79%|███████▉  | 111/140 [00:59<00:17,  1.64it/s] 80%|████████  | 112/140 [00:59<00:13,  2.00it/s]                                                 {'loss': '0.1509', 'grad_norm': '3.406', 'learning_rate': '4.603e-06', 'epoch': '4'}
+ 80%|████████  | 112/140 [00:59<00:13,  2.00it/s]/usr/local/lib/python3.13/site-packages/torch/utils/data/dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+ 81%|████████  | 113/140 [00:59<00:14,  1.88it/s] 81%|████████▏ | 114/140 [01:00<00:13,  2.00it/s] 82%|████████▏ | 115/140 [01:00<00:12,  2.08it/s] 83%|████████▎ | 116/140 [01:01<00:11,  2.13it/s] 84%|████████▎ | 117/140 [01:01<00:10,  2.13it/s] 84%|████████▍ | 118/140 [01:02<00:14,  1.52it/s] 85%|████████▌ | 119/140 [01:03<00:16,  1.26it/s]                                                 {'loss': '0.1448', 'grad_norm': '1.961', 'learning_rate': '3.492e-06', 'epoch': '4.25'}
+ 85%|████████▌ | 119/140 [01:03<00:16,  1.26it/s] 86%|████████▌ | 120/140 [01:04<00:14,  1.35it/s] 86%|████████▋ | 121/140 [01:05<00:14,  1.31it/s] 87%|████████▋ | 122/140 [01:05<00:12,  1.43it/s] 88%|████████▊ | 123/140 [01:06<00:11,  1.51it/s] 89%|████████▊ | 124/140 [01:07<00:10,  1.47it/s] 89%|████████▉ | 125/140 [01:07<00:09,  1.59it/s] 90%|█████████ | 126/140 [01:08<00:10,  1.38it/s]                                                 {'loss': '0.1393', 'grad_norm': '1.992', 'learning_rate': '2.381e-06', 'epoch': '4.5'}
+ 90%|█████████ | 126/140 [01:08<00:10,  1.38it/s] 91%|█████████ | 127/140 [01:09<00:08,  1.50it/s] 91%|█████████▏| 128/140 [01:09<00:08,  1.48it/s] 92%|█████████▏| 129/140 [01:10<00:08,  1.35it/s] 93%|█████████▎| 130/140 [01:11<00:06,  1.54it/s] 94%|█████████▎| 131/140 [01:11<00:05,  1.73it/s] 94%|█████████▍| 132/140 [01:12<00:04,  1.89it/s] 95%|█████████▌| 133/140 [01:12<00:03,  2.01it/s]                                                 {'loss': '0.1299', 'grad_norm': '1.923', 'learning_rate': '1.27e-06', 'epoch': '4.75'}
+ 95%|█████████▌| 133/140 [01:12<00:03,  2.01it/s] 96%|█████████▌| 134/140 [01:12<00:02,  2.11it/s] 96%|█████████▋| 135/140 [01:13<00:02,  2.21it/s] 97%|█████████▋| 136/140 [01:13<00:01,  2.29it/s] 98%|█████████▊| 137/140 [01:14<00:01,  2.24it/s] 99%|█████████▊| 138/140 [01:14<00:00,  2.18it/s] 99%|█████████▉| 139/140 [01:15<00:00,  2.19it/s]100%|██████████| 140/140 [01:15<00:00,  2.48it/s]                                                 {'loss': '0.137', 'grad_norm': '3.468', 'learning_rate': '1.587e-07', 'epoch': '5'}
+100%|██████████| 140/140 [01:15<00:00,  2.48it/s]
+  0%|          | 0/2 [00:00<?, ?it/s][A2026-12-01 07:55:19 - Information Retrieval Evaluation of the model on the intent-knn dataset in epoch 5.0 after 140 steps:
+2026-12-01 07:55:21 - Queries: 89
+2026-12-01 07:55:21 - Corpus: 1790
+
+2026-12-01 07:55:21 - Score-Function: cosine
+2026-12-01 07:55:21 - Accuracy@1: 93.26%
+2026-12-01 07:55:21 - Accuracy@3: 93.26%
+2026-12-01 07:55:21 - Precision@1: 93.26%
+2026-12-01 07:55:21 - Precision@10: 89.33%
+2026-12-01 07:55:21 - Recall@1: 0.83%
+2026-12-01 07:55:21 - Recall@10: 7.92%
+2026-12-01 07:55:21 - MRR@10: 0.9326
+2026-12-01 07:55:21 - NDCG@10: 0.9033
+2026-12-01 07:55:21 - MAP@100: 0.6917
+                                                 
+                                     [A{'eval_loss': '0.194', 'eval_intent-knn_cosine_accuracy@1': '0.9326', 'eval_intent-knn_cosine_accuracy@3': '0.9326', 'eval_intent-knn_cosine_precision@1': '0.9326', 'eval_intent-knn_cosine_precision@10': '0.8933', 'eval_intent-knn_cosine_recall@1': '0.008281', 'eval_intent-knn_cosine_recall@10': '0.07924', 'eval_intent-knn_cosine_ndcg@10': '0.9033', 'eval_intent-knn_cosine_mrr@10': '0.9326', 'eval_intent-knn_cosine_map@100': '0.6917', 'eval_runtime': '2.711', 'eval_samples_per_second': '32.83', 'eval_steps_per_second': '0.738', 'epoch': '5'}
+100%|██████████| 140/140 [01:18<00:00,  2.48it/s]
+100%|██████████| 2/2 [00:02<00:00,  1.30s/it][A
+                                             [A2026-12-01 07:55:21 - Saving model checkpoint to models/caller-intent-minilm/checkpoint-140
+2026-12-01 07:55:21 - Saving model to models/caller-intent-minilm/checkpoint-140
+
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s][AWriting model shards: 100%|██████████| 1/1 [00:00<00:00, 28.74it/s]
+                                                 {'train_runtime': '78.35', 'train_samples_per_second': '114.2', 'train_steps_per_second': '1.787', 'train_loss': '0.1665', 'epoch': '5'}
+100%|██████████| 140/140 [01:18<00:00,  2.48it/s]100%|██████████| 140/140 [01:18<00:00,  1.79it/s]
+2026-12-01 07:55:22 - Post-training evaluation:
+2026-12-01 07:55:22 - Information Retrieval Evaluation of the model on the intent-knn dataset:
+2026-12-01 07:55:25 - Queries: 89
+2026-12-01 07:55:25 - Corpus: 1790
+
+2026-12-01 07:55:25 - Score-Function: cosine
+2026-12-01 07:55:25 - Accuracy@1: 93.26%
+2026-12-01 07:55:25 - Accuracy@3: 93.26%
+2026-12-01 07:55:25 - Precision@1: 93.26%
+2026-12-01 07:55:25 - Precision@10: 89.33%
+2026-12-01 07:55:25 - Recall@1: 0.83%
+2026-12-01 07:55:25 - Recall@10: 7.92%
+2026-12-01 07:55:25 - MRR@10: 0.9326
+2026-12-01 07:55:25 - NDCG@10: 0.9033
+2026-12-01 07:55:25 - MAP@100: 0.6917
+2026-12-01 07:55:25 - VERDICT: WIN | score=0.9326 | baseline=0.8315 | delta=+0.1011
+2026-12-01 07:55:25 - Saving model to models/caller-intent-minilm/final
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 22.83it/s]
+2026-12-01 07:55:25 - Saved final model to models/caller-intent-minilm/final
+2026-12-01 07:55:25 - Hub push skipped (set PUSH_TO_HUB=1 to push privately to your account)

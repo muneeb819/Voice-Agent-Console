@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.levelOf = exports.ROLES = exports.LEVEL_LABELS = exports.LEVELS = void 0;
 exports.isValidEmail = isValidEmail;
 exports.normalizeEmail = normalizeEmail;
 exports.normalizeFullName = normalizeFullName;
@@ -28,6 +29,7 @@ exports.setUserActive = setUserActive;
 exports.setUserRole = setUserRole;
 const crypto_1 = __importDefault(require("crypto"));
 const db_1 = require("./db");
+const auth_levels_1 = require("./auth-levels");
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Password-only administrative access needs length, not composition rules.
 // Existing shorter hashes keep working; only new/changed passwords are gated.
@@ -67,6 +69,10 @@ function ensureSchema() {
     }
     if (!columns.some((column) => column.name === 'active'))
         db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    // Per-user capability flags (see auth-levels.ts): NULL until first written, in which case the
+    // role's own defaults apply. Additive column; no backfill needed.
+    if (!columns.some((column) => column.name === 'permissions_json'))
+        db.exec('ALTER TABLE users ADD COLUMN permissions_json TEXT');
     schemaReady = true;
 }
 // ---------------------------------------------------------------- passwords
@@ -137,13 +143,27 @@ function validateFullName(raw) {
 // ---------------------------------------------------------------- users
 /** Converts a user row to its public form, defaulting unknown roles to operator and a missing active value to active. */
 function rowToUser(row) {
+    const role = ((0, auth_levels_1.isAuthRole)(row.role) ? row.role : 'operator');
+    let permissions = null;
+    if (row.permissions_json) {
+        try {
+            const parsed = JSON.parse(String(row.permissions_json));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+                permissions = parsed;
+        }
+        catch {
+            // Fall through to the role's default flags below.
+        }
+    }
     return {
         id: String(row.id),
         email: String(row.email),
         fullName: String(row.full_name),
         createdAt: String(row.created_at),
         lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
-        role: (['owner', 'admin', 'operator', 'qa', 'viewer'].includes(String(row.role)) ? String(row.role) : 'operator'),
+        role,
+        level: (0, auth_levels_1.levelOf)(role),
+        permissions: permissions || (0, auth_levels_1.defaultPermissionsFor)(role),
         active: Number(row.active ?? 1) === 1,
     };
 }
@@ -179,7 +199,10 @@ async function createUser(input) {
             db.prepare('INSERT INTO users (id, email, full_name, password_hash, created_at, last_login_at, role, active) VALUES (?, ?, ?, ?, ?, NULL, ?, 1)').run(id, email, fullName, passwordHash, now, assigned);
             return assigned;
         })();
-        return { ok: true, user: { id, email, fullName, createdAt: now, lastLoginAt: null, role, active: true } };
+        return {
+            ok: true,
+            user: { id, email, fullName, createdAt: now, lastLoginAt: null, role, level: (0, auth_levels_1.levelOf)(role), permissions: (0, auth_levels_1.defaultPermissionsFor)(role), active: true },
+        };
     }
     catch (err) {
         if (String(err?.message || '').toLowerCase().includes('unique')) {
@@ -399,7 +422,7 @@ function setUserActive(userId, active) {
 /** Changes an account role. The last active owner cannot be demoted. */
 function setUserRole(userId, role) {
     ensureSchema();
-    if (!['owner', 'admin', 'operator', 'qa', 'viewer'].includes(role)) {
+    if (!auth_levels_1.ROLES.includes(role)) {
         return { ok: false, field: 'role', error: 'Unknown role.' };
     }
     const db = (0, db_1.getDb)();
@@ -410,9 +433,22 @@ function setUserRole(userId, role) {
         if (String(row.role) === 'owner' && role !== 'owner' && Number(row.active ?? 1) === 1 && countActiveOwners() <= 1) {
             return { ok: false, field: 'role', error: 'The last active owner cannot be demoted.' };
         }
-        db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
+        const roleChanged = String(row.role) !== role;
+        if (roleChanged) {
+            // A role actually changing resets custom capability flags to the new role's own
+            // defaults, so flags tuned for the old role never carry over silently.
+            db.prepare('UPDATE users SET role = ?, permissions_json = ? WHERE id = ?').run(role, JSON.stringify((0, auth_levels_1.defaultPermissionsFor)(role)), userId);
+        }
+        else {
+            db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
+        }
         // A demotion must not leave a live session with the previous privileges.
         const revokedSessions = role === 'viewer' || role === 'qa' ? destroyUserSessions(userId) : 0;
         return { ok: true, revokedSessions, user: getUserById(userId) || undefined };
     })();
 }
+var auth_levels_2 = require("./auth-levels");
+Object.defineProperty(exports, "LEVELS", { enumerable: true, get: function () { return auth_levels_2.LEVELS; } });
+Object.defineProperty(exports, "LEVEL_LABELS", { enumerable: true, get: function () { return auth_levels_2.LEVEL_LABELS; } });
+Object.defineProperty(exports, "ROLES", { enumerable: true, get: function () { return auth_levels_2.ROLES; } });
+Object.defineProperty(exports, "levelOf", { enumerable: true, get: function () { return auth_levels_2.levelOf; } });

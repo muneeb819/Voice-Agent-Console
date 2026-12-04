@@ -76,6 +76,12 @@ class JobStore:
             cur = c.execute("DELETE FROM jobs WHERE id=? AND status NOT IN ('queued','running')", (jid,))
             return cur.rowcount > 0
 
+    def abort_queued(self, jid: str) -> bool:
+        """Roll back a freshly inserted job that failed before entering the worker queue."""
+        with self._lock, self._conn() as c:
+            cur = c.execute("DELETE FROM jobs WHERE id=? AND status='queued'", (jid,))
+            return cur.rowcount > 0
+
 
 class JobManager:
     def __init__(self, rt):
@@ -150,6 +156,12 @@ class JobManager:
             await asyncio.to_thread(self.result_path(jid).write_text, json.dumps(result, ensure_ascii=False))
             await asyncio.to_thread(self.store.set_status, jid, "completed")
             finished = True
+            keys = getattr(self.rt, "keys", None)
+            if keys is not None:
+                try:
+                    await asyncio.to_thread(keys.add_usage, job["owner"], stt_seconds=len(audio) / 16000, requests=1)
+                except Exception:  # noqa: BLE001 - metering must never fail a finished job
+                    log.exception("job metering failed")
             metrics.JOBS_TOTAL.labels("completed").inc()
         except AudioError as exc:
             await asyncio.to_thread(self.store.set_status, jid, "failed", str(exc))
