@@ -1326,7 +1326,14 @@ export function createApp(viciBridge?: VicidialBridgeService) {
       rows.push({ id: 'sim', hop: 'Simulated call and transfer', ok: false, detail: !campaign ? 'No campaign exists to test with.' : 'The bridge service is not running.' });
     } else {
       try {
-        const sim: any = await runSimulatedViciBridgeCall(viciBridge, { transport: 'sip_rtp', scenario: 'qualified_xfer', upstream: 'mock_ai', campaignId: campaign.id });
+        // Pick a scenario that actually qualifies for the campaign being tested.
+        // Medicare campaigns require Part A+B + age 65-85 before transfer is allowed,
+        // so the generic "qualified_xfer" caller (age 64, no Medicare) can never pass
+        // the backend qualification guard and the simulated transfer never schedules.
+        const simScenario = /medicare/i.test(`${campaign.viciCampaign || ''} ${campaign.name || ''}`)
+          ? 'medicare_qualified_xfer'
+          : 'qualified_xfer';
+        const sim: any = await runSimulatedViciBridgeCall(viciBridge, { transport: 'sip_rtp', scenario: simScenario, upstream: 'mock_ai', campaignId: campaign.id });
         const reqs: any[] = (sim.viciRequestsReceived || sim.viciRequests || []).map((r: any) => r.query || r);
         const xfer = reqs.find((r) => r.function === 'ra_call_control' && /TRANSFER/.test(String(r.stage || '')));
         const hung = reqs.some((r) => r.function === 'ra_call_control' && r.stage === 'HANGUP');
